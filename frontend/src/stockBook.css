@@ -834,13 +834,22 @@
   font-size: 0.8125rem;
   cursor: pointer;
 }
-.ledger-page .stock-filter button:hover:not(:disabled) {
+/* Hover only tints the options that are not the current one; the pressed
+   option keeps its filled background, otherwise the selected filter looks
+   deselected as soon as the pointer rests on it. */
+.ledger-page
+  .stock-filter
+  button:hover:not(:disabled):not([aria-pressed="true"]) {
   color: var(--lp-primary);
   background: transparent;
 }
 .ledger-page .stock-filter button[aria-pressed="true"] {
   color: #fff;
   background: var(--lp-primary);
+}
+.ledger-page .stock-filter button[aria-pressed="true"]:hover:not(:disabled) {
+  color: #fff;
+  background: var(--lp-primary-hover);
 }
 .stock-closed-list {
   margin-top: 18px;

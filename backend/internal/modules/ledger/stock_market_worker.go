@@ -10,15 +10,17 @@ import (
 )
 
 type StockMarketWorker struct {
-	store      *Store
-	quotes     QuotesProvider
-	fx         FXProvider
-	marketOpen func(context.Context, string, time.Time) (bool, error)
-	logger     *slog.Logger
+	store        *Store
+	quotes       QuotesProvider
+	fx           FXProvider
+	marketOpen   func(context.Context, string, time.Time) (bool, error)
+	marketClosed func(context.Context, string, time.Time) (bool, error)
+	logger       *slog.Logger
 }
 
 func NewStockMarketWorker(store *Store, quotes *TencentQuotes, fx FXProvider, logger *slog.Logger) *StockMarketWorker {
-	return &StockMarketWorker{store: store, quotes: quotes, fx: fx, marketOpen: quotes.stockMarketOpen, logger: logger}
+	return &StockMarketWorker{store: store, quotes: quotes, fx: fx,
+		marketOpen: quotes.stockMarketOpen, marketClosed: quotes.stockMarketClosedToday, logger: logger}
 }
 
 func (w *StockMarketWorker) Run(ctx context.Context) error {
@@ -117,6 +119,14 @@ func (w *StockMarketWorker) refreshSlot(ctx context.Context, slot time.Time, mar
 		if err != nil {
 			issues = errors.Join(issues, fmt.Errorf("%s session: %w", m, err))
 			continue
+		}
+		// The settled-close sample runs after the session, so the ordinary
+		// 20-minute window may already be over. Today's tape is the evidence.
+		if !open && isStockCloseSample(slot, m) && w.marketClosed != nil {
+			if open, err = w.marketClosed(remote, m, w.store.now()); err != nil {
+				issues = errors.Join(issues, fmt.Errorf("%s close: %w", m, err))
+				continue
+			}
 		}
 		active[m] = open
 	}

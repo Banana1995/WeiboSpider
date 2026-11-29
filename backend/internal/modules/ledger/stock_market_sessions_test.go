@@ -20,7 +20,8 @@ func stockMarketTime(t *testing.T, s string) time.Time {
 }
 
 func TestStockMarketScheduleAcrossLunchCloseAndWeekend(t *testing.T) {
-	// Friday, Beijing. An off-hours start never catches up a missed session.
+	// Friday, Beijing. An off-hours start never catches up a missed session,
+	// but each market keeps one settled-close sample after its close.
 	for _, tc := range []struct{ at, slot, markets, next string }{
 		{"20 08:00", "", "", "20 09:50"},
 		{"20 09:50", "20 09:50", "SH,SZ,HK", "20 10:10"},
@@ -31,10 +32,13 @@ func TestStockMarketScheduleAcrossLunchCloseAndWeekend(t *testing.T) {
 		{"20 12:00", "20 12:00", "HK", "20 13:20"},
 		{"20 12:20", "", "", "20 13:20"},
 		{"20 13:20", "20 13:20", "SH,SZ,HK", "20 13:40"},
-		{"20 15:00", "20 15:00", "SH,SZ,HK", "20 15:20"},
+		{"20 15:00", "20 15:00", "SH,SZ,HK", "20 15:05"},
+		{"20 15:05", "20 15:05", "SH,SZ", "20 15:20"},
 		{"20 15:55", "20 15:40", "HK", "20 16:00"},
-		{"20 16:00", "20 16:00", "HK", "23 09:50"},
-		{"20 16:01", "", "", "23 09:50"},
+		{"20 16:00", "20 16:00", "HK", "20 16:15"},
+		{"20 16:01", "20 15:05", "SH,SZ", "20 16:15"},
+		{"20 16:15", "20 16:15", "HK", "23 09:50"},
+		{"20 16:16", "20 16:15", "HK", "23 09:50"},
 		{"21 10:10", "", "", "23 09:50"},
 	} {
 		t.Run(tc.at, func(t *testing.T) {
@@ -47,6 +51,48 @@ func TestStockMarketScheduleAcrossLunchCloseAndWeekend(t *testing.T) {
 			}
 			require.Equal(t, tc.markets, strings.Join(markets, ","))
 			require.Equal(t, tc.next, next.Format("02 15:04"))
+		})
+	}
+}
+
+func TestStockCloseSampleIsTheSettledObservation(t *testing.T) {
+	sh := stockMarketTime(t, "2026-11-20 15:05")
+	hk := stockMarketTime(t, "2026-11-20 16:15")
+	require.True(t, isStockCloseSample(sh, "SH"))
+	require.True(t, isStockCloseSample(hk, "HK"))
+	require.False(t, isStockCloseSample(sh, "HK"))
+	require.False(t, isStockCloseSample(stockMarketTime(t, "2026-11-20 15:00"), "SH"))
+	require.False(t, isStockCloseSample(time.Time{}, "SH"))
+}
+
+func TestStockMarketClosedTodayNeedsTodaysTape(t *testing.T) {
+	for _, tc := range []struct {
+		name, market, symbol, index, date, bar, now string
+		want, bad                                   bool
+	}{
+		{"settled close", "SH", "sh000001", "000001", "20261120", "1500 3000.0 1000 2000", "15:05", true, false},
+		{"half day close", "HK", "hkHSI", "HSI", "20261120", "1208 20000 1000 2000", "16:15", true, false},
+		{"exchange holiday", "HK", "hkHSI", "HSI", "20261119", "1600 20000 1000 2000", "16:15", false, false},
+		{"future bar", "SH", "sh000001", "000001", "20261120", "1510 3000.0 1000 2000", "15:05", false, false},
+		{"wrong index", "HK", "hkHSI", "00700", "20261120", "1600 20 1000 2000", "16:15", false, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			now := stockMarketTime(t, "2026-11-20 "+tc.now)
+			body, err := json.Marshal(map[string]any{"code": 0, "data": map[string]any{tc.symbol: map[string]any{
+				"qt":   map[string]any{tc.symbol: []string{"", "index", tc.index}},
+				"data": map[string]any{"date": tc.date, "data": []string{tc.bar}},
+			}}})
+			require.NoError(t, err)
+			provider := newTencentQuotes(stockTransport(func(r *http.Request) (*http.Response, error) {
+				return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(string(body)))}, nil
+			}), func() time.Time { return now })
+			closed, err := provider.stockMarketClosedToday(context.Background(), tc.market, now.UTC())
+			if tc.bad {
+				require.Error(t, err)
+			} else {
+				require.NoError(t, err)
+			}
+			require.Equal(t, tc.want, closed)
 		})
 	}
 }

@@ -215,3 +215,56 @@ func TestStockMarketWorkerDoesNotBlockReadersAndJoinsOnCancel(t *testing.T) {
 		t.Fatal("worker did not cancel its network I/O and timer")
 	}
 }
+
+func TestStockMarketWorkerSettledCloseAfterSession(t *testing.T) {
+	const shares Quantity = 1_000_000
+	quote := func(price Price, at time.Time) func(context.Context, []Instrument) map[string]QuoteResult {
+		return func(_ context.Context, batch []Instrument) map[string]QuoteResult {
+			out := map[string]QuoteResult{}
+			for _, i := range batch {
+				out[i.ID] = QuoteResult{Quote: &Quote{Symbol: i.ID, Price: price, Currency: i.Currency,
+					Source: "Tencent", Date: at.In(fxBeijing).Format(time.DateOnly), QuotedAt: at.Format(time.RFC3339), FetchedAt: at.Format(time.RFC3339)}}
+			}
+			return out
+		}
+	}
+	for _, tc := range []struct {
+		name   string
+		closed bool
+		price  Price
+		want   Money
+	}{
+		{"settled close", true, 20_000_000, 2000},
+		{"holiday keeps previous evidence", false, 20_000_000, 1000},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := t.Context()
+			s := valuationFixture(t, []CurrentPosition{{"cn", shares}},
+				[]Instrument{{ID: "cn", Market: "SH", Code: "600000", Name: "Local", Currency: CNY}})
+			// The previous trading day already has a verified sample.
+			at := stockMarketTime(t, "2026-11-19 15:05")
+			s.now = func() time.Time { return at }
+			w := StockMarketWorker{store: s, quotes: valuationQuotes(quote(10_000_000, at)),
+				marketOpen: func(context.Context, string, time.Time) (bool, error) { return true, nil }}
+			require.NoError(t, w.refreshSlot(ctx, at, []string{"SH"}))
+			// The next day is after the close; only today's tape may authorize it.
+			now := stockMarketTime(t, "2026-11-20 15:05")
+			s.now = func() time.Time { return now }
+			calls := 0
+			provider := quote(tc.price, now)
+			w = StockMarketWorker{store: s,
+				marketOpen:   func(context.Context, string, time.Time) (bool, error) { return false, nil },
+				marketClosed: func(context.Context, string, time.Time) (bool, error) { return tc.closed, nil },
+				quotes: valuationQuotes(func(ctx context.Context, batch []Instrument) map[string]QuoteResult {
+					calls++
+					return provider(ctx, batch)
+				})}
+			require.NoError(t, w.refreshSlot(ctx, now, []string{"SH"}))
+			require.Equal(t, tc.closed, calls == 1)
+			book, err := (Handler{Store: s}).stockBookView(ctx, "a")
+			require.NoError(t, err)
+			require.True(t, book.Complete)
+			require.Equal(t, tc.want, *book.PositionsValue)
+		})
+	}
+}

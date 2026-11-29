@@ -1299,6 +1299,9 @@ html.lp-tab-grabbing * {
 .ledger-page .lp-dialog-body {
   padding: 20px;
 }
+.ledger-page .lp-record-delete {
+  margin-inline-end: auto;
+}
 .ledger-page .lp-dialog-body .lp-form {
   padding: 15px 0 0;
 }

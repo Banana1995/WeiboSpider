@@ -44,6 +44,8 @@ const { locked, error, send } = useLedgerWorkspace();
 const read = reactive(useLedgerRead<AccountRecord>());
 const revisions = reactive(useLedgerRead<Page<AccountRecordRevision>>());
 const mode = ref<"create" | "edit" | "detail" | "void">(props.initialMode);
+const deleteFrom = ref<"detail" | "edit">("detail");
+const deleteReason = ref("");
 const kind = ref("in");
 const date = ref(todayShanghai());
 const recordCurrency = ref(props.account.currency);
@@ -89,13 +91,16 @@ const serialize = () =>
   ]);
 original.value = serialize();
 const dirty = computed(
-  () => mode.value !== "detail" && serialize() !== original.value,
+  () =>
+    mode.value !== "detail" &&
+    (serialize() !== original.value ||
+      (mode.value === "void" && !!deleteReason.value)),
 );
 const title = computed(() =>
   mode.value === "detail"
     ? "记录详情"
     : mode.value === "void"
-      ? "作废记录"
+      ? "删除记录"
       : mode.value === "edit"
         ? "编辑记录"
         : "记一笔",
@@ -127,6 +132,8 @@ function populate() {
   note.value = r.note;
   reason.value = "";
   original.value = serialize();
+  deleteReason.value = "";
+  if (mode.value === "void") mode.value = deleteFrom.value;
   if (r.voided) mode.value = "detail";
 }
 async function load() {
@@ -311,9 +318,23 @@ function save() {
     () => emit("close"),
   );
 }
+function confirmDeletion(from: "detail" | "edit") {
+  if (locked.value || conflict.value || !read.data || read.data.voided) return;
+  deleteFrom.value = from;
+  deleteReason.value = "";
+  mode.value = "void";
+}
 function voidRecord() {
   const r = read.data;
-  if (locked.value || conflict.value || !r || r.voided || !reason.value.trim())
+  const why = deleteReason.value.trim();
+  if (
+    mode.value !== "void" ||
+    locked.value ||
+    conflict.value ||
+    !r ||
+    r.voided ||
+    !why
+  )
     return;
   send(
     new PendingWrite<AccountRecord>(
@@ -321,10 +342,10 @@ function voidRecord() {
       "DELETE",
       {
         expected_version: r.version,
-        reason: reason.value,
+        reason: why,
       },
     ),
-    "作废记录",
+    "删除记录",
     (receipt) =>
       validRecord(receipt, props.account.id) &&
       receipt.id === r.id &&
@@ -470,14 +491,11 @@ function nextHistory() {
               编辑记录
             </button>
             <button
-              :disabled="locked"
+              :disabled="locked || conflict"
               class="lp-danger-button"
-              @click="
-                reason = '';
-                mode = 'void';
-              "
+              @click="confirmDeletion('detail')"
             >
-              作废记录
+              删除记录
             </button></template
           >
           <button :disabled="locked" @click="load">重新读取</button>
@@ -554,31 +572,54 @@ function nextHistory() {
         </details>
       </div>
       <form
-        v-else-if="mode === 'void'"
+        v-else-if="mode === 'void' && read.data"
         class="lp-form"
         @submit.prevent="voidRecord"
       >
         <p>
-          确认作废 {{ read.data?.date }} 的{{
-            read.data ? recordKind(read.data) : ""
-          }}记录？作废后不参与收益计算，修改历史仍保留。
+          确认删除
+          <strong
+            >{{ read.data.date }} · {{ recordKind(read.data)
+            }}<template v-if="read.data.flow !== null">
+              {{ money(read.data.flow.replace(/^-/, "")) }}
+              {{ read.data.currency ?? account.currency }}</template
+            ><template v-else-if="read.data.total_assets !== null">
+              {{ money(read.data.total_assets) }}
+              {{ read.data.currency ?? account.currency }}</template
+            ></strong
+          >？
+        </p>
+        <p v-if="read.data.note" class="lp-note-text">
+          备注：{{ read.data.note }}
+        </p>
+        <p v-if="read.data.flow !== null && read.data.total_assets !== null">
+          同笔记录的总资产 {{ money(read.data.total_assets) }}
+          {{ read.data.currency ?? account.currency }} 也会一并撤销。
+        </p>
+        <p class="lp-field-hint">
+          账户资产和收益将按其余有效记录重新计算。删除后可在「显示已作废」中查看原记录。
         </p>
         <fieldset :disabled="locked">
           <label
-            >作废原因<input v-model="reason" required maxlength="160"
+            >删除原因<input
+              v-model="deleteReason"
+              required
+              maxlength="160"
+              placeholder="例如：重复记账"
           /></label>
         </fieldset>
         <button v-if="conflict" type="button" :disabled="locked" @click="load">
           重新读取最新记录
         </button>
         <div class="lp-dialog-footer">
-          <button type="button" :disabled="locked" @click="requestClose">
-            取消</button
+          <button type="button" :disabled="locked" @click="mode = deleteFrom">
+            {{ deleteFrom === "edit" ? "返回编辑" : "返回详情" }}</button
           ><button
+            type="submit"
             class="lp-danger-button"
-            :disabled="locked || conflict || !reason.trim()"
+            :disabled="locked || conflict || !deleteReason.trim()"
           >
-            确认作废
+            确认删除
           </button>
         </div>
       </form>
@@ -700,6 +741,15 @@ function nextHistory() {
             {{ validation }}
           </p>
           <div class="lp-dialog-footer">
+            <button
+              v-if="mode === 'edit' && read.data && !read.data.voided"
+              type="button"
+              class="lp-danger-button lp-record-delete"
+              :disabled="locked || conflict"
+              @click="confirmDeletion('edit')"
+            >
+              删除记录
+            </button>
             <button type="button" @click="requestClose">取消</button
             ><button
               type="submit"

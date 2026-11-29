@@ -276,18 +276,15 @@ it.each(["0", "-1", "1.001"])(
     expect(writes()).toHaveLength(0);
   },
 );
-it("protects drafts on cancel and does not lock the editor merely because a dialog is open", async () => {
+it("closes an unsaved new record on cancel without writing or offering deletion", async () => {
   await start("create");
   expect(workspace.navigationLocked.value).toBe(true);
   expect(workspace.locked.value).toBe(false);
   await wrapper.get("textarea").setValue("Unsaved");
+  expect(wrapper.text()).not.toContain("删除记录");
   await click("取消");
-  expect(wrapper.text()).toContain("放弃尚未保存的修改");
-  await click("继续编辑");
-  expect((wrapper.get("textarea").element as HTMLTextAreaElement).value).toBe(
-    "Unsaved",
-  );
-  expect(wrapper.emitted("close")).toBeUndefined();
+  expect(writes()).toHaveLength(0);
+  expect(wrapper.emitted("close")).toHaveLength(1);
 });
 it("requires a reason for edits and retains the version and exact large amounts", async () => {
   await start("edit");
@@ -305,7 +302,7 @@ it("requires a reason for edits and retains the version and exact large amounts"
 });
 it("confirms a void in the same dialog with a reason and makes only one DELETE", async () => {
   await start();
-  await click("作废记录");
+  await click("删除记录");
   expect(wrapper.findAll("dialog")).toHaveLength(1);
   expect(writes()).toHaveLength(0);
   await wrapper.get('input[maxlength="160"]').setValue("Synthetic duplicate");
@@ -315,6 +312,41 @@ it("confirms a void in the same dialog with a reason and makes only one DELETE",
   expect(writes()[0]![1].method).toBe("DELETE");
   expect(wrapper.emitted("close")).toHaveLength(1);
 });
+it("confirms the saved amounts, preserves the edit draft on back and deletes only the loaded version", async () => {
+  fetcher.mockResolvedValueOnce(
+    response({ ...base, flow: "-25.50", total_assets: "130.75", version: "3" }),
+  );
+  await start("edit");
+  await wrapper.get('input[inputmode="decimal"]').setValue("66.00");
+  await wrapper.get('input[maxlength="160"]').setValue("Draft correction");
+  await click("删除记录");
+  expect(wrapper.text()).toContain("25.50 CNY");
+  expect(wrapper.text()).toContain("130.75 CNY");
+  expect(wrapper.text()).not.toContain("66.00");
+  await wrapper.get("form").trigger("submit");
+  expect(writes()).toHaveLength(0);
+  await click("返回编辑");
+  expect(
+    (wrapper.get('input[inputmode="decimal"]').element as HTMLInputElement)
+      .value,
+  ).toBe("66.00");
+  expect(
+    (wrapper.get('input[maxlength="160"]').element as HTMLInputElement).value,
+  ).toBe("Draft correction");
+  await click("删除记录");
+  await wrapper.get('input[maxlength="160"]').setValue("Duplicate");
+  await wrapper.get("form").trigger("submit");
+  await flushPromises();
+  expect(writes()).toHaveLength(1);
+  const [url, init] = writes()[0]!;
+  expect(url).toMatch(/\/accounts\/a\/records\/r$/);
+  expect(init.method).toBe("DELETE");
+  expect(JSON.parse(init.body)).toEqual({
+    expected_version: "3",
+    reason: "Duplicate",
+  });
+  expect(wrapper.emitted("close")).toHaveLength(1);
+});
 it("does not offer edits or voids for a voided record", async () => {
   fetcher.mockResolvedValueOnce(response({ ...base, voided: true }));
   await start();
@@ -322,7 +354,7 @@ it("does not offer edits or voids for a voided record", async () => {
   expect(
     wrapper
       .findAll("button")
-      .some((b) => ["编辑记录", "作废记录"].includes(b.text())),
+      .some((b) => ["编辑记录", "删除记录"].includes(b.text())),
   ).toBe(false);
 });
 it("retries a lost write using the same body and key while protecting the draft", async () => {

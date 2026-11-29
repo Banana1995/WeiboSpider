@@ -34,6 +34,9 @@ const open = ref(false);
 const panel = ref<HTMLElement>();
 const field = ref<HTMLElement>();
 const input = ref<HTMLInputElement>();
+// A popover in body can be visible above showModal() but is still inert.
+// Keep it outside the field's label and inside its own dialog's focus scope.
+const panelHost = computed(() => field.value?.closest("dialog") ?? "body");
 const now = new Date();
 const view = ref({ year: now.getFullYear(), month: now.getMonth() });
 const weeks = ["一", "二", "三", "四", "五", "六", "日"];
@@ -95,7 +98,7 @@ function pick(value: string) {
   emit("update:modelValue", value);
   emit("change", value);
   close();
-  void nextTick(() => input.value?.focus());
+  void nextTick(() => input.value?.focus({ preventScroll: true }));
 }
 function clear() {
   text.value = "";
@@ -154,6 +157,7 @@ function show() {
   open.value = true;
   void nextTick(() => {
     const el = panel.value;
+    if (!open.value || !el) return;
     place();
     try {
       (
@@ -166,9 +170,9 @@ function show() {
       el?.querySelector<HTMLButtonElement>('[data-selected="true"]') ??
       el?.querySelector<HTMLButtonElement>('[data-today="true"]') ??
       el?.querySelector<HTMLButtonElement>('[data-current="true"]');
-    active?.focus();
+    active?.focus({ preventScroll: true });
     document.addEventListener("pointerdown", outside, true);
-    document.addEventListener("keydown", escape);
+    document.addEventListener("keydown", escape, true);
     window.addEventListener("resize", close);
     window.addEventListener("scroll", close, true);
   });
@@ -184,7 +188,7 @@ function close() {
     /* already closed */
   }
   document.removeEventListener("pointerdown", outside, true);
-  document.removeEventListener("keydown", escape);
+  document.removeEventListener("keydown", escape, true);
   window.removeEventListener("resize", close);
   window.removeEventListener("scroll", close, true);
 }
@@ -195,9 +199,10 @@ function outside(event: PointerEvent) {
 }
 function escape(event: KeyboardEvent) {
   if (event.key !== "Escape") return;
+  event.preventDefault();
   event.stopPropagation();
   close();
-  input.value?.focus();
+  input.value?.focus({ preventScroll: true });
 }
 function toggle() {
   if (open.value) close();
@@ -234,6 +239,7 @@ onBeforeUnmount(close);
       class="ld-icon"
       :disabled="disabled"
       aria-label="打开日期选择"
+      :aria-expanded="open"
       @click="toggle"
     >
       <svg viewBox="0 0 16 16" aria-hidden="true">
@@ -242,7 +248,7 @@ onBeforeUnmount(close);
         />
       </svg>
     </button>
-    <Teleport to="body">
+    <Teleport v-if="open" :to="panelHost">
       <div
         ref="panel"
         popover="manual"

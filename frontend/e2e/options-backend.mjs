@@ -18,7 +18,7 @@ const env = {
   BACKEND_DATA_DIR: directory,
   BACKEND_API_TOKEN: "",
   LIQUOR_AUTO_SYNC: "false",
-  LEDGER_ENABLED: "false",
+  LEDGER_ENABLED: process.env.E2E_LEDGER_ENABLED === "true" ? "true" : "false",
   LEDGER_MCP_ENABLED: "false",
   LEDGER_WEEKLY_ENABLED: "false",
   OPTIONS_ENABLED: "true",

@@ -1,6 +1,8 @@
 package accounts
 
 import (
+	"crypto/sha256"
+	"crypto/subtle"
 	"encoding/json"
 	"errors"
 	"io"
@@ -18,6 +20,7 @@ const Prefix = "/api/platform/auth/"
 type HTTP struct {
 	store   *Store
 	secure  bool
+	machine string
 	global  *rate.Limiter
 	mu      sync.Mutex
 	names   map[string]*rate.Limiter
@@ -26,6 +29,22 @@ type HTTP struct {
 
 func NewHTTP(s *Store, secure bool) *HTTP {
 	return &HTTP{store: s, secure: secure, global: rate.NewLimiter(1, 16), names: map[string]*rate.Limiter{}, workers: make(chan struct{}, 2)}
+}
+
+// WithMachine lets a machine client that holds the server token pass the owner
+// gate without a browser session. Nginx sets the header on its internal auth
+// subrequest and strips it from public requests, so a browser cannot forge it.
+func (h *HTTP) WithMachine(token string) *HTTP {
+	h.machine = token
+	return h
+}
+
+func (h *HTTP) machineAllowed(r *http.Request) bool {
+	if h.machine == "" {
+		return false
+	}
+	actual, expected := sha256.Sum256([]byte(r.Header.Get("X-Site-Machine"))), sha256.Sum256([]byte(h.machine))
+	return subtle.ConstantTimeCompare(actual[:], expected[:]) == 1
 }
 func (h *HTTP) cookie(token string, age int) *http.Cookie {
 	name := "site_local"
@@ -100,7 +119,13 @@ func (h *HTTP) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			httpapi.Fail(w, 405, "method", "需要 GET")
 			return
 		}
-		u, ok := h.Require(w, r)
+		var u User
+		var ok bool
+		if action == Prefix+"owner" && h.machineAllowed(r) {
+			u, ok = User{ID: OwnerID}, true
+		} else {
+			u, ok = h.Require(w, r)
+		}
 		if !ok {
 			return
 		}

@@ -31,10 +31,10 @@
 
 ## 投资账本 MCP（2026-11-06）
 
-- Go platform 内置十四个账本工具（服务版本 1.5.0），入口 `/api/platform/ledger/mcp`，官方 Go MCP SDK v1.8.0，无状态 Streamable HTTP/JSON。`LEDGER_MCP_ENABLED` 本地默认 false，开启要求 `LEDGER_ENABLED=true`；Compose 配置为 true，发布状态以实际部署为准。
+- Go platform 内置十五个账本工具（服务版本 1.6.0），入口 `/api/platform/ledger/mcp`，官方 Go MCP SDK v1.8.0，无状态 Streamable HTTP/JSON。`LEDGER_MCP_ENABLED` 本地默认 false，开启要求 `LEDGER_ENABLED=true`；Compose 配置为 true，发布状态以实际部署为准。
 - 账户转入/转出使用 `ledger_list_account_cash_flows`、`ledger_record_account_cash_flow`、`ledger_edit_account_cash_flow`。账户流水按单条记录版本更正，复用网页的账户记录事务，不影响持仓。Excel 断线后可在原账户普通重导，按原始来源行及出现次数比较。详见[导入设计及维护](docs/specs/ledger-excel-import-design.md)。
 - 写入必须校验完整金融事实，缺失、null、空串、错误精度及业务冲突拒绝整笔。费用未知不补零，日期未知不补今天。字段 Schema、`ledger_get_write_contract` 和错误提示共享定义；拒绝返回 `missing_fields`、`invalid_fields`、`requirements`、`questions`。`question_tool=question` 要求 AI 用客户端 question 工具向用户补问具体数据，明确后才重提；内部 ID/版本先通过读取工具获取。
-- REST 与 MCP 共用 `applyStockCommandTx`。MCP 业务键按账户/request_id 稳定派生，回执先于外部证券解析和版本检查；金额字符串、现金基准、分红及历史回放沿用单股账本规则。余额设置不是入金。
+- REST 与 MCP 共用 `applyStockCommandTx`。MCP 业务键按账户/request_id 稳定派生，回执先于外部证券解析和版本检查。现金余额按券商渠道和币种保存；确认当前余额时无需汇率，不产生资金流水或历史总资产记录。分渠道模式用 `ledger_set_cash_balance.balances`，未提交的组合保留；`ledger_get_stock_book.cash_balances` 可读回原币明细。仅估值时换汇。
 - 2026-11-08 新增 `ledger_set_opening_positions`：空账户只知道股数时先写期初持仓（不含成本），后续 `complete_opening` 补真实成交。服务版本 1.2.0。
 - 2026-11-08 新增 `ledger_record_dividend_tax`：股息红利税按现金扣除记账（kind=`tax`），税前分红不变、税额计入 `metrics.tax`，不改持仓与成本；前端 `stockBook.ts` 增加红利税类型与标签。服务版本 1.3.0。
 - 2026-11-08 炒股流水支持 `channel`（券商账户/渠道）：交易、分红、红利税和期初持仓都可标注渠道，持仓接口返回 `channels[]` 分渠道股数，卖出只扣该渠道；页面在持仓详情展示渠道分布。服务版本 1.4.0。
@@ -66,7 +66,7 @@
 
 ## 白酒历史状态（2026-09-05 验收快照）
 
-账本持仓新增单股交易与自动现金分红（2026-09-25）：`/accounts/{id}/stock-book` 提供买卖、现金基准、单股成本收益与分红流水；新增迁移 005，保留旧数据。后台分红任务随账本服务运行，每分钟检查、市场数据缓存六小时，独立于 `LEDGER_WEEKLY_ENABLED=false`；GET/页面刷新仍只读。金额按公告口径，历史覆盖受来源限制，详见 [单股持仓说明](docs/specs/2026-09-25-stock-journal.md)。
+账本持仓新增单股交易与自动现金分红（2026-09-25）：`/accounts/{id}/stock-book` 提供买卖、现金余额、单股成本收益与分红流水；新增迁移 005，保留旧数据。后台分红任务随账本服务运行，每分钟检查、市场数据缓存六小时，独立于 `LEDGER_WEEKLY_ENABLED=false`；GET/页面刷新仍只读。金额按公告口径，历史覆盖受来源限制，详见 [单股持仓说明](docs/specs/2026-09-25-stock-journal.md)。
 
 持仓双币种展示（2026-11-14）：列表及持仓详情以证券原币市值为主，异币种下方显示后端 `account_market_value` 对应的账户币种估值；缺失时明确显示估值暂缺。列表参考汇率可点击、悬停或聚焦查看实际日期和来源；市值排序按账户币种市值，缺失项排在末尾。参考汇率仅用于当前市值展示。
 

@@ -187,7 +187,7 @@ it("edits quantity and deletes holdings inline without creating asset or flow ro
 });
 it("retries uncertain writes with the same body and idempotency key", async () => {
   await start();
-  await button("设置现金");
+  await button("设置现金余额");
   fetcher.mockRejectedValueOnce(new TypeError("response lost"));
   await save();
   expect(wrapper.emitted("locked")?.at(-1)).toEqual([true]);
@@ -200,7 +200,7 @@ it("retries uncertain writes with the same body and idempotency key", async () =
 });
 it("retains draft after version conflict and requires explicit reload", async () => {
   await start();
-  await button("设置现金");
+  await button("设置现金余额");
   await wrapper.get('[name="current_cash"]').setValue("15");
   fetcher.mockResolvedValueOnce(response({ code: "version_conflict" }, 409));
   await save();
@@ -230,7 +230,7 @@ it("distinguishes missing input from explicit zero and rejects malformed quantit
 
 it("protects inline cash drafts without locking their own save, and clears the navigation guard on cancel", async () => {
   await start();
-  await button("设置现金");
+  await button("设置现金余额");
   expect(workspace.navigationLocked.value).toBe(true);
   expect(workspace.locked.value).toBe(false);
   await wrapper.get('[name="current_cash"]').setValue("125.25");
@@ -328,7 +328,7 @@ it("does not show quote values from another holdings version or while refreshing
 
 it("requires an explicit discard before reloading a conflicting draft", async () => {
   await start();
-  await button("设置现金");
+  await button("设置现金余额");
   await wrapper.get('[name="current_cash"]').setValue("15");
   fetcher.mockResolvedValueOnce(response({ code: "version_conflict" }, 409));
   await save();

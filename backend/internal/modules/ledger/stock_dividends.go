@@ -508,7 +508,11 @@ func (w *DividendWorker) syncAccount(ctx context.Context, id string) error {
 			if !event.valid() {
 				return ErrOperation
 			}
-			if event.PayDate > today || i.Currency == st.account.Currency || st.journal.Cash == nil || event.PayDate <= st.journal.Cash.Date {
+			cashDate := st.journal.earliestCash().Date
+			if st.journal.Cash != nil {
+				cashDate = st.journal.Cash.Date
+			}
+			if event.PayDate > today || i.Currency == st.account.Currency || cashDate == "" || event.PayDate <= cashDate || len(st.journal.CashBalances) > 0 && nativeBShare(i) {
 				continue
 			}
 			key := event.ID + "/" + string(st.account.Currency)

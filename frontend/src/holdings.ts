@@ -21,6 +21,7 @@ export interface HoldingItem {
   fx: FXQuote | null;
 }
 export interface HoldingsView {
+  cash_balances?: import("./cashBalances").CashBalance[];
   account_id: string;
   currency: Currency;
   source: "manual_snapshot";
@@ -82,7 +83,8 @@ export function validateHoldings(
     !nullable(v.cash, 2) ||
     !nullable(v.total_assets, 2) ||
     (v.configured
-      ? v.cash === null || !versionString(v.manual_version)
+      ? (v.cash === null && !(v.cash_balances?.length && !v.complete)) ||
+        !versionString(v.manual_version)
       : v.cash !== null ||
         v.complete ||
         v.total_assets !== null ||

@@ -48,8 +48,33 @@ func (s valuationSnapshot) validate() error {
 	v := s.Valuation
 	if v.Source == "manual_snapshot" {
 		c := v.CurrentHoldings
-		if c == nil || c.AccountID != v.AccountID || c.Snapshot == nil || !c.Snapshot.valid() || c.Snapshot.Cash != v.Cash || len(c.Snapshot.Positions) != len(v.Items) {
+		if c == nil || c.AccountID != v.AccountID || c.Snapshot == nil || !c.Snapshot.valid() || v.CashValueUnavailable || len(c.Snapshot.Positions) != len(v.Items) {
 			return ErrCorrupt
+		}
+		rows := c.Snapshot.CashBalances
+		if len(rows) == 0 {
+			if c.Snapshot.Cash != v.Cash || len(v.CashFX) != 0 {
+				return ErrCorrupt
+			}
+		} else {
+			native, e := cashInCurrency(rows, v.Currency)
+			if e != nil || native != c.Snapshot.Cash {
+				return ErrCorrupt
+			}
+			t, err := time.Parse(time.RFC3339Nano, v.CalculatedAt)
+			needed := foreignCashCurrencies(rows, v.Currency)
+			if err != nil || len(needed) != len(v.CashFX) {
+				return ErrCorrupt
+			}
+			for _, base := range needed {
+				if !validPositionFX(v.CashFX[base], base, v.Currency, v.AsOf, t) {
+					return ErrCorrupt
+				}
+			}
+			m, ok, e := cashValue(rows, v.Currency, v.CashFX)
+			if e != nil || !ok || m != v.Cash {
+				return ErrCorrupt
+			}
 		}
 		if _, err := positiveInteger(c.AuditID); err != nil {
 			return ErrCorrupt

@@ -84,7 +84,7 @@ func TestMCPContractFXBranchesAndQuestionRecovery(t *testing.T) {
 	query := MCPContractQuery{ToolName: "ledger_record_trade", AccountID: "a", Instrument: &in.Instrument, Date: "2026-09-06"}
 	contract := mcpCall[MCPWriteContract](t, c, "ledger_get_write_contract", query)
 	require.Equal(t, "optional", contractRequirement(t, contract, "fx").Status)
-	require.Contains(t, contractRequirement(t, contract, "fx").Reason, "未设置现金基准")
+	require.Contains(t, contractRequirement(t, contract, "fx").Reason, "未设置现金余额")
 	mcpCall[MCPStockWriteResult](t, c, "ledger_set_cash_balance", MCPCashInput{MCPWriteFields: MCPWriteFields{RequestID: "cash-fx", AccountID: "a", ExpectedVersion: "1"}, ObservedDate: "2026-09-06", Amount: "1000", Currency: CNY})
 	contract = mcpCall[MCPWriteContract](t, c, "ledger_get_write_contract", query)
 	require.Equal(t, "required", contractRequirement(t, contract, "fx").Status)

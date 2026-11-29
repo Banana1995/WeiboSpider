@@ -65,8 +65,10 @@ func mcpToolFailure(err error) *MCPToolError {
 		return mcpIssue("idempotency_conflict", "同一请求 ID 已用于不同内容", "inspect_receipt", "request_id")
 	case errors.Is(err, ErrStockQuantity):
 		code, message, retry = "stock_quantity", "历史卖出超过当时持有数量", "correct_history"
+	case errors.Is(err, errCashChannel):
+		code, message, retry = "cash_channel_missing", "请核对交易的券商渠道，并填写该渠道结算币种的现金余额", "correct_history_or_balance"
 	case errors.Is(err, ErrStockCash):
-		code, message, retry = "stock_cash", "现金基准后的余额不足", "correct_history_or_balance"
+		code, message, retry = "stock_cash", "现金余额不足", "correct_history_or_balance"
 	case errors.Is(err, ErrVoided):
 		code, message, retry = "operation_voided", "记录已经作废", "inspect_entry"
 	case errors.Is(err, ErrPrecision):

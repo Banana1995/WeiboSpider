@@ -26,8 +26,9 @@ type Instrument struct {
 }
 
 type AccountState struct {
-	Currency Currency
-	Cash     Money
+	Currency     Currency
+	Cash         Money
+	CashBalances []CashBalance `json:"cash_balances,omitempty"`
 }
 
 var (

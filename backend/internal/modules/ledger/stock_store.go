@@ -34,14 +34,15 @@ type StockOpening struct {
 	Quantity   Quantity       `json:"quantity"`
 }
 type StockCommand struct {
-	Action          string          `json:"action"`
-	ExpectedVersion string          `json:"expected_version"`
-	ID              string          `json:"id,omitempty"`
-	Entry           *StockInput     `json:"entry,omitempty"`
-	Security        *instrumentJSON `json:"security,omitempty"`
-	Cash            *Money          `json:"cash,omitempty"`
-	Openings        []StockOpening  `json:"openings,omitempty"`
-	ReplaceOpening  bool            `json:"replace_opening,omitempty"`
+	Action          string             `json:"action"`
+	ExpectedVersion string             `json:"expected_version"`
+	ID              string             `json:"id,omitempty"`
+	Entry           *StockInput        `json:"entry,omitempty"`
+	Security        *instrumentJSON    `json:"security,omitempty"`
+	Cash            *Money             `json:"cash,omitempty"`
+	CashBalances    []CashBalanceInput `json:"cash_balances,omitempty"`
+	Openings        []StockOpening     `json:"openings,omitempty"`
+	ReplaceOpening  bool               `json:"replace_opening,omitempty"`
 }
 type StockWriteResult struct {
 	AccountID string `json:"account_id"`
@@ -101,6 +102,16 @@ func readStockState(ctx context.Context, tx *sql.Tx, id string) (stockState, err
 	}
 	if a := st.journal.Cash; a != nil && (a.Amount < 0 || !validDate(a.Date) || a.Sequence < 0) {
 		return st, ErrCorrupt
+	}
+	if rows := st.journal.CashBalances; len(rows) > 0 {
+		if len(rows) > maxCashBalances || st.journal.Cash != nil {
+			return st, ErrCorrupt
+		}
+		for n, p := range rows {
+			if !validDate(p.Date) || p.Sequence < 0 || !validChannelName(p.Channel) || !p.Currency.valid() || p.Amount < 0 || n > 0 && compareCash(rows[n-1].CashBalance, p.CashBalance) >= 0 {
+				return st, ErrCorrupt
+			}
+		}
 	}
 	rows, err := tx.QueryContext(ctx, `SELECT e.id,e.sequence,e.version,e.payload,coalesce(a.after_json,'') FROM stock_entries e LEFT JOIN audit_log a ON a.id=e.audit_id AND a.entity_type='stock_entry' AND a.account_id=e.account_id AND a.entity_id=e.id AND a.version=e.version WHERE e.account_id=? ORDER BY e.sequence LIMIT ?`, id, maxStockEntries+1)
 	if err != nil {
@@ -282,7 +293,7 @@ func saveStockProjection(ctx context.Context, tx *sql.Tx, st *stockState, key, s
 	if len(positions) > 200 {
 		return 0, ErrOperation
 	}
-	cash, err := stockCash(st.journal, st.entries, today)
+	cash, balances, err := st.projectCash(today)
 	if err != nil {
 		return 0, err
 	}
@@ -290,7 +301,7 @@ func saveStockProjection(ctx context.Context, tx *sql.Tx, st *stockState, key, s
 	if err != nil {
 		return 0, err
 	}
-	next := HoldingsSnapshot{Version: strconv.FormatInt(v+1, 10), SavedAt: stamp, Cash: cash, Positions: []CurrentPosition{}}
+	next := HoldingsSnapshot{Version: strconv.FormatInt(v+1, 10), SavedAt: stamp, Cash: cash, CashBalances: balances, Positions: []CurrentPosition{}}
 	for id, p := range positions {
 		if p.quantity > 0 {
 			next.Positions = append(next.Positions, CurrentPosition{id, p.quantity})
@@ -351,6 +362,9 @@ func saveStockProjection(ctx context.Context, tx *sql.Tx, st *stockState, key, s
 }
 
 func (s *Store) WriteStock(ctx context.Context, account, key string, c StockCommand) (json.RawMessage, error) {
+	if c.CashBalances != nil && (len(c.CashBalances) == 0 || c.Cash != nil || c.Action != "cash") {
+		return nil, ErrOperation
+	}
 	if !validID(account) || !validID(key) {
 		return nil, ErrOperation
 	}
@@ -471,16 +485,32 @@ func (s *Store) applyStockCommandTx(ctx context.Context, tx *sql.Tx, account, ke
 				return err
 			}
 		}
+		if c.CashBalances != nil && c.Action != "cash" {
+			return ErrOperation
+		}
 		switch c.Action {
 		case "cash":
-			if c.Cash == nil || *c.Cash < 0 || c.Entry != nil || c.ID != "" || c.ReplaceOpening {
+			if (c.Cash == nil) == (c.CashBalances == nil) || c.Entry != nil || c.ID != "" || c.ReplaceOpening || len(c.Openings) > 0 {
 				return ErrOperation
 			}
 			var sequence int64
 			for _, e := range st.entries {
 				sequence = max(sequence, e.Sequence)
 			}
-			st.journal.Cash = &CashAnchor{Amount: *c.Cash, Date: today, Sequence: sequence}
+			if c.CashBalances != nil {
+				rows, err := checkedCashInput(c.CashBalances)
+				if err != nil {
+					return err
+				}
+				if err := st.journal.observeCash(rows, today, sequence); err != nil {
+					return err
+				}
+			} else {
+				if *c.Cash < 0 || len(st.journal.CashBalances) > 0 {
+					return ErrOperation
+				}
+				st.journal.Cash = &CashAnchor{Amount: *c.Cash, Date: today, Sequence: sequence}
+			}
 		case "openings":
 			if c.Entry != nil || c.Cash != nil || c.ID != "" || c.ReplaceOpening || len(c.Openings) == 0 || len(c.Openings) > maxStockOpenings {
 				return ErrOperation
@@ -584,7 +614,7 @@ func (s *Store) applyStockCommandTx(ctx context.Context, tx *sql.Tx, account, ke
 				if next.Event != nil && (in.Kind != "dividend" || in.Date != next.Event.ExDate) {
 					return ErrOperation
 				}
-				if next.Event != nil && in.FX == 0 {
+				if next.Event != nil && in.FX == 0 && !(len(st.journal.CashBalances) > 0 && nativeBShare(i)) {
 					return ErrOperation
 				}
 				if in.Channel != "" && !validChannelName(in.Channel) {
@@ -676,8 +706,11 @@ func (s *Store) applyStockCommandTx(ctx context.Context, tx *sql.Tx, account, ke
 		default:
 			return ErrOperation
 		}
-		if err := reconcileStockDividends(ctx, tx, &st, today, stamp, key); err != nil {
-			return err
+		// Counting broker cash alone cannot create or replace a dividend entry.
+		if c.CashBalances == nil {
+			if err := reconcileStockDividends(ctx, tx, &st, today, stamp, key); err != nil {
+				return err
+			}
 		}
 		if _, err := saveStockProjection(ctx, tx, &st, key, "human", today, stamp); err != nil {
 			return err
@@ -851,7 +884,7 @@ func (r *autoRound) closedItem(last StockEntry, inst Instrument) (ClosedItem, bo
 		}
 	}
 	entry := StockEntry{
-		ID: "auto-" + last.InstrumentID + "-" + last.Date + "-" + strconv.FormatInt(last.Sequence, 10),
+		ID:      "auto-" + last.InstrumentID + "-" + last.Date + "-" + strconv.FormatInt(last.Sequence, 10),
 		Version: "1", Sequence: last.Sequence, InstrumentID: last.InstrumentID,
 		Kind: "closed", Date: last.Date, Channel: channel, Closed: closed,
 	}
@@ -871,21 +904,22 @@ func stockDays(from, to string) int {
 }
 
 type StockBook struct {
-	RefreshMisses  int          `json:"refresh_misses,omitempty"`
-	AccountID      string       `json:"account_id"`
-	Currency       Currency     `json:"currency"`
-	Version        string       `json:"version"`
-	Cash           Money        `json:"cash"`
-	CashDate       string       `json:"cash_date"`
-	AsOf           string       `json:"as_of"`
-	PositionsValue *Money       `json:"positions_value"`
-	TotalAssets    *Money       `json:"total_assets"`
-	Complete       bool         `json:"complete"`
-	Items          []StockItem  `json:"items"`
-	Entries        []StockEntry `json:"entries"`
-	Closed         []ClosedItem `json:"closed"`
-	SyncCheckedAt  string       `json:"sync_checked_at"`
-	SyncMessage    string       `json:"sync_message"`
+	RefreshMisses  int           `json:"refresh_misses,omitempty"`
+	AccountID      string        `json:"account_id"`
+	Currency       Currency      `json:"currency"`
+	Version        string        `json:"version"`
+	Cash           Money         `json:"cash"`
+	CashBalances   []CashBalance `json:"cash_balances,omitempty"`
+	CashDate       string        `json:"cash_date"`
+	AsOf           string        `json:"as_of"`
+	PositionsValue *Money        `json:"positions_value"`
+	TotalAssets    *Money        `json:"total_assets"`
+	Complete       bool          `json:"complete"`
+	Items          []StockItem   `json:"items"`
+	Entries        []StockEntry  `json:"entries"`
+	Closed         []ClosedItem  `json:"closed"`
+	SyncCheckedAt  string        `json:"sync_checked_at"`
+	SyncMessage    string        `json:"sync_message"`
 }
 
 func (h Handler) stockBookView(ctx context.Context, id string) (StockBook, error) {
@@ -952,16 +986,19 @@ func (h Handler) pricedStockBook(ctx context.Context, id string, refresh bool) (
 	})
 	if st.current.Snapshot != nil {
 		out.Cash = st.current.Snapshot.Cash
+		out.CashBalances = st.current.Snapshot.CashBalances
 	}
 	if st.journal.Cash != nil {
 		out.CashDate = st.journal.Cash.Date
+	} else if len(st.journal.CashBalances) > 0 {
+		out.CashDate = st.journal.earliestCash().Date
 	}
 	ids := []string{}
 	for id := range positions {
 		ids = append(ids, id)
 	}
 	slices.Sort(ids)
-	view := HoldingsView{Configured: true, Currency: out.Currency, AsOf: today, Cash: &out.Cash, Items: []HoldingItem{}}
+	view := HoldingsView{Configured: true, Currency: out.Currency, AsOf: today, Cash: &out.Cash, CashBalances: out.CashBalances, Items: []HoldingItem{}}
 	instruments := []Instrument{}
 	var held []Instrument
 	for _, id := range ids {
@@ -985,6 +1022,18 @@ func (h Handler) pricedStockBook(ctx context.Context, id string, refresh bool) (
 	}
 	if err != nil {
 		return out, err
+	}
+	// A currency can remain as cash after its last security was sold.
+	for _, base := range foreignCashCurrencies(out.CashBalances, out.Currency) {
+		r := FXRequest{Base: base, Quote: out.Currency, Mode: "latest"}
+		if _, ok := rates[r]; !ok && h.FX != nil && !slices.ContainsFunc(held, func(i Instrument) bool { return i.Currency == base }) {
+			fc, cancel := context.WithTimeout(ctx, quoteNetworkTimeout)
+			q, e := h.FX.Fetch(fc, r)
+			cancel()
+			if e == nil && validPositionFX(q, base, out.Currency, today, h.Store.now()) {
+				rates[r] = q
+			}
+		}
 	}
 	if err = valueHoldings(ctx, &view, instruments, quotes, rates, h.Store.now); err != nil {
 		return out, err
@@ -1022,6 +1071,6 @@ func stockStateChanged(st stockState, original []StockEntry, today string) bool 
 	if !reflect.DeepEqual(st.entries, original) {
 		return true
 	}
-	cash, err := stockCash(st.journal, st.entries, today)
-	return err == nil && st.current.Snapshot != nil && cash != st.current.Snapshot.Cash
+	cash, rows, err := st.projectCash(today)
+	return err == nil && st.current.Snapshot != nil && (cash != st.current.Snapshot.Cash || !slices.Equal(rows, st.current.Snapshot.CashBalances))
 }

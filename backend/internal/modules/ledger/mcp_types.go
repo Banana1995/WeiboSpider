@@ -83,9 +83,10 @@ type MCPEditInput struct {
 
 type MCPCashInput struct {
 	MCPWriteFields
-	ObservedDate string   `json:"observed_date"`
-	Amount       string   `json:"amount"`
-	Currency     Currency `json:"currency"`
+	ObservedDate string             `json:"observed_date"`
+	Amount       string             `json:"amount,omitempty"`
+	Currency     Currency           `json:"currency,omitempty"`
+	Balances     []CashBalanceInput `json:"balances,omitempty"`
 }
 
 type MCPOpeningsInput struct {
@@ -145,6 +146,7 @@ type mcpStockIntent struct {
 	Value         MCPReplacement        `json:"value"`
 	Openings      []MCPOpeningPosition  `json:"openings,omitempty"`
 	Closed        *StockClosed          `json:"closed,omitempty"`
+	Balances      []CashBalanceInput    `json:"balances,omitempty"`
 }
 
 var mcpUnsignedDecimal = regexp.MustCompile(`^[0-9]+(?:\.[0-9]+)?$`)
@@ -345,6 +347,15 @@ func normalizeMCPWrite(tool string, input any) (mcpStockIntent, error) {
 		}
 		in.Write, in.Action, in.ObservedDate = v.MCPWriteFields, "cash", v.ObservedDate
 		in.Value = MCPReplacement{Amount: v.Amount, Currency: v.Currency}
+		if v.Balances != nil {
+			rows, err := checkedCashInput(v.Balances)
+			if err != nil || v.Amount != "" || v.Currency != "" {
+				return in, mcpInvalid("balances")
+			}
+			for _, r := range rows {
+				in.Balances = append(in.Balances, CashBalanceInput{r.Channel, r.Currency, copyMoney(&r.Amount)})
+			}
+		}
 	default:
 		return in, ErrOperation
 	}
@@ -364,6 +375,9 @@ func normalizeMCPWrite(tool string, input any) (mcpStockIntent, error) {
 			}
 			in.Openings[n].Channel = channel
 		}
+		return in, nil
+	}
+	if in.Balances != nil {
 		return in, nil
 	}
 	if in.Closed != nil {
@@ -453,23 +467,25 @@ type MCPRelatedChanges struct {
 }
 
 type MCPStockWriteResult struct {
-	SchemaVersion    int                 `json:"schema_version"`
-	RequestID        string              `json:"request_id"`
-	AccountID        string              `json:"account_id"`
-	Tool             string              `json:"tool"`
-	Action           string              `json:"action"`
-	ReceiptID        string              `json:"receipt_id"`
-	AuditID          string              `json:"audit_id"`
-	RecordedAt       string              `json:"recorded_at"`
-	BusinessDate     string              `json:"business_date"`
-	VersionBefore    string              `json:"version_before"`
-	VersionAfter     string              `json:"version_after"`
-	Entry            *StockEntry         `json:"entry"`
-	PositionsChanged []MCPPositionChange `json:"positions_changed"`
-	Cash             MCPCashChange       `json:"cash"`
-	CashAnchorBefore *CashAnchor         `json:"cash_anchor_before"`
-	CashAnchorAfter  *CashAnchor         `json:"cash_anchor_after"`
-	CashEffectReason string              `json:"cash_effect_reason"`
-	RelatedChanges   MCPRelatedChanges   `json:"related_changes"`
-	Notices          []string            `json:"notices"`
+	SchemaVersion      int                 `json:"schema_version"`
+	RequestID          string              `json:"request_id"`
+	AccountID          string              `json:"account_id"`
+	Tool               string              `json:"tool"`
+	Action             string              `json:"action"`
+	ReceiptID          string              `json:"receipt_id"`
+	AuditID            string              `json:"audit_id"`
+	RecordedAt         string              `json:"recorded_at"`
+	BusinessDate       string              `json:"business_date"`
+	VersionBefore      string              `json:"version_before"`
+	VersionAfter       string              `json:"version_after"`
+	Entry              *StockEntry         `json:"entry"`
+	PositionsChanged   []MCPPositionChange `json:"positions_changed"`
+	Cash               MCPCashChange       `json:"cash"`
+	CashBalancesBefore []CashBalance       `json:"cash_balances_before,omitempty"`
+	CashBalancesAfter  []CashBalance       `json:"cash_balances_after,omitempty"`
+	CashAnchorBefore   *CashAnchor         `json:"cash_anchor_before"`
+	CashAnchorAfter    *CashAnchor         `json:"cash_anchor_after"`
+	CashEffectReason   string              `json:"cash_effect_reason"`
+	RelatedChanges     MCPRelatedChanges   `json:"related_changes"`
+	Notices            []string            `json:"notices"`
 }

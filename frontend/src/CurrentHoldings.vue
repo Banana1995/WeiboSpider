@@ -315,7 +315,7 @@ async function save() {
       ).size !== positions.value.length
     ) {
       error.value =
-        "请填写非负现金（最多 2 位小数）、正数量（最多 6 位小数），证券不得重复。";
+        "请填写非负现金余额（最多 2 位小数）、正数量（最多 6 位小数），证券不得重复。";
       return;
     }
     const input: CurrentHoldingsInput = {
@@ -423,17 +423,27 @@ async function save() {
     </p>
     <div v-if="read.data" class="lp-holdings-totals">
       <div>
-        <span>当前现金 · {{ currency }}</span>
-        <strong v-if="!(editing && editTarget === 'cash')">{{
-          money(read.data.snapshot?.cash)
-        }}</strong>
+        <span>现金余额</span>
+        <p
+          v-for="r in read.data.snapshot?.cash_balances"
+          :key="`${r.channel}/${r.currency}`"
+        >
+          {{ r.channel }} · {{ money(r.amount) }} {{ r.currency }}
+        </p>
+        <strong
+          v-if="
+            !read.data.snapshot?.cash_balances?.length &&
+            !(editing && editTarget === 'cash')
+          "
+          >{{ money(read.data.snapshot?.cash) }} {{ currency }}</strong
+        >
         <button
           v-if="!(editing && editTarget === 'cash')"
           class="lp-text-button lp-cash-edit"
           :disabled="blocked || blockingEdit"
           @click="openEdit('cash')"
         >
-          {{ read.data.snapshot ? "编辑现金" : "设置现金" }}
+          {{ read.data.snapshot ? "编辑现金余额" : "设置现金余额" }}
         </button>
         <form
           v-else
@@ -442,7 +452,7 @@ async function save() {
           @submit.prevent="save"
         >
           <label
-            >现金金额（{{ currency }}）<input
+            >现金余额（{{ currency }}）<input
               v-model="cash"
               name="current_cash"
               inputmode="decimal"
@@ -455,7 +465,7 @@ async function save() {
               class="lp-primary"
               :disabled="blocked || error.includes('[version_conflict]')"
             >
-              保存现金</button
+              保存现金余额</button
             ><button type="button" :disabled="!!pending" @click="closeEdit">
               取消
             </button>
@@ -465,7 +475,7 @@ async function save() {
       <div class="lp-reference-total">
         <span>参考总资产 · {{ currency }}</span
         ><strong>{{ money(quotes?.total_assets) }}</strong
-        ><small>现金 + 证券折合市值</small>
+        ><small>现金余额 + 证券折合市值</small>
       </div>
     </div>
     <p v-if="quotes && !quotes.complete" class="lp-reference" role="status">
@@ -605,8 +615,8 @@ async function save() {
     <p v-else-if="read.data && !editing" class="lp-muted">
       {{
         read.data.snapshot
-          ? "暂无证券持仓，可添加股票；现金也可以为零。"
-          : "尚未设置当前持仓。设置当前现金或添加第一只股票。"
+          ? "暂无证券持仓，可添加股票；现金余额也可以为零。"
+          : "尚未设置当前持仓。设置现金余额或添加第一只股票。"
       }}
     </p>
     <p

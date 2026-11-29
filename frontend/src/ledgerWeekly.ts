@@ -21,7 +21,7 @@ export const weeklyReasons = {
   storage_error: "保存失败",
 } as const;
 export const weeklySources = {
-  holdings_current: "当前持仓 / 现金",
+  holdings_current: "当前持仓 / 现金余额",
   account_record_carry: "沿用最近总资产",
 } as const;
 export interface WeeklyStatus {

@@ -87,7 +87,7 @@ func registerLedgerTools(server *mcp.Server, s MCPService, logger *slog.Logger) 
 		mcpObject(mcpSchema{"query": mcpString("账户名称包含匹配", 512), "limit": mcpLimit(), "cursor": mcpID("上一页next_cursor；省略表示第一页")}), true, false, s.Accounts)
 	addLedgerTool(server, logger, "ledger_search_instruments", "查询受支持股票的准确市场、代码和币种；查询不会创建证券。",
 		mcpObject(mcpSchema{"query": mcpString("证券名称或准确代码", 96), "market": mcpEnum("SH", "SZ", "HK")}, "query"), true, true, s.SearchInstruments)
-	addLedgerTool(server, logger, "ledger_get_stock_book", "读取当前持仓version、现金基准和成本；默认无交易明细。include_entries=true可分页。日期筛选仅用于流水。已作废记录需include_voided=true。无行情依赖，不触发采集。",
+	addLedgerTool(server, logger, "ledger_get_stock_book", "读取当前持仓version、现金余额和成本。cash_balances按渠道、币种列出；cash仅为账户币种的原币小计。默认无交易明细，include_entries=true可分页。无行情依赖。",
 		mcpObject(mcpSchema{
 			"account_id": mcpID("账户ID"), "include_closed": mcpSchema{"type": "boolean"}, "include_entries": mcpSchema{"type": "boolean"},
 			"entry_id": mcpID("精确读取某笔流水，与cursor互斥"), "instrument_id": mcpID("筛选证券ID"), "from": mcpDate("流水起日"), "to": mcpDate("流水止日"),
@@ -117,7 +117,7 @@ func registerLedgerTools(server *mcp.Server, s MCPService, logger *slog.Logger) 
 		mcpWriteSchema("ledger_edit_entry"), false, false, func(ctx context.Context, in MCPEditInput) (MCPStockWriteResult, error) {
 			return s.Write(ctx, "ledger_edit_entry", in)
 		})
-	addLedgerTool(server, logger, "ledger_set_cash_balance", "设置当前实际剩余现金及基准，不表示入金。实际余额或观测日不明确时必须调用question补问，不能默认余额为0。首次提交observed_date须为当前业务日。超时跨日重试仍使用原参数。",
+	addLedgerTool(server, logger, "ledger_set_cash_balance", "设置当前现金余额，不表示入金。分渠道使用balances，按原币填写，不需汇率。实际余额或观测日不明确时必须调用question补问。首次提交observed_date须为当前业务日。超时重试仍使用原参数。",
 		mcpWriteSchema("ledger_set_cash_balance"), false, false,
 		func(ctx context.Context, in MCPCashInput) (MCPStockWriteResult, error) {
 			return s.Write(ctx, "ledger_set_cash_balance", in)

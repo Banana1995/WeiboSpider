@@ -176,6 +176,10 @@ func (s MCPService) prepareCommand(ctx context.Context, tx *sql.Tx, in mcpStockI
 		if in.ObservedDate != today {
 			return c, mcpIssue("invalid_observed_date", "余额日期必须为当前业务日", "obtain_current_balance", "observed_date")
 		}
+		if in.Balances != nil {
+			c.CashBalances = in.Balances
+			return c, nil
+		}
 		if in.Value.Currency != st.account.Currency {
 			return c, mcpIssue("currency_mismatch", "余额币种必须与账户一致", "fix_input", "currency")
 		}
@@ -245,7 +249,7 @@ func (s MCPService) prepareCommand(ctx context.Context, tx *sql.Tx, in mcpStockI
 		}
 		e.FX = 100000000
 	}
-	needsFX, _ := mcpNeedsFX(st, identity.Currency, e.Date, c.ReplaceOpening, previous)
+	needsFX, _ := mcpNeedsFX(st, *identity, e.Channel, e.Date, c.ReplaceOpening, previous)
 	if e.FX == 0 && needsFX {
 		return c, mcpIssue("fx_required", "请提供每单位证券币种对应账户币种的结算汇率", "supply_fx", "fx")
 	}
@@ -290,8 +294,10 @@ func mcpMutationResult(in mcpStockIntent, key string, command StockCommand, chan
 	out.Cash.Currency = after.account.Currency
 	if before.current.Snapshot != nil {
 		out.Cash.Before = before.current.Snapshot.Cash
+		out.CashBalancesBefore = before.current.Snapshot.CashBalances
 	}
 	out.Cash.After = after.current.Snapshot.Cash
+	out.CashBalancesAfter = after.current.Snapshot.CashBalances
 	var err error
 	out.Cash.Delta, err = SubMoney(out.Cash.After, out.Cash.Before)
 	if err != nil {
@@ -359,11 +365,11 @@ func mcpMutationResult(in mcpStockIntent, key string, command StockCommand, chan
 		out.CashEffectReason = "opening_basis"
 	case command.ReplaceOpening:
 		out.CashEffectReason = "opening_completion"
-	case before.journal.Cash == nil:
+	case before.journal.Cash == nil && len(before.journal.CashBalances) == 0:
 		out.CashEffectReason = "no_anchor"
 	case in.Action == "replace" || in.Action == "void":
 		out.CashEffectReason = "recalculated"
-	case out.Entry != nil && out.Entry.Date < before.journal.Cash.Date:
+	case out.Entry != nil && (before.journal.Cash != nil && out.Entry.Date < before.journal.Cash.Date || len(before.journal.CashBalances) > 0 && before.cashCovered(*out.Entry)):
 		out.CashEffectReason = "covered_by_anchor"
 	default:
 		out.CashEffectReason = "settled"
@@ -371,7 +377,7 @@ func mcpMutationResult(in mcpStockIntent, key string, command StockCommand, chan
 	if len(after.journal.Openings) > 0 {
 		out.Notices = append(out.Notices, "unknown_opening_cost")
 	}
-	if out.Entry != nil && out.Entry.FX == 0 {
+	if out.Entry != nil && out.Entry.FX == 0 && !(len(after.journal.CashBalances) > 0 && nativeBShare(after.instruments[out.Entry.InstrumentID])) {
 		out.Notices = append(out.Notices, "fx_unsettled")
 	}
 	if out.CashEffectReason == "covered_by_anchor" {

@@ -39,6 +39,7 @@ export interface ValuationItem {
   error_code?: string;
 }
 export interface Valuation {
+  cash_value_unavailable?: boolean;
   source: "manual_snapshot";
   current_holdings?: import("./currentHoldings").CurrentHoldings;
   ledger_revision: string;
@@ -97,6 +98,8 @@ export interface Page<T> {
 const errors: Record<string, string> = {
   stock_quantity: "卖出数量超过该日期的持股数量，请核对买卖记录",
   stock_cash: "现金余额不足，请先更新现金余额或核对交易日期",
+  cash_channel_missing:
+    "请核对交易的券商渠道，并先填写该渠道结算币种的现金余额",
   stock_managed: "请通过个股交易记录调整持仓，通过现金入口更新余额",
   network_error: "网络连接中断，请重试",
   login_required: "登录已过期，请重新登录",

@@ -59,9 +59,9 @@ const errors: Record<string, string> = {
         historical
           ? "保存时参考估值，非当前资产、非收益率"
           : "当前参考估值，非收益率"
-      }}；现金+持仓数量×报价×{{
+      }}；现金余额与持仓市值按{{
         historical ? "保存时参考汇率" : "最新参考汇率"
-      }}；成本不参与估值；行情与汇率可能不同日期，实际成交汇率不随刷新改写
+      }}汇总；成本不参与估值；行情与汇率可能不同日期，实际成交汇率不随刷新改写
     </p>
     <p v-if="snapshot && stale" role="alert">
       过期：以下为上次读取快照，不能视为当前资产。{{
@@ -101,7 +101,12 @@ const errors: Record<string, string> = {
         {{ snapshot.currency }}
       </p>
       <p data-test="valuation-cash">
-        快照现金 {{ show(snapshot.cash) }} {{ snapshot.currency }}
+        现金余额（估值）
+        {{
+          snapshot.cash_value_unavailable
+            ? "汇率暂缺"
+            : `${show(snapshot.cash)} ${snapshot.currency}`
+        }}
       </p>
       <p>
         持仓总市值 {{ show(snapshot.positions_value) }} {{ snapshot.currency }}

@@ -8,7 +8,7 @@ import (
 	"strings"
 )
 
-const mcpContractVersion = "2026-11-22"
+const mcpContractVersion = "2026-11-29"
 
 // These annotations travel with the actual input schema: help text, diagnostics
 // and field discovery cannot maintain a different list of required fields.
@@ -94,9 +94,14 @@ func mcpWriteSchema(tool string) mcpSchema {
 		return mcpObject(p, append(required, "instrument", "opened_on", "closed_on", "quantity", "income", "expense", "fees", "profit", "profit_rate", "currency", "flows")...)
 	case "ledger_set_cash_balance":
 		p["observed_date"] = mcpField(mcpDate("当前实际现金的北京时间日期，首次提交必须为当前业务日"), "余额观测日", "Asia/Shanghai", "user", "请确认当前业务日的实际余额，不能把过去余额当作当前余额。")
-		p["amount"] = mcpFinancial("2", false, "当前实际剩余现金，账户币种，非负，最多2位小数；不是入金；明确零余额合法", "实际现金余额", "账户币种", "当前实际剩余现金是多少？如果余额确实为零，请明确为零。")
+		p["amount"] = mcpFinancial("2", false, "未分渠道时的现金余额，账户币种，非负，最多2位小数", "现金余额", "账户币种", "当前现金余额是多少？")
 		p["currency"] = mcpField(mcpEnum("CNY", "HKD", "USD"), "账户币种", "ISO 4217", "ledger", "调用ledger_list_accounts确认账户币种。")
-		return mcpObject(p, append(required, "observed_date", "amount", "currency")...)
+		row := mcpObject(mcpSchema{"channel": mcpValueProperties(false)["channel"], "currency": mcpField(mcpEnum("CNY", "HKD", "USD"), "现金币种", "ISO 4217", "user", "这个渠道的现金余额是什么币种？"), "amount": mcpFinancial("2", false, "券商现金余额原币金额；非负，最多2位小数", "现金余额", "原币", "该渠道这个币种的现金余额是多少？")}, "channel", "currency", "amount")
+		p["balances"] = mcpField(mcpSchema{"type": "array", "minItems": 1, "maxItems": maxCashBalances, "items": row, "description": "按渠道和币种更新，一次原子保存；未提交的渠道和币种保留。首次分渠道取代旧的单一余额。"}, "分渠道现金余额", "原币", "user", "请提供各券商渠道、币种和当前现金余额。")
+		schema := mcpObject(p, append(required, "observed_date")...)
+		schema["dependentRequired"] = map[string][]string{"amount": {"currency"}, "currency": {"amount"}}
+		schema["anyOf"] = []any{mcpSchema{"required": []string{"balances"}, "not": mcpSchema{"anyOf": []any{mcpSchema{"required": []string{"amount"}}, mcpSchema{"required": []string{"currency"}}}}}, mcpSchema{"required": []string{"amount", "currency"}, "not": mcpSchema{"required": []string{"balances"}}}}
+		return schema
 	case "ledger_set_opening_positions":
 		positions := mcpObject(mcpSchema{
 			"instrument": mcpInstrumentSchema(),
@@ -150,7 +155,7 @@ func mcpContractQuerySchema() mcpSchema {
 		"record_id":  mcpID("要更正的账户资金流水ID"),
 		"account_id": mcpID("可选准确账户ID，用于解释当前上下文；不提供则显示尚未确定的规则"),
 		"instrument": mcpInstrumentSchema(), "entry_id": mcpID("更正或作废的原流水ID"),
-		"date": mcpDate("拟记账日期，用于解释现金基准覆盖"), "mode": mcpEnum("trade", "complete_opening"),
+		"date": mcpDate("拟记账日期，用于判断该交易是否已包含在现金余额中"), "mode": mcpEnum("trade", "complete_opening"),
 		"action": mcpEnum("replace", "void"), "replacement_kind": mcpEnum("buy", "sell", "dividend", "tax"),
 	}, "tool_name")
 }
@@ -327,6 +332,9 @@ func (s MCPService) WriteContract(ctx context.Context, q MCPContractQuery) (MCPW
 				return err
 			}
 			out.KnownContext["account"], out.KnownContext["version"], out.KnownContext["cash_anchor"] = mcpAccount(st.account), st.version(), st.journal.Cash
+			if st.current.Snapshot != nil && len(st.current.Snapshot.CashBalances) > 0 {
+				out.KnownContext["cash_balances"] = st.current.Snapshot.CashBalances
+			}
 			if q.EntryID != "" {
 				for _, e := range st.entries {
 					if e.ID == q.EntryID {
@@ -417,7 +425,11 @@ func (s MCPService) WriteContract(ctx context.Context, q MCPContractQuery) (MCPW
 		} else if q.Date == "" {
 			out.UnresolvedContext = append(out.UnresolvedContext, "date")
 		} else {
-			required, why := mcpNeedsFX(st, identity.Currency, q.Date, q.Mode == "complete_opening", previous)
+			channel := ""
+			if previous != nil {
+				channel = previous.Channel
+			}
+			required, why := mcpNeedsFX(st, *identity, channel, q.Date, q.Mode == "complete_opening", previous)
 			status, reason = "optional", why
 			if required {
 				status = "required"
@@ -430,22 +442,35 @@ func (s MCPService) WriteContract(ctx context.Context, q MCPContractQuery) (MCPW
 
 // Shared by contract discovery and the transactional write check. No prices or
 // exchange rates are fetched here, and this explanation never authorizes a write.
-func mcpNeedsFX(st stockState, currency Currency, date string, opening bool, previous *StockEntry) (bool, string) {
-	if currency == st.account.Currency {
+func mcpNeedsFX(st stockState, instrument Instrument, channel, date string, opening bool, previous *StockEntry) (bool, string) {
+	if instrument.Currency == st.account.Currency {
 		return false, "同币种确定使用1"
+	}
+	if len(st.journal.CashBalances) > 0 && nativeBShare(instrument) {
+		return false, "B股按证券原币结算，更新同渠道的原币现金余额"
 	}
 	if previous != nil && previous.Event != nil {
 		return true, "跨币种自动分红更正需要实际汇率"
 	}
-	if st.journal.Cash == nil {
-		return false, "未设置现金基准；保存原币事实，不把未知汇率当作已结算汇率"
+	if st.journal.Cash == nil && len(st.journal.CashBalances) == 0 {
+		return false, "未设置现金余额；保存原币事实，不把未知汇率当作已结算汇率"
 	}
 	if opening || previous != nil && previous.Opening {
-		return false, "初始买入补录已由现金基准覆盖"
+		return false, "初始买入已包含在现金余额中"
 	}
 	a := st.journal.Cash
+	if a == nil {
+		p := st.journal.earliestCash()
+		for _, row := range st.journal.CashBalances {
+			if row.Channel == channel && row.Currency == st.account.Currency {
+				p = row
+				break
+			}
+		}
+		a = &CashAnchor{Date: p.Date, Sequence: p.Sequence}
+	}
 	if date < a.Date || date == a.Date && previous != nil && previous.Sequence <= a.Sequence {
-		return false, "该历史流水已被现金基准覆盖"
+		return false, "这笔历史流水已包含在现金余额中"
 	}
 	return true, "跨币种且需要现金结算，必须提供实际汇率，方向为每1单位证券币种对应多少账户币种"
 }

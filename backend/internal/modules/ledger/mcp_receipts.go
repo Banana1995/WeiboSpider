@@ -53,7 +53,25 @@ func readMCPReceipt(ctx context.Context, tx *sql.Tx, account, requestID, expecte
 		}
 		return out, true, nil
 	}
-	if out.Action == "cash" {
+	if !validCashRows(out.CashBalancesAfter) || !validCashRows(out.CashBalancesBefore) {
+		return out, true, ErrCorrupt
+	}
+	if len(out.CashBalancesAfter) > 0 {
+		sum, err := cashInCurrency(out.CashBalancesAfter, out.Cash.Currency)
+		if err != nil || sum != out.Cash.After {
+			return out, true, ErrCorrupt
+		}
+	}
+	if len(in.Balances) > 0 {
+		if out.Entry != nil || out.CashAnchorAfter != nil || out.BusinessDate != in.ObservedDate {
+			return out, true, ErrCorrupt
+		}
+		for _, r := range in.Balances {
+			if !slices.Contains(out.CashBalancesAfter, CashBalance{r.Channel, r.Currency, *r.Amount}) {
+				return out, true, ErrCorrupt
+			}
+		}
+	} else if out.Action == "cash" {
 		if out.Entry != nil || out.CashAnchorAfter == nil || out.Cash.After.String() != in.Value.Amount || out.BusinessDate != in.ObservedDate || out.Cash.Currency != in.Value.Currency || out.CashAnchorAfter.Amount != out.Cash.After || out.CashAnchorAfter.Date != out.BusinessDate {
 			return out, true, ErrCorrupt
 		}
@@ -161,7 +179,7 @@ func validMCPIntent(in mcpStockIntent) bool {
 		args = MCPTaxInput{MCPWriteFields: in.Write, Instrument: in.Instrument, Channel: v.Channel,
 			Date: v.Date, Amount: v.Amount, Currency: v.Currency, FX: v.FX, Note: v.Note}
 	case "ledger_set_cash_balance":
-		args = MCPCashInput{MCPWriteFields: in.Write, ObservedDate: in.ObservedDate, Amount: v.Amount, Currency: v.Currency}
+		args = MCPCashInput{MCPWriteFields: in.Write, ObservedDate: in.ObservedDate, Amount: v.Amount, Currency: v.Currency, Balances: in.Balances}
 	case "ledger_set_opening_positions":
 		args = MCPOpeningsInput{in.Write, in.Openings}
 	case "ledger_record_closed":

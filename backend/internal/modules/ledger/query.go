@@ -119,7 +119,7 @@ func (s *Store) Account(ctx context.Context, id string) (AccountInfo, *AccountSt
 			return err
 		}
 		if current.Snapshot != nil {
-			state = &AccountState{Currency: info.Currency, Cash: current.Snapshot.Cash}
+			state = &AccountState{Currency: info.Currency, Cash: current.Snapshot.Cash, CashBalances: current.Snapshot.CashBalances}
 		}
 		return nil
 	})

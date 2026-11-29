@@ -32,6 +32,7 @@ type HoldingsView struct {
 	ManualVersion *string       `json:"manual_version"`
 	Configured    bool          `json:"configured"`
 	Cash          *Money        `json:"cash"`
+	CashBalances  []CashBalance `json:"cash_balances,omitempty"`
 	Complete      bool          `json:"complete"`
 	TotalAssets   *Money        `json:"total_assets"`
 	Items         []HoldingItem `json:"items"`
@@ -70,6 +71,7 @@ func (s *Store) holdingsInputs(ctx context.Context, id string) (HoldingsView, []
 		}
 		out.Configured = true
 		out.Cash = copyMoney(&current.Snapshot.Cash)
+		out.CashBalances = current.Snapshot.CashBalances
 		version = current.Snapshot.Version
 		for _, p := range current.Snapshot.Positions {
 			i, err := holdingInstrument(ctx, tx, p.InstrumentID)
@@ -88,7 +90,7 @@ func valueHoldings(ctx context.Context, out *HoldingsView, instruments []Instrum
 	if !out.Configured {
 		return nil
 	}
-	v := Valuation{Currency: out.Currency, AsOf: out.AsOf, Cash: *out.Cash, Complete: true, Items: make([]ValuationItem, len(out.Items))}
+	v := Valuation{Currency: out.Currency, AsOf: out.AsOf, Cash: *out.Cash, cashBalances: out.CashBalances, Complete: true, Items: make([]ValuationItem, len(out.Items))}
 	for n, item := range out.Items {
 		v.Items[n] = ValuationItem{InstrumentID: item.Instrument.ID, Quantity: item.Quantity, Status: "unavailable"}
 	}
@@ -96,6 +98,11 @@ func valueHoldings(ctx context.Context, out *HoldingsView, instruments []Instrum
 		return err
 	}
 	out.Complete, out.TotalAssets = v.Complete, v.TotalAssets
+	if v.CashValueUnavailable {
+		out.Cash = nil
+	} else {
+		out.Cash = copyMoney(&v.Cash)
+	}
 	for n, q := range v.Items {
 		item := &out.Items[n]
 		item.Quote, item.FX, item.QuoteStatus, item.AccountMarketValue = q.Quote, q.FX, q.Status, q.MarketValue

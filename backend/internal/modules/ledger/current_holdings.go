@@ -22,10 +22,11 @@ type CurrentPosition struct {
 }
 
 type HoldingsSnapshot struct {
-	Version   string            `json:"version"`
-	SavedAt   string            `json:"saved_at"`
-	Cash      Money             `json:"cash"`
-	Positions []CurrentPosition `json:"positions"`
+	Version      string            `json:"version"`
+	SavedAt      string            `json:"saved_at"`
+	Cash         Money             `json:"cash"`
+	CashBalances []CashBalance     `json:"cash_balances,omitempty"`
+	Positions    []CurrentPosition `json:"positions"`
 }
 
 type CurrentHoldings struct {
@@ -44,7 +45,7 @@ type CurrentHoldingsInput struct {
 func (p HoldingsSnapshot) valid() bool {
 	v, err := positiveInteger(p.Version)
 	_, stampErr := time.Parse(time.RFC3339Nano, p.SavedAt)
-	if err != nil || strconv.FormatInt(v, 10) != p.Version || stampErr != nil || p.Cash < 0 || p.Positions == nil || len(p.Positions) > 200 {
+	if err != nil || strconv.FormatInt(v, 10) != p.Version || stampErr != nil || p.Cash < 0 || !validCashRows(p.CashBalances) || p.Positions == nil || len(p.Positions) > 200 {
 		return false
 	}
 	prior := ""

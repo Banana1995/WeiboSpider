@@ -8,6 +8,7 @@ import {
   type StockQuote,
 } from "./ledger";
 import { opaqueID, validDay, versionString } from "./ledgerView";
+import { validCashBalances, type CashBalance } from "./cashBalances";
 
 export interface DividendEvent {
   id: string;
@@ -100,6 +101,7 @@ export interface StockItem {
   channels: { channel: string; quantity: string }[];
 }
 export interface StockBook {
+  cash_balances?: CashBalance[];
   refresh_misses?: number;
   account_id: string;
   currency: Currency;
@@ -190,6 +192,7 @@ export function validateStockBook(
     b.currency !== account.currency ||
     !(b.version === "0" || versionString(b.version)) ||
     !number(b.cash, 2) ||
+    (b.cash_balances !== undefined && !validCashBalances(b.cash_balances)) ||
     !validDay(b.as_of) ||
     !(b.cash_date === "" || validDay(b.cash_date)) ||
     !nullable(b.positions_value, 2) ||

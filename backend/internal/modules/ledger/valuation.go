@@ -22,25 +22,28 @@ type ValuationItem struct {
 }
 
 type Valuation struct {
-	Source              string           `json:"source"`
-	CurrentHoldings     *CurrentHoldings `json:"current_holdings,omitempty"`
-	weekly              bool
-	correlation         string
-	changeRevision      *int64
-	LedgerRevision      string `json:"ledger_revision"`
-	HistoryID           string `json:"history_id,omitempty"`
-	accountName         string
-	AccountID           string          `json:"account_id"`
-	Currency            Currency        `json:"currency"`
-	AsOf                string          `json:"as_of"`
-	LedgerAt            string          `json:"ledger_at"`
-	CalculatedAt        string          `json:"calculated_at"`
-	Cash                Money           `json:"cash"`
-	KnownPositionsValue Money           `json:"known_positions_value"`
-	PositionsValue      *Money          `json:"positions_value"`
-	TotalAssets         *Money          `json:"total_assets"`
-	Complete            bool            `json:"complete"`
-	Items               []ValuationItem `json:"items"`
+	Source               string           `json:"source"`
+	CurrentHoldings      *CurrentHoldings `json:"current_holdings,omitempty"`
+	weekly               bool
+	correlation          string
+	changeRevision       *int64
+	LedgerRevision       string `json:"ledger_revision"`
+	HistoryID            string `json:"history_id,omitempty"`
+	accountName          string
+	AccountID            string               `json:"account_id"`
+	Currency             Currency             `json:"currency"`
+	AsOf                 string               `json:"as_of"`
+	LedgerAt             string               `json:"ledger_at"`
+	CalculatedAt         string               `json:"calculated_at"`
+	Cash                 Money                `json:"cash"`
+	CashFX               map[Currency]FXQuote `json:"cash_fx,omitempty"`
+	CashValueUnavailable bool                 `json:"cash_value_unavailable,omitempty"`
+	cashBalances         []CashBalance        // for a holdings view without a frozen CurrentHoldings
+	KnownPositionsValue  Money                `json:"known_positions_value"`
+	PositionsValue       *Money               `json:"positions_value"`
+	TotalAssets          *Money               `json:"total_assets"`
+	Complete             bool                 `json:"complete"`
+	Items                []ValuationItem      `json:"items"`
 }
 
 // valuationInputs captures metadata, cash, quantities and instrument identities
@@ -165,6 +168,46 @@ func valuePositions(ctx context.Context, result *Valuation, instruments []Instru
 		err   error
 	}
 	fxs := make(map[Currency]fxResult)
+	rateFor := func(base Currency) fxResult {
+		if r, ok := fxs[base]; ok {
+			return r
+		}
+		r := fxResult{err: ErrFXUnavailable}
+		if fxProvider != nil {
+			fc, cancel := context.WithTimeout(ctx, quoteNetworkTimeout)
+			r.quote, r.err = fxProvider.Fetch(fc, FXRequest{Base: base, Quote: result.Currency, Mode: "latest"})
+			cancel()
+		}
+		if r.err == nil && !validPositionFX(r.quote, base, result.Currency, result.AsOf, now()) {
+			r.err = ErrFXUnavailable
+		}
+		fxs[base] = r
+		return r
+	}
+	rows := result.cashBalances
+	if result.CurrentHoldings != nil && result.CurrentHoldings.Snapshot != nil {
+		rows = result.CurrentHoldings.Snapshot.CashBalances
+	}
+	if len(rows) > 0 {
+		marks := map[Currency]FXQuote{}
+		for _, c := range foreignCashCurrencies(rows, result.Currency) {
+			r := rateFor(c)
+			if r.err == nil {
+				marks[c] = r.quote
+			}
+		}
+		total, ok, err := cashValue(rows, result.Currency, marks)
+		if err != nil {
+			return err
+		}
+		result.CashFX = marks
+		result.CashValueUnavailable = !ok
+		if ok {
+			result.Cash = total
+		} else {
+			result.Complete = false
+		}
+	}
 	for n, i := range instruments {
 		item := &result.Items[n]
 		if item.Status == "closed" {
@@ -200,19 +243,7 @@ func valuePositions(ctx context.Context, result *Valuation, instruments []Instru
 			return err
 		}
 		if i.Currency != result.Currency {
-			fx, exists := fxs[i.Currency]
-			if !exists {
-				fx.err = ErrFXUnavailable
-				if fxProvider != nil {
-					fxCtx, cancel := context.WithTimeout(ctx, quoteNetworkTimeout)
-					fx.quote, fx.err = fxProvider.Fetch(fxCtx, FXRequest{Base: i.Currency, Quote: result.Currency, Mode: "latest"})
-					cancel()
-				}
-				if fx.err == nil && !validPositionFX(fx.quote, i.Currency, result.Currency, result.AsOf, now()) {
-					fx.err = ErrFXUnavailable
-				}
-				fxs[i.Currency] = fx
-			}
+			fx := rateFor(i.Currency)
 			if fx.err != nil {
 				item.ErrorCode = "fx_unavailable"
 				if errors.Is(fx.err, ErrFXTimeout) || errors.Is(fx.err, context.DeadlineExceeded) {

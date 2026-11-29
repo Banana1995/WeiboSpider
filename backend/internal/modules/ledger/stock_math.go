@@ -84,9 +84,10 @@ type OpeningPosition struct {
 }
 
 type StockJournal struct {
-	Version  string            `json:"version"`
-	Openings []OpeningPosition `json:"openings"`
-	Cash     *CashAnchor       `json:"cash,omitempty"`
+	Version      string            `json:"version"`
+	Openings     []OpeningPosition `json:"openings"`
+	Cash         *CashAnchor       `json:"cash,omitempty"`
+	CashBalances []CashObservation `json:"cash_balances,omitempty"`
 }
 
 // ChannelQuantity splits a holding by the broker account it is held in.
@@ -258,7 +259,7 @@ func replayStocks(j StockJournal, entries []StockEntry, today string) (map[strin
 					return nil, err
 				}
 			}
-			if e.Event != nil && (e.Event.PayDate > today || e.FX == 0 && j.Cash != nil && e.Event.PayDate > j.Cash.Date) {
+			if e.Event != nil && (e.Event.PayDate > today || e.FX == 0 && (j.Cash != nil && e.Event.PayDate > j.Cash.Date || len(j.CashBalances) > 0 && !nativeBShare(Instrument{Market: e.Event.Market, Code: e.Event.Code}) && e.Event.PayDate > j.earliestCash().Date)) {
 				p.pending, err = AddMoney(p.pending, e.Amount)
 			}
 		case "tax":

@@ -280,13 +280,16 @@ func (h Handler) account(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var cash *Money
+	var cashBalances []CashBalance
 	if state != nil {
 		cash = &state.Cash
+		cashBalances = state.CashBalances
 	}
 	httpapi.Write(w, 200, struct {
 		accountView
-		Cash *Money `json:"cash"`
-	}{viewAccount(info), cash})
+		Cash         *Money        `json:"cash"`
+		CashBalances []CashBalance `json:"cash_balances,omitempty"`
+	}{viewAccount(info), cash, cashBalances})
 }
 func (h Handler) instruments(w http.ResponseWriter, r *http.Request) {
 	if !method(w, r, "GET", "HEAD", "POST") {
@@ -391,6 +394,8 @@ func (h Handler) fail(w http.ResponseWriter, r *http.Request, err error) {
 	switch {
 	case errors.Is(err, ErrStockQuantity):
 		status, code, message = 422, "stock_quantity", "卖出数量超过该交易日期的持股数量，请核对历史记录"
+	case errors.Is(err, errCashChannel):
+		status, code, message = 422, "cash_channel_missing", "请先核对该券商渠道和结算币种的现金余额"
 	case errors.Is(err, ErrStockCash):
 		status, code, message = 422, "stock_cash", "现金余额不足，请先更新现金余额或核对交易日期"
 	case errors.Is(err, ErrStockManaged):

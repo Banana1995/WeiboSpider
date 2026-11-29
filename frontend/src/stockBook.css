@@ -1256,3 +1256,51 @@
   font-size: 0.6875rem;
   font-weight: 650;
 }
+.stock-cash-totals {
+  display: grid;
+  gap: 0.15rem;
+  text-align: end;
+  font-variant-numeric: tabular-nums;
+}
+.stock-cash-row {
+  display: grid;
+  grid-template-columns: minmax(5rem, 1.2fr) minmax(6.5rem, 0.9fr) minmax(
+      5rem,
+      1fr
+    ) auto;
+  align-items: end;
+  gap: 0.5rem;
+}
+.stock-cash-row input,
+.stock-cash-row select {
+  min-width: 0;
+  width: 100%;
+}
+.stock-cash-breakdown {
+  overflow-x: auto;
+  margin-block: 0.5rem 1rem;
+}
+.stock-cash-breakdown table {
+  width: 100%;
+  border-collapse: collapse;
+  font-variant-numeric: tabular-nums;
+}
+.stock-cash-breakdown caption {
+  text-align: start;
+  font-weight: 650;
+  padding-block: 0.4rem;
+}
+.stock-cash-breakdown th,
+.stock-cash-breakdown td {
+  text-align: end;
+  padding: 0.35rem 0.6rem;
+}
+.stock-cash-breakdown th:first-child {
+  text-align: start;
+}
+@media (max-width: 540px) {
+  .stock-cash-row {
+    grid-template-columns: 1fr 1fr;
+    padding-bottom: 0.5rem;
+  }
+}

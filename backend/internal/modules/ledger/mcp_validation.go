@@ -189,6 +189,14 @@ func (n *mcpValidationNode) collect(value any, prefix string, problems *mcpInput
 			return
 		}
 		required, _ := n.schema["required"].([]string)
+		if deps, ok := n.schema["dependentRequired"].(map[string][]string); ok {
+			required = slices.Clone(required)
+			for k, fields := range deps {
+				if _, present := object[k]; present {
+					required = append(required, fields...)
+				}
+			}
+		}
 		for _, key := range required {
 			if _, present := object[key]; !present {
 				problems.add(prefix+key, "required", "缺少必填字段")
@@ -321,7 +329,7 @@ func mcpDescribeFailure(tool string, schema mcpSchema, err error) *MCPToolError 
 
 func mcpWriteEffect(problem *MCPToolError) string {
 	switch problem.Code {
-	case "incomplete_entry", "invalid_input", "invalid_precision", "unsupported_instrument", "currency_mismatch", "invalid_observed_date", "fx_required", "entry_not_found", "account_not_found", "instrument_ambiguous", "instrument_unavailable", "version_conflict", "idempotency_conflict", "operation_voided", "stock_quantity", "stock_cash", "dividend_conflict", "conflict":
+	case "incomplete_entry", "invalid_input", "invalid_precision", "unsupported_instrument", "currency_mismatch", "invalid_observed_date", "fx_required", "entry_not_found", "account_not_found", "instrument_ambiguous", "instrument_unavailable", "version_conflict", "idempotency_conflict", "operation_voided", "stock_quantity", "stock_cash", "cash_channel_missing", "dividend_conflict", "conflict":
 		return "none"
 	default:
 		return "unknown"

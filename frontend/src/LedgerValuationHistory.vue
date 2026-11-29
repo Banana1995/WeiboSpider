@@ -128,7 +128,7 @@ watch(() => props.refreshKey, first);
           <tr>
             <th>记录 / 账本日期</th>
             <th>计算 / 保存时间</th>
-            <th>现金</th>
+            <th>现金余额</th>
             <th>持仓市值</th>
             <th>总资产</th>
           </tr>

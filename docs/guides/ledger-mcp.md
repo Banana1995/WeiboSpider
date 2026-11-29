@@ -31,13 +31,13 @@ go run ./cmd/server
 - `ledger_edit_account_cash_flow`：提供 `account_id`、新的 `request_id`、目标 `record_id`、**该条记录**的 `expected_version`、`currency`、`reason`，以及要改的字段。改金额时同时给方向；只改备注时只给 `note`。原始导入行、总资产及没有修改的渠道继续保留。版本冲突应重新读取并核对。
 - 两个写工具均接受可选 `source_ref`、`note`、`channel`。`ledger_get_write_result` 查询原请求，账户转账的冻结结果在 `data.account_flow`，证券写入仍在 `data.result`。同一账户的同一 `request_id` 不能用于第二个业务事件。
 
-按 `record_id` 读取时同时返回这笔流水的最近变更原因。传 `include_summary: true` 可读回同一区间全账户的有效净流入、收益金额、资金加权收益率和 XIRR；它们不是单笔或分页小计。卖出证券和券商向银行卡转款是两件事。账户资金流水影响收益分析；它不改股数，也不重设现金基准。
+按 `record_id` 读取时同时返回这笔流水的最近变更原因。传 `include_summary: true` 可读回同一区间全账户的有效净流入、收益金额、资金加权收益率和 XIRR；它们不是单笔或分页小计。卖出证券和券商向银行卡转款是两件事。账户资金流水影响收益分析；它不改股数，也不重设现金余额。
 
 ## 推荐记账顺序
 
 1. `ledger_list_accounts` 确定准确 account_id。重名账户先询问，不自动选第一项。
 2. `ledger_search_instruments` 确定证券市场、代码与币种。
-3. `ledger_get_stock_book` 读取 version、现金基准和已有流水。
+3. `ledger_get_stock_book` 读取 version、现金余额和已有流水。
 4. 按需调用 `ledger_get_write_contract` 了解该写工具的字段、单位及条件必填规则。成交事实缺失或含糊时，**必须调用客户端的 `question` 工具向用户补问具体数据**，得到明确答案后使用稳定 request_id 提交。客户端没有 question 工具时，停在向用户提问环节。
 5. 向用户说明提交结果中的数量、金额、现金变化和提示。
 6. 如需当前状态，再读 get_stock_book；回执可能来自过去的成功提交。
@@ -60,7 +60,7 @@ go run ./cmd/server
 
 同一只证券分散在不同券商账户时，`ledger_record_trade`、`ledger_record_dividend`、`ledger_record_dividend_tax`、`ledger_record_closed` 和 `ledger_set_opening_positions` 都可带 `channel`（券商账户名，最多 128 字节）。账本按渠道分别累计股数，卖出只扣减该渠道；不带 channel 的流水计入未标注渠道。`ledger_get_stock_book` 的每个持仓会返回 `channels: [{channel, quantity}]`。
 
-买卖更正的 replacement 必填 `kind`、`date`、`quantity`、`price`、`fee`、`currency`；分红更正必填 `kind`、`date`、`amount`、`currency`。跨币种需要现金结算时 `fx` 条件必填，同币种省略确定为 1；具体现金基准覆盖与分红规则由字段查询解释，写入事务重新验证。
+买卖更正的 replacement 必填 `kind`、`date`、`quantity`、`price`、`fee`、`currency`；分红更正必填 `kind`、`date`、`amount`、`currency`。跨币种结算时 `fx` 条件必填，同币种省略确定为 1；是否已包含在现金余额中及分红规则由字段查询解释，写入事务重新验证。
 
 - 数量和价格最多 6 位小数，金额和费用最多 2 位，汇率最多 8 位；全部使用十进制字符串。
 - 缺失、null、空字符串、估计值、未知金额不能转成零。**零手续费也必须由用户明确。**
@@ -267,7 +267,7 @@ dividend_conflict 会给出现有自动分红的 entry_id，应更正该记录�
 
 红利税是现金扣除：`amount` 填正数，账本按流出处理，现金台账减少同样的金额。分红金额保持税前口径，扣税单独计入该证券的 `metrics.tax`，个股累计盈亏按税前分红减红利税结算。它不改变持股数量、成交价和成本；也不需要费用字段。多笔同日补缴分多笔提交，各自使用稳定 request_id。
 
-## 当前实际现金
+## 现金余额
 
 工具：`ledger_set_cash_balance`。
 
@@ -277,12 +277,17 @@ dividend_conflict 会给出现有自动分红的 entry_id，应更正该记录�
   "account_id":"account-demo",
   "expected_version":"16",
   "observed_date":"2026-10-25",
-  "amount":"29990.00",
-  "currency":"HKD"
+  "balances":[
+    {"channel":"示例券商甲","currency":"CNY","amount":"3000.00"},
+    {"channel":"示例券商甲","currency":"HKD","amount":"120.50"},
+    {"channel":"示例券商乙","currency":"CNY","amount":"900.00"}
+  ]
 }
 ```
 
-这是当前剩余现金基准，不是新增投入本金。observed_date 首次提交须为当前北京时间业务日。明确的零余额合法；cash_anchor=null 则表示未设置基准。
+`balances` 是实际券商现金余额；保存无需汇率、成交记录或账户总资产，不产生资金流水或历史资产记录。`observed_date` 为这次核对余额的北京时间业务日。每个渠道、币种组合只可出现一次；明确的零余额合法。首次分渠道填写应列全当前余额，取代原有单一余额；之后只更新提交的项目，未提交的项目仍按原记录日期回放。
+
+读取 `cash_balances` 查看各渠道原币余额。兼容字段 `cash` 只表示账户本币小计。需要参考总资产时才按估值汇率换算；缺汇率时不产生部分总资产。分渠道账户的 B 股原币结算，不传 `fx`；港股通使用实际结算汇率计入对应渠道账户本币。旧账户仍可用 `amount` + `currency` 填写单一余额，两种格式不可混传。
 
 ## 结果说明
 
@@ -292,11 +297,11 @@ dividend_conflict 会给出现有自动分红的 entry_id，应更正该记录�
 {"ok":true,"data":{"schema_version":1,"request_id":"...","version_before":"12","version_after":"13"}}
 ```
 
-以上只是结果结构节选。完整 data 还包含主流水、receipt_id、audit_id、数量／成本前后状态、实际现金变化、现金基准、关联变更与提示码。
+以上只是结果结构节选。完整 data 还包含主流水、receipt_id、audit_id、数量／成本前后状态、现金余额变化、关联变更与提示码。
 
 - entry.amount 是主交易的证券原币净金额。
-- cash.delta 是该事务实际改变的账户币种现金，可能受到基准覆盖和分红对账影响。
-- cash_effect_reason 说明为何结算、已覆盖、无基准或重新计算。
+- cash.delta 是该事务对账户本币现金余额的影响。分渠道账户看 `cash_balances_before/after`，港币不会折入人民币差额。
+- cash_effect_reason 说明交易已结算、已包含在上次现金余额中、尚未填写现金余额或重新计算。
 - 成本未知为 null；不能把它当作成本 0。
 - positions_changed 的 delta=0 也可能表示成本、待补录或分红指标发生变化。
 

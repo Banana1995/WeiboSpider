@@ -52,6 +52,52 @@ function start(mode: "buy" | "cash" = "buy", existing = false) {
     global: { provide: { [ledgerWorkspaceKey as symbol]: workspace } },
   });
 }
+it("saves two native cash balances atomically and rejects duplicate channel/currency rows", async () => {
+  const fetcher = vi.fn(
+    async () =>
+      new Response(
+        JSON.stringify({
+          account_id: "a",
+          version: "2",
+          action: "cash",
+          id: "",
+        }),
+      ),
+  );
+  vi.stubGlobal("fetch", fetcher);
+  start("cash");
+  const click = async (label: string) =>
+    wrapper
+      .findAll("button")
+      .find((b) => b.text().includes(label))!
+      .trigger("click");
+  await click("按渠道和币种填写");
+  await click("添加渠道或币种");
+  for (const ch of wrapper.findAll('[name="cash-channel"]'))
+    await ch.setValue("示例券商");
+  const amounts = wrapper.findAll('[name="cash-amount"]');
+  await amounts[0]!.setValue("400.01");
+  await amounts[1]!.setValue("0.00");
+  await wrapper.get("form").trigger("submit");
+  expect(fetcher).not.toHaveBeenCalled();
+  await wrapper.findAll('[name="cash-currency"]')[1]!.setValue("HKD");
+  await wrapper.get("form").trigger("submit");
+  await flushPromises();
+  const body = JSON.parse(workspaceRequestBody(fetcher));
+  expect(body).toMatchObject({
+    action: "cash",
+    expected_version: "1",
+    cash_balances: [
+      { channel: "示例券商", currency: "CNY", amount: "400.01" },
+      { channel: "示例券商", currency: "HKD", amount: "0.00" },
+    ],
+  });
+  expect(body.cash).toBeUndefined();
+  expect(wrapper.emitted("saved")).toHaveLength(1);
+});
+function workspaceRequestBody(fetcher: ReturnType<typeof vi.fn>) {
+  return (fetcher.mock.calls[0]![1] as RequestInit).body as string;
+}
 it("records the first purchase with date, shares, price and fee without inventing a cash debit", async () => {
   const fetcher = vi.fn(async (_url: string, init: RequestInit) => {
     const p = JSON.parse(init.body as string);

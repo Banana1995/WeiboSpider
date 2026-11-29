@@ -15,6 +15,7 @@ import StockFxReference from "./StockFxReference.vue";
 import StockClosedDetail from "./StockClosedDetail.vue";
 import { errorText, request, type Account } from "./ledger";
 import { holdingMoney, holdingNumber } from "./holdings";
+import { cashByCurrency, currencyName } from "./cashBalances";
 import {
   stockLabels,
   stockTone,
@@ -34,6 +35,16 @@ const emit = defineEmits<{ changed: [] }>();
 const { locked } = useLedgerWorkspace();
 const read = reactive(useLedgerRead<StockBook>());
 const expanded = ref(false);
+const cashTotals = computed(() =>
+  cashByCurrency(read.data?.cash_balances ?? []),
+);
+const cashChannels = computed(() => [
+  ...new Set(read.data?.cash_balances?.map((r) => r.channel) ?? []),
+]);
+const channelCash = (channel: string, ccy: string) =>
+  read.data?.cash_balances?.find(
+    (r) => r.channel === channel && r.currency === ccy,
+  )?.amount;
 const selected = ref("");
 const selectedClosed = ref("");
 type StockFilter = "open" | "all" | "closed";
@@ -275,6 +286,11 @@ const settlement = (e: StockEntry) =>
     : e.event.pay_date > (read.data?.as_of ?? "")
       ? "待到账"
       : !/[1-9]/.test(e.fx) &&
+          !(
+            read.data?.cash_balances?.length &&
+            ((e.event.market === "SZ" && e.event.code.startsWith("200")) ||
+              (e.event.market === "SH" && e.event.code.startsWith("900")))
+          ) &&
           !!read.data?.cash_date &&
           e.event.pay_date > read.data.cash_date
         ? "待补汇率"
@@ -332,13 +348,25 @@ defineExpose({ load });
           type="button"
           class="stock-cash"
           :disabled="locked || read.loading || !!read.error || !read.data"
-          :aria-label="`修改现金余额，当前 ${holdingNumber(read.data?.cash ?? '0', 2)} ${account.currency}`"
+          :aria-label="
+            cashTotals.length
+              ? '修改分渠道现金余额'
+              : `修改现金余额，当前 ${holdingNumber(read.data?.cash ?? '0', 2)} ${account.currency}`
+          "
           title="修改现金余额"
           @click="open('cash')"
         >
-          <small>现金</small>
-          <strong>{{ holdingNumber(read.data?.cash, 2) }}</strong>
-          <small>{{ account.currency }}</small>
+          <small>现金余额</small>
+          <span v-if="cashTotals.length" class="stock-cash-totals"
+            ><span v-for="t in cashTotals" :key="t.currency"
+              ><strong>{{ holdingMoney(t.amount) }}</strong>
+              <small>{{ t.currency }}</small></span
+            ></span
+          >
+          <template v-else
+            ><strong>{{ holdingNumber(read.data?.cash, 2) }}</strong
+            ><small>{{ account.currency }}</small></template
+          >
           <span aria-hidden="true">✎</span>
         </button>
         <small
@@ -389,6 +417,29 @@ defineExpose({ load });
       </p>
       <p v-if="!read.data && read.loading" role="status">正在读取持仓…</p>
       <div v-if="read.data" class="stock-list-content">
+        <div v-if="cashChannels.length" class="stock-cash-breakdown">
+          <table>
+            <caption>
+              分渠道现金余额
+            </caption>
+            <thead>
+              <tr>
+                <th scope="col">券商渠道</th>
+                <th v-for="t in cashTotals" :key="t.currency" scope="col">
+                  {{ currencyName[t.currency] }} · {{ t.currency }}
+                </th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-for="ch in cashChannels" :key="ch">
+                <th scope="row">{{ ch }}</th>
+                <td v-for="t in cashTotals" :key="t.currency">
+                  {{ holdingMoney(channelCash(ch, t.currency)) }}
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
         <div
           v-if="read.data.items.length || closedRows.length"
           class="stock-list-toolbar"

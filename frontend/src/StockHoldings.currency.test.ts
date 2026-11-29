@@ -98,6 +98,21 @@ afterEach(() => {
   document.body.innerHTML = "";
 });
 
+it("keeps cash in separate currencies and distinguishes an absent channel balance from zero", async () => {
+  await start({
+    ...book([]),
+    cash_balances: [
+      { channel: "券商甲", currency: "HKD", amount: "100.01" },
+      { channel: "券商乙", currency: "CNY", amount: "0.00" },
+      { channel: "券商丙", currency: "HKD", amount: "10.09" },
+    ],
+  });
+  const table = wrapper.get(".stock-cash-breakdown");
+  expect(table.text()).toContain("分渠道现金余额");
+  expect(table.text()).toContain("0.00");
+  expect(table.text()).toContain("—");
+  expect(wrapper.get(".stock-cash").text()).toMatch(/110\.10\s*HKD/);
+});
 it("shows native and account currency market values without duplicating domestic amounts", async () => {
   await start(book([foreign(), domestic()]));
   const [hk, cny] = wrapper.findAll(".stock-row");

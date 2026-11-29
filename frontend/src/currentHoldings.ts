@@ -1,4 +1,5 @@
 import { decimal, LedgerError, type Decimal, type Instrument } from "./ledger";
+import { validCashBalances, type CashBalance } from "./cashBalances";
 
 export interface CurrentPosition {
   instrument_id: string;
@@ -11,6 +12,7 @@ export interface CurrentHoldings {
     version: string;
     saved_at: string;
     cash: Decimal;
+    cash_balances?: CashBalance[];
     positions: CurrentPosition[];
   } | null;
 }
@@ -37,6 +39,8 @@ export function validateCurrentHoldings(
         typeof s.cash !== "string" ||
         !decimal(s.cash, 2) ||
         s.cash.startsWith("-") ||
+        (s.cash_balances !== undefined &&
+          !validCashBalances(s.cash_balances)) ||
         !Array.isArray(s.positions) ||
         s.positions.length > 200 ||
         s.positions.some(

@@ -101,6 +101,7 @@ type MCPBook struct {
 	Timezone          string        `json:"timezone"`
 	LedgerSavedAt     string        `json:"ledger_saved_at"`
 	Cash              Money         `json:"cash"`
+	CashBalances      []CashBalance `json:"cash_balances,omitempty"`
 	CashAnchor        *CashAnchor   `json:"cash_anchor"`
 	Positions         []MCPPosition `json:"positions"`
 	Entries           []StockEntry  `json:"entries"`
@@ -165,6 +166,7 @@ func (s MCPService) StockBook(ctx context.Context, q MCPBookQuery) (MCPBook, err
 		}
 		if st.current.Snapshot != nil {
 			out.Cash, out.LedgerSavedAt = st.current.Snapshot.Cash, st.current.Snapshot.SavedAt
+			out.CashBalances = st.current.Snapshot.CashBalances
 		}
 		err = tx.QueryRowContext(ctx, `SELECT checked_at,message FROM stock_dividend_status WHERE account_id=?`, q.AccountID).Scan(&out.SyncCheckedAt, &out.SyncMessage)
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {

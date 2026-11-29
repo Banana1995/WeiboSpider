@@ -997,7 +997,7 @@ it("restores the two default benchmark curves when switching accounts", async ()
   expect(calls.filter((call) => call.includes("/benchmark?"))).toHaveLength(2);
 });
 
-it("shows the cached account immediately on return, then replaces it with a verified read", async () => {
+it("shows the cached account immediately on return and silently refreshes it", async () => {
   await overview();
   await wrapper.setProps({ account: { ...account, id: "b" } });
   await flushPromises();
@@ -1016,9 +1016,8 @@ it("shows the cached account immediately on return, then replaces it with a veri
   await wrapper.setProps({ account });
   await flushPromises();
   expect(wrapper.findComponent(returnChart).exists()).toBe(true);
-  expect(wrapper.get('[data-test="cached-overview"]').text()).toContain(
-    "正在核对",
-  );
+  expect(wrapper.find('[data-test="cached-overview"]').exists()).toBe(false);
+  expect(wrapper.text()).not.toContain("正在核对最新数据");
   expect(wrapper.find(".lp-chart-empty").exists()).toBe(false);
   expect(wrapper.findComponent(returnChart).props("benchmarks")).toHaveLength(
     2,

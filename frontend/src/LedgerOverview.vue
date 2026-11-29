@@ -579,14 +579,6 @@ watch([() => props.refreshKey, cacheEpoch], () => {
         >
       </div>
     </div>
-    <p
-      v-if="(basis.loading && basis.data) || (summary.loading && summary.data)"
-      class="lp-reference"
-      role="status"
-      data-test="cached-overview"
-    >
-      已显示上次读取的结果，正在核对最新数据…
-    </p>
     <p v-if="summary.error" class="lp-error" role="alert">
       {{ errorText(summary.error) }}
       <button :disabled="locked || summary.loading" @click="loadSummary">

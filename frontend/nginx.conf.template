@@ -62,7 +62,9 @@ server {
     }
 
     location = /mcp {
-        auth_request /_site_owner;
+        # The archive MCP authenticates every call with its own bearer token;
+        # the browser session gate would block machine clients that cannot
+        # carry a login cookie, so this path relies on that token alone.
         proxy_set_header Cookie "";
         resolver 127.0.0.11 valid=30s ipv6=off;
         set $archive_upstream value-explore:5053;

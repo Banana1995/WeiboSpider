@@ -28,7 +28,8 @@ func TestSiteProxyProtectsPrivateUpstreams(t *testing.T) {
 		}
 		switch pattern {
 		case "= /mcp":
-			require.Contains(t, body, "auth_request /_site_owner;")
+			// The archive MCP rejects anonymous calls with its own token check.
+			require.NotContains(t, body, "auth_request")
 			archiveProxy = true
 			require.Contains(t, body, "set $archive_upstream value-explore:5053;")
 			require.Contains(t, body, "proxy_set_header Authorization $http_authorization;")

@@ -153,6 +153,7 @@ it("drills into only the selected broker's shares, native values and cost in a s
     account_market_value: "204.00",
     cost: "125.00",
     profit: "-10.00",
+    account_profit: "-8.50",
   };
   await start({
     ...book([hk, cn]),
@@ -180,6 +181,7 @@ it("drills into only the selected broker's shares, native values and cost in a s
             account_market_value: "816.00",
             cost: "100.00",
             profit: "160.00",
+            account_profit: "136.00",
           },
           {
             instrument_id: cn.instrument.id,
@@ -188,6 +190,7 @@ it("drills into only the selected broker's shares, native values and cost in a s
             account_market_value: "1100.00",
             cost: null,
             profit: null,
+            account_profit: null,
           },
         ],
       },
@@ -206,6 +209,7 @@ it("drills into only the selected broker's shares, native values and cost in a s
   expect(detail.text()).toContain("2 股");
   expect(detail.text()).toContain("125");
   expect(detail.text()).toMatch(/-10\.00\s*HKD/);
+  expect(detail.text()).toContain("≈ -8.50 CNY"); // same amount in the account currency
   expect(detail.text()).toContain("≈ 204.00 CNY");
   expect(detail.text()).not.toContain(cn.instrument.name);
   await detail.get('[aria-label="关闭弹窗"]').trigger("click");

@@ -136,6 +136,7 @@ export interface StockChannelSummary {
     market_value: string | null;
     account_market_value: string | null;
     profit: string | null;
+    account_profit: string | null;
   }[];
 }
 export interface StockWriteResult {
@@ -307,7 +308,8 @@ export function validateStockBook(
           !nullable(h.cost, 6) ||
           !nullable(h.market_value, 2) ||
           !nullable(h.account_market_value, 2) ||
-          !nullable(h.profit, 2, true)
+          !nullable(h.profit, 2, true) ||
+          !nullable(h.account_profit, 2, true)
         )
           throw new LedgerError("invalid_response");
         held.add(h.instrument_id);

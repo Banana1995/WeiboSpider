@@ -168,6 +168,15 @@ const signed = (v: string | null) =>
               <small v-if="h.profit !== null" class="stock-value-currency">{{
                 h.item.instrument.currency
               }}</small></strong
+            >
+            <small
+              v-if="h.item.instrument.currency !== book.currency"
+              class="stock-value-converted"
+              >{{
+                h.account_profit === null
+                  ? "折算暂缺"
+                  : `≈ ${holdingMoney(h.account_profit)} ${book.currency}`
+              }}</small
             ></span
           >
         </div>

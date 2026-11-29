@@ -40,7 +40,9 @@ func TestChannelSummaryUsesIndependentCostsAndReconcilesToBook(t *testing.T) {
 	require.Equal(t, Price(9010000), *a.Holdings[0].Cost) // only the re-entry including its fee
 	require.Equal(t, Price(12000000), *b.Holdings[0].Cost)
 	require.Equal(t, Money(99), *a.Holdings[0].Profit)
+	require.Equal(t, Money(50), *a.Holdings[0].AccountProfit)
 	require.Equal(t, Money(50), *a.Profit)
+	require.Equal(t, Money(-100), *b.Holdings[0].AccountProfit)
 	require.Equal(t, Money(-100), *b.Profit)
 }
 
@@ -65,6 +67,7 @@ func TestChannelSummaryKeepsUnknownsLocal(t *testing.T) {
 	require.Nil(t, a.Profit)         // opening quantity without cost
 	require.Nil(t, b.PositionsValue) // foreign position missing FX, not its native value
 	require.Equal(t, market, *b.Holdings[0].MarketValue)
+	require.Nil(t, b.Holdings[0].AccountProfit) // no FX, so no converted profit either
 	require.Nil(t, b.TotalAssets)
 	require.Equal(t, Money(0), *c.TotalAssets) // explicitly observed zero foreign cash needs no FX
 	require.Empty(t, c.Holdings)

@@ -24,6 +24,7 @@ type StockChannelHolding struct {
 	MarketValue        *Money    `json:"market_value"`
 	AccountMarketValue *Money    `json:"account_market_value"`
 	Profit             *Money    `json:"profit"`
+	AccountProfit      *Money    `json:"account_profit"`
 }
 
 func addKnown(a, b *Money) (*Money, error) {
@@ -215,18 +216,20 @@ func stockChannelSummaries(book *StockBook, j StockJournal, cashFX map[Currency]
 				return nil, err
 			}
 			h.Cost, h.Profit = m.Cost, m.Profit
-			profit := h.Profit
-			if profit != nil && item.Instrument.Currency != book.Currency {
-				profit = nil
+			// The channel total is in the account currency, so each holding also
+			// carries its converted profit and the two always agree.
+			h.AccountProfit = h.Profit
+			if h.AccountProfit != nil && item.Instrument.Currency != book.Currency {
+				h.AccountProfit = nil
 				if item.FX != nil {
 					v, err := ConvertMoney(*h.Profit, item.FX.Rate)
 					if err != nil {
 						return nil, err
 					}
-					profit = &v
+					h.AccountProfit = &v
 				}
 			}
-			if g.Profit, err = addKnown(g.Profit, profit); err != nil {
+			if g.Profit, err = addKnown(g.Profit, h.AccountProfit); err != nil {
 				return nil, err
 			}
 			if g.PositionsValue, err = addKnown(g.PositionsValue, h.AccountMarketValue); err != nil {

@@ -475,6 +475,7 @@ defineExpose({ load });
             >
               持仓盈亏 / 盈亏率{{ sortMark("profit") }}
             </button>
+            <span>累计盈亏 / 累计收益率</span>
             <span />
           </div>
           <button
@@ -527,23 +528,16 @@ defineExpose({ load });
               ><strong>{{ signed(row.metrics.profit) }}</strong
               ><small :class="stockTone(row.metrics.profit_rate)">{{
                 percent(row.metrics.profit_rate)
-              }}</small>
-              <small
-                v-if="row.metrics.total_profit !== null"
-                class="stock-row-lifetime"
-                >累计
-                <b :class="stockTone(row.metrics.total_profit)">{{
-                  signed(row.metrics.total_profit)
-                }}</b>
-                {{ row.instrument.currency
-                }}<template v-if="row.metrics.total_rate !== null">
-                  ·
-                  <b :class="stockTone(row.metrics.total_rate)">{{
-                    row.metrics.total_rate
-                  }}</b
-                  >%</template
-                ></small
-              ></span
+              }}</small></span
+            >
+            <span
+              class="stock-lifetime-value"
+              :class="stockTone(row.metrics.total_profit)"
+              ><small class="stock-column-label">累计盈亏</small
+              ><strong>{{ signed(row.metrics.total_profit) }}</strong
+              ><small :class="stockTone(row.metrics.total_rate)">{{
+                percent(row.metrics.total_rate)
+              }}</small></span
             ><span class="stock-chevron" aria-hidden="true">›</span>
           </button>
         </div>

@@ -143,6 +143,15 @@
   width: 100%;
   text-align: right;
 }
+@media (min-width: 701px) {
+  /* The holdings table adds a lifetime profit column; channel tables keep four. */
+  .stock-list .stock-list-labels,
+  .stock-list .stock-row {
+    grid-template-columns:
+      minmax(150px, 1.3fr) repeat(5, minmax(0, 1fr))
+      15px;
+  }
+}
 .ledger-page .stock-sort {
   border: 0;
   padding: 0;
@@ -202,13 +211,8 @@
 .stock-grid-line small {
   overflow-wrap: anywhere;
 }
-.stock-row-lifetime {
-  color: var(--lp-muted);
-  font-size: 12px;
-  font-variant-numeric: tabular-nums;
-}
-.stock-row-lifetime b {
-  font-weight: 600;
+.stock-column-label {
+  display: none;
 }
 .stock-grid-line .stock-value-currency,
 .stock-metrics .stock-value-currency {
@@ -693,6 +697,11 @@
   .stock-grid-line .stock-identity {
     grid-column: 1/-1;
     padding-right: 20px;
+  }
+  .stock-column-label {
+    display: block;
+    color: var(--lp-muted);
+    font-size: 12px;
   }
   .stock-grid-line > .stock-chevron {
     position: absolute;

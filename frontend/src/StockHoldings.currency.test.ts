@@ -227,22 +227,23 @@ it("drills into only the selected broker's shares, native values and cost in a s
   expect(wrapper.find("dialog").exists()).toBe(false);
   expect(fetcher).toHaveBeenCalledTimes(1);
 });
-it("shows each stock's lifetime profit and rate on its row, not only in the detail", async () => {
+it("gives the holdings table a lifetime profit column instead of hiding it in the detail", async () => {
   await start(book([foreign()]));
-  const line = wrapper.get(".stock-row .stock-row-lifetime");
-  expect(line.text()).toContain("累计");
-  expect(line.text()).toContain("+86,720.00");
-  expect(line.text()).toContain("HKD");
-  expect(line.text()).toContain("13.55");
+  expect(wrapper.get(".stock-list-labels").text()).toContain(
+    "累计盈亏 / 累计收益率",
+  );
+  const cell = wrapper.get(".stock-row .stock-lifetime-value");
+  expect(cell.text()).toContain("+86,720.00");
+  expect(cell.text()).toContain("13.55%");
+  expect(cell.classes()).toContain("stock-gain");
 });
 
-it("omits the lifetime line when the stock's cost or full history is unknown", async () => {
+it("shows an unknown lifetime profit as a dash rather than a zero", async () => {
   const item = foreign();
   item.metrics = { ...item.metrics, total_profit: null, total_rate: null };
   await start(book([item]));
-  expect(wrapper.get(".stock-row").find(".stock-row-lifetime").exists()).toBe(
-    false,
-  );
+  const cell = wrapper.get(".stock-row .stock-lifetime-value");
+  expect(cell.text()).toBe("累计盈亏——");
 });
 
 it("shows native and account currency market values without duplicating domestic amounts", async () => {

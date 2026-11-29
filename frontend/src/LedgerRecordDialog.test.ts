@@ -101,35 +101,50 @@ function channelContext(
     items,
   };
 }
-function withChannels() {
+function withChannels(
+  items = [
+    { name: "平台甲", amount: "120.10" },
+    { name: "平台乙", amount: "80.20" },
+    { name: "钱包", amount: "0.00" },
+  ],
+  names: string[] = [],
+) {
   const original = fetcher.getMockImplementation()!;
   fetcher.mockImplementation(async (url: string, init: RequestInit = {}) =>
     url.includes("/channels?")
-      ? response(
-          channelContext(url, [
-            { name: "平台甲", amount: "120.10" },
-            { name: "平台乙", amount: "80.20" },
-            { name: "钱包", amount: "0.00" },
-          ]),
-        )
+      ? response({ ...channelContext(url, items), names })
       : original(url, init),
   );
 }
-
-it("hides the channel selector without channels and offers one total input for assets", async () => {
-  await start("create");
-  expect(wrapper.find('select[aria-label="资金渠道"]').exists()).toBe(false);
-  await click("更新总资产");
-  expect(wrapper.find(".lp-channel-editor").exists()).toBe(false);
-  expect(wrapper.findAll('input[inputmode="decimal"]')).toHaveLength(1);
-  await wrapper.get('input[inputmode="decimal"]').setValue("123.45");
+const assetInput = () =>
+  wrapper.get<HTMLInputElement>('.lp-asset-fields input[inputmode="decimal"]');
+async function save() {
   await wrapper.get("form").trigger("submit");
   await flushPromises();
-  const entry = JSON.parse(writes()[0]![1].body).entry;
-  expect(entry).toMatchObject({ total_assets: "123.45", flow: null });
-  expect(entry.channel_assets).toBeUndefined();
-  expect(entry.flow_channel).toBeUndefined();
-});
+}
+
+it.each([false, true])(
+  "records just a total without choosing a channel (prior snapshot: %s)",
+  async (history) => {
+    if (history) withChannels();
+    await start("create");
+    await click("更新总资产");
+    expect(
+      wrapper.get('[aria-label="资产渠道"] [aria-pressed="true"]').text(),
+    ).toBe("不分渠道");
+    expect(wrapper.find("output").exists()).toBe(false);
+    await assetInput().setValue("123.45");
+    await save();
+    const entry = JSON.parse(writes()[0]![1].body).entry;
+    expect(entry).toMatchObject({
+      kind: "asset",
+      total_assets: "123.45",
+      flow: null,
+    });
+    expect(entry.channel_assets).toBeUndefined();
+    expect(entry.flow_channel).toBeUndefined();
+  },
+);
 
 it("defaults inflows to the first existing channel and lets outflows pick another chip", async () => {
   withChannels();
@@ -182,81 +197,80 @@ it("replaces the currency dropdown with 人民币/港币/美元 buttons", async 
   });
 });
 
-it("re-adds a removed channel from its chip and keeps the typed total", async () => {
-  withChannels();
+it("keeps independent channel and total drafts when switching scopes", async () => {
+  withChannels([], ["平台甲", "平台乙"]);
   await start("create");
   await click("更新总资产");
-  expect(wrapper.findAll(".lp-channel-row")).toHaveLength(3);
-  while (wrapper.findAll(".lp-channel-row").length) {
-    const remove = wrapper
-      .findAll(".lp-channel-row")[0]!
-      .findAll("button")
-      .find((button) => button.text() === "移除")!;
-    await remove.trigger("click");
-  }
-  // Removing the last row must restore a place to type the total.
-  expect(wrapper.find(".lp-channel-editor").exists()).toBe(false);
-  expect(wrapper.findAll('input[inputmode="decimal"]')).toHaveLength(1);
-  await wrapper.get('input[inputmode="decimal"]').setValue("123.45");
-  const chip = wrapper
-    .findAll(".lp-chip-group button")
-    .find((button) => button.text() === "平台甲")!;
-  expect(chip.attributes("disabled")).toBeUndefined();
-  await chip.trigger("click");
-  expect(wrapper.findAll(".lp-channel-row")).toHaveLength(1);
-  expect(
-    (
-      wrapper.get('input[aria-label="平台甲资产金额"]')
-        .element as HTMLInputElement
-    ).value,
-  ).toBe("123.45");
-  await wrapper.get("form").trigger("submit");
-  await flushPromises();
-  expect(JSON.parse(writes()[0]![1].body).entry).toMatchObject({
+  await assetInput().setValue("123.45");
+  await click("平台甲");
+  expect(assetInput().element.value).toBe("123.45");
+  await assetInput().setValue("90071992547409.01");
+  await click("平台乙");
+  expect(assetInput().element.value).toBe("");
+  await assetInput().setValue("0.02");
+  await click("平台甲");
+  expect(assetInput().element.value).toBe("90071992547409.01");
+  expect(wrapper.get("output").text()).toBe("90,071,992,547,409.03");
+  await click("平台甲"); // Tap the active chip again, or choose 不分渠道.
+  expect(assetInput().element.value).toBe("123.45");
+  await save();
+  expect(JSON.parse(writes()[0]![1].body).entry).not.toHaveProperty(
+    "channel_assets",
+  );
+  expect(JSON.parse(writes()[0]![1].body).entry.total_assets).toBe("123.45");
+  await click("平台乙");
+  expect(assetInput().element.value).toBe("0.02");
+  await save();
+  expect(JSON.parse(writes()[1]![1].body).entry).toMatchObject({
     kind: "asset",
-    total_assets: "123.45",
-    channel_assets: [{ name: "平台甲", amount: "123.45" }],
+    flow: null,
+    total_assets: "90071992547409.03",
+    channel_assets: [
+      { name: "平台甲", amount: "90071992547409.01" },
+      { name: "平台乙", amount: "0.02" },
+    ],
   });
 });
 
-it("offers brokers known only from stock trades as channels", async () => {
-  const original = fetcher.getMockImplementation()!;
-  fetcher.mockImplementation(async (url: string, init: RequestInit = {}) =>
-    url.includes("/channels?")
-      ? response({ ...channelContext(url), names: ["华泰思惠"] })
-      : original(url, init),
-  );
+it("does not count suggested names as balances; a selected blank is not zero", async () => {
+  withChannels([], ["平台甲", "平台乙"]);
   await start("create");
-  const chips = () =>
-    wrapper.findAll(".lp-chip-group button:not(.lp-chip-add)");
-  expect(chips().map((chip) => chip.text())).toEqual(["华泰思惠"]);
   await click("更新总资产");
-  expect(chips().map((chip) => chip.text())).toEqual(["华泰思惠"]);
-  await chips()[0]!.trigger("click");
-  expect(wrapper.findAll(".lp-channel-row")).toHaveLength(1);
-  expect(wrapper.find('input[aria-label="华泰思惠资产金额"]').exists()).toBe(
-    true,
-  );
+  await click("平台甲");
+  expect(wrapper.text()).toContain("未记余额，不计入：平台乙");
+  await save();
+  expect(writes()).toHaveLength(0);
+  await assetInput().setValue("0.00");
+  await save();
+  expect(JSON.parse(writes()[0]![1].body).entry).toMatchObject({
+    kind: "asset",
+    total_assets: "0.00",
+    channel_assets: [{ name: "平台甲", amount: "0.00" }],
+  });
 });
 
-it("lists every channel with its last amount, preserves zero and sums a new asset snapshot", async () => {
+it("replaces just one channel, visibly carrying the other dated balances including zero", async () => {
   withChannels();
   await start("create");
   await click("更新总资产");
-  expect(wrapper.findAll(".lp-channel-row")).toHaveLength(3);
-  expect(wrapper.text()).toContain("上次：120.10");
-  expect(wrapper.text()).toContain("上次：80.20");
-  expect(wrapper.text()).toContain("上次：0.00");
-  expect(
-    (
-      wrapper.get('input[aria-label="平台甲资产金额"]')
-        .element as HTMLInputElement
-    ).value,
-  ).toBe("");
-  await wrapper.get("form").trigger("submit");
+  await click("平台甲");
+  await assetInput().setValue("110");
+  await assetInput().setValue("");
+  expect(wrapper.get("output").text()).toBe("待核对");
+  await save();
   expect(writes()).toHaveLength(0);
-  await click("填入上次金额");
-  await wrapper.get('input[aria-label="平台甲资产金额"]').setValue("120.11");
+  await click("恢复原金额");
+  expect(assetInput().element.value).toBe("120.10");
+  await assetInput().setValue("120.11");
+  const lines = wrapper
+    .get('[aria-label="本次渠道汇总"]')
+    .findAll("li")
+    .map((li) => li.text());
+  expect(lines).toEqual([
+    "平台甲本次填写120.11",
+    "平台乙沿用 2020-01-0180.20",
+    "钱包沿用 2020-01-010.00",
+  ]);
   expect(wrapper.get("output").text()).toBe("200.31");
   await wrapper.get("form").trigger("submit");
   await flushPromises();
@@ -287,7 +301,10 @@ it("keeps imported channel snapshots when editing a mixed flow and asset record"
   fetcher.mockResolvedValueOnce(response(imported));
   withChannels();
   await start("edit");
-  expect(wrapper.findAll(".lp-channel-row")).toHaveLength(2);
+  expect(wrapper.get('[aria-label="本次渠道汇总"]').findAll("li")).toHaveLength(
+    2,
+  );
+  expect(assetInput().element.value).toBe("120.10");
   await wrapper.get("textarea").setValue("Updated note");
   await wrapper.get("form").trigger("submit");
   await flushPromises();
@@ -295,6 +312,130 @@ it("keeps imported channel snapshots when editing a mixed flow and asset record"
     total_assets: "200.30",
     channel_assets: imported.channel_assets,
   });
+  expect(JSON.parse(writes()[0]![1].body).entry).not.toHaveProperty(
+    "flow_channel",
+  );
+});
+
+it("changes the cash flow and the full post-flow snapshot in one record", async () => {
+  withChannels();
+  await start("create");
+  await click("转出");
+  await wrapper.get('input[inputmode="decimal"]').setValue("1.23");
+  await click("平台乙");
+  await wrapper.get('input[type="checkbox"]').setValue(true);
+  expect(assetInput().attributes("aria-label")).toBe("资金变动后的总资产");
+  const chips = wrapper.get('[aria-label="资产渠道"]').findAll("button");
+  await chips.find((chip) => chip.text() === "平台乙")!.trigger("click");
+  await assetInput().setValue("78.97");
+  await save();
+  expect(writes()).toHaveLength(1);
+  expect(JSON.parse(writes()[0]![1].body).entry).toMatchObject({
+    kind: "cash_flow",
+    flow: "-1.23",
+    flow_channel: "平台乙",
+    total_assets: "199.07",
+    channel_assets: [
+      { name: "平台甲", amount: "120.10" },
+      { name: "平台乙", amount: "78.97" },
+      { name: "钱包", amount: "0.00" },
+    ],
+  });
+});
+
+it("never submits account-currency references as foreign balances, and restores drafts when switching back", async () => {
+  withChannels([
+    { name: "平台甲", amount: "120.10" },
+    { name: "平台乙", amount: "80.20" },
+  ]);
+  await start("create");
+  await click("更新总资产");
+  await click("平台甲");
+  await assetInput().setValue("150");
+  await click("港币");
+  expect(assetInput().element.value).toBe("");
+  expect(wrapper.text()).toContain("120.10 CNY");
+  await assetInput().setValue("90");
+  await save();
+  expect(writes()).toHaveLength(0);
+  await click("平台乙");
+  await assetInput().setValue("0");
+  await click("人民币");
+  expect(wrapper.get("output").text()).toBe("230.20");
+  await click("港币");
+  expect(wrapper.get("output").text()).toBe("90.00");
+  await save();
+  expect(JSON.parse(writes()[0]![1].body)).toMatchObject({
+    currency: "HKD",
+    entry: {
+      total_assets: "90.00",
+      channel_assets: [
+        { name: "平台甲", amount: "90" },
+        { name: "平台乙", amount: "0" },
+      ],
+    },
+  });
+});
+
+it("reconciles against the new business date without reusing later balances or losing typed amounts", async () => {
+  withChannels([
+    { name: "平台甲", amount: "12.30" },
+    { name: "平台乙", amount: "5.00" },
+  ]);
+  await start("create");
+  await click("更新总资产");
+  await click("平台甲");
+  await assetInput().setValue("10.05");
+  expect(wrapper.get("output").text()).toBe("15.05");
+  fetcher.mockImplementationOnce(async (url: string) =>
+    response(channelContext(url, [{ name: "平台乙", amount: "2.00" }])),
+  );
+  await wrapper.get("input.ld-input").setValue("2026-01-03");
+  await flushPromises();
+  expect(assetInput().element.value).toBe("10.05");
+  expect(wrapper.get("output").text()).toBe("12.05");
+  await save();
+  expect(JSON.parse(writes()[0]![1].body).entry).toMatchObject({
+    date: "2026-01-03",
+    total_assets: "12.05",
+    channel_assets: [
+      { name: "平台乙", amount: "2.00" },
+      { name: "平台甲", amount: "10.05" },
+    ],
+  });
+});
+
+it("only needs the channel read to succeed when the write depends on it", async () => {
+  fetcher.mockResolvedValueOnce(response({ code: "storage_busy" }, 503));
+  await start("create");
+  await click("更新总资产");
+  await assetInput().setValue("0");
+  await save();
+  expect(JSON.parse(writes()[0]![1].body).entry).toMatchObject({
+    total_assets: "0",
+    flow: null,
+  });
+  expect(JSON.parse(writes()[0]![1].body).entry).not.toHaveProperty(
+    "channel_assets",
+  );
+});
+
+it("rejects duplicate new channel names, and can remove the draft without changing the total", async () => {
+  withChannels([{ name: "平台甲", amount: "25.00" }]);
+  await start("create");
+  await click("更新总资产");
+  await assetInput().setValue("56.78");
+  await wrapper.get('[aria-label="新增渠道"]').trigger("click");
+  await wrapper.get('input[placeholder="填写渠道名称"]').setValue("平台甲");
+  expect(wrapper.get("output").text()).toBe("待核对");
+  await save();
+  expect(writes()).toHaveLength(0);
+  await click("移出本次记录");
+  expect(assetInput().element.value).toBe("56.78");
+  await save();
+  expect(JSON.parse(writes()[0]![1].body).entry).not.toHaveProperty(
+    "channel_assets",
+  );
 });
 
 it("does not silently record without a default channel when the channel read fails", async () => {
@@ -323,7 +464,7 @@ it("adds a first channel from the total-only editor without creating an extra ca
   await click("更新总资产");
   await wrapper.get('input[inputmode="decimal"]').setValue("123.45");
   await wrapper.get('[aria-label="新增渠道"]').trigger("click");
-  await wrapper.get('input[aria-label="渠道名称 1"]').setValue("新平台");
+  await wrapper.get('input[placeholder="填写渠道名称"]').setValue("新平台");
   await wrapper.get("form").trigger("submit");
   await flushPromises();
   expect(JSON.parse(writes()[0]![1].body).entry).toMatchObject({

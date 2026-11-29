@@ -3,11 +3,8 @@ import LedgerDate from "./LedgerDate.vue";
 import { computed, reactive, ref, watch } from "vue";
 import LedgerDialog from "./LedgerDialog.vue";
 import LedgerChannelEditor from "./LedgerChannelEditor.vue";
-import {
-  channelAssetsTotal,
-  maxAccountChannels,
-  validChannelName,
-} from "./ledgerChannels";
+import { useLedgerAssetDraft } from "./useLedgerAssetDraft";
+import { channelAssetsTotal, validChannelName } from "./ledgerChannels";
 import {
   decimal,
   errorText,
@@ -25,7 +22,6 @@ import {
   type AccountRecord,
   type AccountRecordRevision,
   type AccountChannels,
-  type ChannelAsset,
 } from "./accountRecords";
 import {
   money,
@@ -53,39 +49,49 @@ const kind = ref("in");
 const date = ref(todayShanghai());
 const recordCurrency = ref(props.account.currency);
 const amount = ref("");
-const assets = ref("");
-const splitAssets = ref(false);
 const withAssets = ref(false);
 const hasAssets = computed(
   () =>
     kind.value === "asset" ||
     ((kind.value === "in" || kind.value === "out") && withAssets.value),
 );
-const channelAssets = ref<ChannelAsset[]>([]);
-const channelsEdited = ref(false);
 const flowChannel = ref("");
 const channels = reactive(useLedgerRead<AccountChannels>());
+const assetDraft = useLedgerAssetDraft(
+  () => read.data,
+  () => channels.data,
+  () => recordCurrency.value,
+  () => props.account.currency,
+);
+const splitAssets = computed(() => assetDraft.state.active !== null);
+const channelReadBlocked = computed(
+  () =>
+    (kind.value !== "asset" || splitAssets.value) &&
+    (channels.loading || !!channels.error),
+);
 const channelNames = computed(() => [
   ...new Set([
-    ...(channels.data?.items.map((item) => item.name) ?? []),
+    ...(channels.data?.items ?? []).map((item) => item.name),
     ...(channels.data?.names ?? []),
-    ...channelAssets.value.map((item) => item.name).filter(Boolean),
+    ...(read.data?.channel_assets ?? []).map((item) => item.name),
+    ...(hasAssets.value && splitAssets.value
+      ? assetDraft.items.map((item) => item.name).filter(validChannelName)
+      : []),
     ...(read.data?.flow_channel ? [read.data.flow_channel] : []),
   ]),
 ]);
-const suggestedChannels = computed(() => [
-  ...new Set([
-    ...(channels.data?.items.map((item) => item.name) ?? []),
-    ...(channels.data?.names ?? []),
-  ]),
-]);
+// Only new cash flows get a default. Editing an imported balance breakdown
+// does not establish which channel an unlabelled historical flow went to.
+const selectedFlowChannel = computed(() =>
+  channelNames.value.includes(flowChannel.value)
+    ? flowChannel.value
+    : (!props.recordId && channelNames.value[0]) || "",
+);
 const currencies = [
   { value: "CNY", label: "人民币" },
   { value: "HKD", label: "港币" },
   { value: "USD", label: "美元" },
 ] as const;
-const channelAdded = (name: string) =>
-  channelAssets.value.some((item) => item.name === name);
 const note = ref("");
 const validation = ref("");
 const original = ref("");
@@ -97,11 +103,9 @@ const serialize = () =>
     date.value,
     recordCurrency.value,
     amount.value,
-    assets.value,
+    assetDraft.state,
     note.value,
-    splitAssets.value,
     withAssets.value,
-    channelAssets.value,
     flowChannel.value,
   ]);
 original.value = serialize();
@@ -135,12 +139,9 @@ function populate() {
   date.value = r.date;
   recordCurrency.value = r.currency ?? props.account.currency;
   amount.value = r.flow?.replace(/^-/, "") ?? "";
-  assets.value = r.total_assets ?? "";
-  channelAssets.value = r.channel_assets?.map((item) => ({ ...item })) ?? [];
-  splitAssets.value = channelAssets.value.length > 0;
+  assetDraft.reset();
   withAssets.value = r.total_assets !== null;
-  channelsEdited.value = false;
-  flowChannel.value = r.flow_channel ?? channelNames.value[0] ?? "";
+  flowChannel.value = r.flow_channel ?? "";
   note.value = r.note;
   original.value = serialize();
   if (mode.value === "void") mode.value = deleteFrom.value;
@@ -172,37 +173,6 @@ function edit() {
   populate();
   mode.value = "edit";
 }
-// Picking an existing channel keeps whatever total was typed, so the first
-// pick carries it and later picks start empty for their own amount.
-function addChannel(name: string) {
-  if (channelAdded(name)) return;
-  channelAssets.value = [
-    ...channelAssets.value,
-    { name, amount: channelAssets.value.length ? "" : assets.value },
-  ];
-  channelsEdited.value = true;
-  splitAssets.value = true;
-}
-function addEmptyChannel() {
-  if (channelAssets.value.length >= maxAccountChannels) return;
-  channelAssets.value = [
-    ...channelAssets.value,
-    { name: "", amount: channelAssets.value.length ? "" : assets.value },
-  ];
-  channelsEdited.value = true;
-  splitAssets.value = true;
-}
-function updateChannelAssets(items: ChannelAsset[]) {
-  channelAssets.value = items;
-  channelsEdited.value = true;
-  // Removing the last row must return to the single total input, never leave
-  // the dialog with no amount field at all.
-  splitAssets.value = items.length > 0;
-}
-function selectKind(value: string) {
-  kind.value = value;
-  if (!props.recordId) splitAssets.value = channelAssets.value.length > 0;
-}
 async function loadChannels() {
   channels.clear();
   if (!validDay(date.value)) return;
@@ -226,24 +196,11 @@ async function loadChannels() {
         (result.source_record_id !== "" || result.source_date !== "")) ||
       (result.names !== undefined &&
         (!Array.isArray(result.names) ||
-          result.names.length > maxAccountChannels ||
           result.names.some((name) => !validChannelName(name))))
     )
       throw new LedgerError("invalid_response");
     return result;
   });
-  if (!channels.data || channels.error || to !== date.value) return;
-  const clean = !dirty.value;
-  if (!props.recordId && !channelsEdited.value) {
-    channelAssets.value = channels.data.items.map((item) => ({
-      name: item.name,
-      amount: "",
-    }));
-    splitAssets.value = channelAssets.value.length > 0;
-  }
-  if (!channelNames.value.includes(flowChannel.value))
-    flowChannel.value = channelNames.value[0] ?? "";
-  if (clean) original.value = serialize();
 }
 watch(
   [date, mode],
@@ -256,8 +213,7 @@ watch(
 function save() {
   if (
     locked.value ||
-    channels.loading ||
-    !!channels.error ||
+    channelReadBlocked.value ||
     conflict.value ||
     read.data?.voided ||
     (props.recordId && (!read.data || read.error || read.loading))
@@ -269,23 +225,17 @@ function save() {
     return;
   }
   const cashFlow = kind.value === "in" || kind.value === "out";
-  const channelEntries = channelAssets.value.map((item) => ({
-    ...item,
-    name: item.name.trim(),
-  }));
   const total = hasAssets.value
     ? splitAssets.value
-      ? channelAssetsTotal(channelEntries)
-      : assets.value
+      ? assetDraft.sum
+      : assetDraft.direct
     : "";
   if (hasAssets.value && splitAssets.value && total === null) {
     validation.value =
       "请填写不重复的渠道名称和每个渠道的非负金额（最多两位小数），并检查合计是否超出范围。";
     return;
   }
-  const selectedChannel = cashFlow
-    ? flowChannel.value || channelNames.value[0] || ""
-    : "";
+  const selectedChannel = cashFlow ? selectedFlowChannel.value : "";
   if (
     selectedChannel &&
     (!validChannelName(selectedChannel) ||
@@ -322,7 +272,7 @@ function save() {
     total_assets: kind.value === "log" || total === "" ? null : total,
     note: note.value,
     ...(hasAssets.value && splitAssets.value
-      ? { channel_assets: channelEntries }
+      ? { channel_assets: assetDraft.items }
       : {}),
     ...(selectedChannel ? { flow_channel: selectedChannel } : {}),
   };
@@ -631,7 +581,7 @@ function nextHistory() {
           </button>
         </div>
       </form>
-      <form v-else class="lp-form" @submit.prevent="save">
+      <form v-else class="lp-form lp-record-form" @submit.prevent="save">
         <fieldset :disabled="locked">
           <div
             v-if="!existingNote"
@@ -648,36 +598,29 @@ function nextHistory() {
               type="button"
               :aria-pressed="kind === tab[0]"
               :disabled="quoteManaged && tab[0] !== 'asset'"
-              @click="selectKind(tab[0]!)"
+              @click="kind = tab[0]!"
             >
               {{ tab[1] }}
             </button>
           </div>
           <p v-else class="lp-reference">编辑原有备注，不改变记录类型。</p>
-          <label>记录日期<LedgerDate v-model="date" required /></label>
-          <div v-if="kind !== 'log'" class="lp-choice">
-            <span class="lp-choice-label">记录币种</span>
-            <div class="lp-segment" role="group" aria-label="记录币种">
-              <button
-                v-for="currency in currencies"
-                :key="currency.value"
-                type="button"
-                :aria-pressed="recordCurrency === currency.value"
-                @click="recordCurrency = currency.value"
-              >
-                {{ currency.label }}
-              </button>
+          <div class="lp-record-meta">
+            <label>记录日期<LedgerDate v-model="date" required /></label>
+            <div v-if="kind !== 'log'" class="lp-choice">
+              <span class="lp-choice-label">记录币种</span>
+              <div class="lp-segment" role="group" aria-label="记录币种">
+                <button
+                  v-for="currency in currencies"
+                  :key="currency.value"
+                  type="button"
+                  :aria-pressed="recordCurrency === currency.value"
+                  @click="recordCurrency = currency.value"
+                >
+                  {{ currency.label }}
+                </button>
+              </div>
             </div>
           </div>
-          <label v-if="kind === 'in' || kind === 'out'"
-            >{{ kind === "in" ? "转入金额" : "转出金额" }}
-            <small>{{ recordCurrency }}</small
-            ><input
-              v-model="amount"
-              inputmode="decimal"
-              placeholder="0.00"
-              required
-          /></label>
           <div
             v-if="(kind === 'in' || kind === 'out') && channelNames.length"
             class="lp-choice"
@@ -694,7 +637,7 @@ function nextHistory() {
                 v-for="name in channelNames"
                 :key="name"
                 type="button"
-                :aria-pressed="flowChannel === name"
+                :aria-pressed="selectedFlowChannel === name"
                 :disabled="channels.loading"
                 @click="flowChannel = name"
               >
@@ -702,6 +645,18 @@ function nextHistory() {
               </button>
             </div>
           </div>
+          <label v-if="kind === 'in' || kind === 'out'">
+            <span
+              >{{ kind === "in" ? "转入金额" : "转出金额" }}
+              <small>{{ recordCurrency }}</small></span
+            >
+            <input
+              v-model="amount"
+              inputmode="decimal"
+              placeholder="0.00"
+              required
+            />
+          </label>
           <label v-if="kind === 'in' || kind === 'out'" class="lp-check">
             <input v-model="withAssets" type="checkbox" />同时更新总资产
           </label>
@@ -709,70 +664,33 @@ function nextHistory() {
             正在读取上次渠道…
           </p>
           <p v-if="channels.error" class="lp-field-hint">
-            上次渠道读取失败。
+            {{
+              kind === "asset" && !splitAssets
+                ? "渠道读取失败，仍可直接记录账户总额。"
+                : "上次渠道读取失败。"
+            }}
             <button type="button" class="lp-text-button" @click="loadChannels">
               重新读取渠道
             </button>
           </p>
-          <div v-if="hasAssets" class="lp-choice">
-            <span class="lp-choice-label">渠道</span>
-            <div class="lp-chip-group" role="group" aria-label="渠道">
-              <button
-                v-for="name in suggestedChannels"
-                :key="name"
-                type="button"
-                :aria-pressed="channelAdded(name)"
-                :disabled="channelAdded(name) || channels.loading"
-                :title="channelAdded(name) ? '已加入，可在下方填写金额' : ''"
-                @click="addChannel(name)"
-              >
-                {{ name }}
-              </button>
-              <button
-                type="button"
-                class="lp-chip-add"
-                aria-label="新增渠道"
-                :disabled="
-                  channels.loading || channelAssets.length >= maxAccountChannels
-                "
-                @click="addEmptyChannel"
-              >
-                ＋
-              </button>
-            </div>
-          </div>
           <LedgerChannelEditor
-            v-if="hasAssets && splitAssets"
-            :model-value="channelAssets"
-            @update:model-value="updateChannelAssets"
-            :previous="channels.data?.items ?? []"
-            :source-date="channels.data?.source_date ?? ''"
+            v-if="hasAssets"
+            :draft="assetDraft"
+            :unavailable="channels.loading || !!channels.error"
+            :total-label="
+              kind === 'asset' ? '账户总资产' : '资金变动后的总资产'
+            "
             :currency="recordCurrency"
-            :known="suggestedChannels"
           />
-          <label v-else-if="hasAssets"
-            >{{ kind === "asset" ? "总资产" : "资金变动后的总资产" }}
-            <small>{{ recordCurrency }}</small>
-            <input
-              v-model="assets"
-              inputmode="decimal"
-              :disabled="channels.loading"
-              required
-              placeholder="0.00"
-          /></label>
-          <p v-if="kind !== 'log'" class="lp-field-hint">
-            {{
-              kind === "asset"
-                ? "记录当前资产金额；渠道之间调拨资金时，更新各渠道金额即可。"
-                : "金额填写正数；如填写总资产，请填写转入或转出完成后的账户总额。"
-            }}
+          <p v-if="kind === 'in' || kind === 'out'" class="lp-field-hint">
+            金额填写正数；如填写总资产，请填写转入或转出完成后的账户总额。
           </p>
           <p v-if="quoteManaged" class="lp-field-hint">
             此笔保留自动估值来源；更正总资产会标记为人工确认。
           </p>
-          <label
-            >备注 <small>{{ existingNote ? "" : "选填" }}</small
-            ><textarea v-model="note" rows="3" :required="existingNote" />
+          <label>
+            <span>备注 <small v-if="!existingNote">选填</small></span>
+            <textarea v-model="note" rows="2" :required="existingNote" />
           </label>
           <p v-if="validation" class="lp-error" role="alert">
             {{ validation }}
@@ -791,7 +709,7 @@ function nextHistory() {
             ><button
               type="submit"
               class="lp-primary"
-              :disabled="conflict || channels.loading || !!channels.error"
+              :disabled="conflict || channelReadBlocked"
             >
               {{ read.data ? "保存修改" : "保存记录" }}
             </button>

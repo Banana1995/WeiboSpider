@@ -3,7 +3,15 @@ package ledger
 import "strings"
 
 // An explicit catalogue rather than granting fund identity to all 1xx/5xx codes.
-var listedFunds = [...]InstrumentSearchItem{{"酒ETF鹏华", "SH", "512690", CNY}, {"国投白银LOF", "SZ", "161226", CNY}}
+// Broker display names are search aliases only; trades and quotes use market/code.
+var listedFunds = [...]struct {
+	InstrumentSearchItem
+	aliases []string
+}{
+	{InstrumentSearchItem{"酒ETF鹏华", "SH", "512690", CNY}, nil},
+	{InstrumentSearchItem{"国投白银LOF", "SZ", "161226", CNY}, nil},
+	{InstrumentSearchItem{"电网设备ETF华夏", "SZ", "159326", CNY}, []string{"电网设备", "电网设备ETF", "华夏中证电网设备主题交易型开放式指数证券投资基金"}},
+}
 
 func listedFundName(market, code string) string {
 	for _, f := range listedFunds {
@@ -16,8 +24,16 @@ func listedFundName(market, code string) string {
 
 func findListedFund(query, market string) (InstrumentSearchItem, bool) {
 	for _, f := range listedFunds {
-		if (market == "" || f.Market == market) && (query == f.Code || strings.EqualFold(query, f.Market+f.Code) || strings.EqualFold(query, f.Name)) {
-			return f, true
+		if market != "" && f.Market != market {
+			continue
+		}
+		if query == f.Code || strings.EqualFold(query, f.Market+f.Code) || strings.EqualFold(query, f.Name) {
+			return f.InstrumentSearchItem, true
+		}
+		for _, alias := range f.aliases {
+			if strings.EqualFold(query, alias) {
+				return f.InstrumentSearchItem, true
+			}
 		}
 	}
 	return InstrumentSearchItem{}, false

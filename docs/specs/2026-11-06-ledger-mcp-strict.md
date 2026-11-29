@@ -16,7 +16,7 @@ AI 描述已发生的记账事实，服务端强制验证其完整性、精度�
 2. `ledger_get_write_contract` 的字段列表、Schema 与条件解释。
 3. 拒绝响应的 `requirements` 与 `questions`。
 
-必填字段、单位和合成输入详见[接入指南](../guides/ledger-mcp.md#严格字段与-question-补问)。字段查询只读；金融值、回执与账户状态不会因查询而改变。上下文不足时返回 `unresolved_context` 和 `undetermined`，不会默认为无须汇率。
+字段查询 `ledger_get_write_contract` 返回必填字段、单位和合成示例。查询只读；金融值、回执与账户状态不会因查询而改变。上下文不足时返回 `unresolved_context` 和 `undetermined`，不会默认为无须汇率。
 
 ## 校验与错误
 

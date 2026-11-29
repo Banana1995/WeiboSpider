@@ -25,7 +25,7 @@ Compose 设置 `LEDGER_MCP_ENABLED=true`，通过现有账本代理提供 `/api/
 
 升级会应用 008 回执迁移。先使用 SQLite 一致性备份；关闭 MCP 可将开关设为 false 并使用包含 008 的兼容程序。旧的仅支持 007 的程序会因迁移历史超出已知版本而拒绝打开升级后的库，不能删除迁移记录强行降级。
 
-接入和只读验证方法见[指南](guides/ledger-mcp.md)；实际发布状态以工作流和服务器版本为准。
+生产按[站点账户说明](guides/site-accounts.md)接入；只读验证使用 MCP `initialize`、`tools/list`。实际发布状态以工作流和服务器版本为准。
 
 ## 1. 系统要求
 

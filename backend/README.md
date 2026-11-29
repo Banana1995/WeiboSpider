@@ -71,7 +71,7 @@ Authorization: Bearer <BACKEND_API_TOKEN>
 
 ## API 契约
 
-投资账本 MCP 的工具参数、调用顺序与超时恢复见[接入指南](../docs/guides/ledger-mcp.md)，事务和迁移设计见[详细规格](../docs/specs/2026-10-25-ledger-mcp.md)。MCP 与 REST 共用记账内核；MCP 的业务请求 ID 放在工具参数中，不使用 JSON-RPC id 作为幂等键。
+投资账本 MCP 用 `tools/list` 发现工具，用 `ledger_get_write_contract` 查询实际字段、单位与条件要求；事务、幂等和回执恢复见[详细规格](../docs/specs/2026-10-25-ledger-mcp.md)。MCP 与 REST 共用记账内核；MCP 的业务请求 ID 放在工具参数中，不使用 JSON-RPC id 作为幂等键。
 
 路径已包含 `/api/platform`，Vite 开发代理和生产 Nginx 均保留该前缀。下表描述 Go 本身的契约，生产代理额外限制为 GET/HEAD；入口拒绝的写请求可能返回 Nginx 的 HTML 403，而不是 Go 的 JSON 错误。
 

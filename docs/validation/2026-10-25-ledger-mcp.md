@@ -2,7 +2,7 @@
 
 日期：2026-10-25。工作分支：`feat/ledger-mcp`。
 
-设计：[完整规格与路线图](../specs/2026-10-25-ledger-mcp.md)。使用：[MCP 接入指南](../guides/ledger-mcp.md)。
+设计：[完整规格与路线图](../specs/2026-10-25-ledger-mcp.md)。当前工具清单与参数使用服务端 `tools/list` 查询。
 
 ## 交付结果
 

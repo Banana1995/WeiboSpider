@@ -96,7 +96,7 @@ AI 客户端 → Streamable HTTP → Nginx 账本代理
 
 ## 6. 工具契约
 
-调用示例和使用顺序见[接入指南](../guides/ledger-mcp.md)。所有输入对象拒绝未知字段。
+以服务端 `tools/list` 的 `inputSchema` 为准；支持字段查询的版本可用 `ledger_get_write_contract` 获取合成示例和条件要求。所有输入对象拒绝未知字段。
 
 ### 6.1 公共写入字段
 

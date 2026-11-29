@@ -42,7 +42,8 @@
 - 2026-11-08 炒股流水支持 `channel`（券商账户/渠道）：交易、分红、红利税和期初持仓都可标注渠道，持仓接口返回 `channels[]` 分渠道股数，卖出只扣该渠道；页面在持仓详情展示渠道分布。服务版本 1.4.0。
 - 迁移 008 追加 `mcp_stock_command` 回执类型，保留旧回执。恢复结果来自冻结证据，not_found 不证明请求未提交。审计 source 保持 human/system，以 metadata.transport=mcp 区分入口。
 - 查询默认不依赖行情；流水游标绑定账户、持仓版本、业务日和筛选。升级后关闭开关需继续使用认识 008 的程序，旧 007 程序不能直接打开升级后的库。
-- 规格：[设计与路线图](docs/specs/2026-10-25-ledger-mcp.md)、[严格字段契约](docs/specs/2026-11-06-ledger-mcp-strict.md)；[接入指南](docs/guides/ledger-mcp.md)；[初版验收](docs/validation/2026-10-25-ledger-mcp.md)、[本轮验收](docs/validation/2026-11-06-ledger-mcp.md)。
+- 日常投资记账优先加载用户全局 Skill `investment-ledger-bookkeeping`（已安装时），默认通过 `investment-ledger` MCP 办理。个人历史、对账案例和操作说明由该 Skill 单文件维护。未安装时可通过服务端 `tools/list` 和 `ledger_get_write_contract` 查公开工具契约。
+- 实现规格：[设计与路线图](docs/specs/2026-10-25-ledger-mcp.md)、[严格字段契约](docs/specs/2026-11-06-ledger-mcp-strict.md)；[初版验收](docs/validation/2026-10-25-ledger-mcp.md)、[本轮验收](docs/validation/2026-11-06-ledger-mcp.md)。
 
 ## 美股卖出期权工具（Put / Call，2026-11-16）
 

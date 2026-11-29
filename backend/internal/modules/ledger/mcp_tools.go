@@ -74,6 +74,8 @@ func mcpInstrumentSchema() mcpSchema {
 }
 
 func registerLedgerTools(server *mcp.Server, s MCPService, logger *slog.Logger) {
+	addLedgerTool(server, logger, repairPreviewTool, "只读核对指定旧币种切换造成的证券结算汇率变动。按原回执和逐条审计返回切换前原值、现版本及清单摘要；有后续编辑或涉及其他账务时停止。", mcpObject(mcpSchema{"account_id": mcpID("准确账户ID"), "switch_request_id": mcpID("原币种切换的业务请求ID")}, "account_id", "switch_request_id"), true, false, s.PreviewSettlementRepair)
+	addLedgerTool(server, logger, repairApplyTool, "核对原始成交与只读预览后，按清单摘要整体恢复旧版切换改动的证券结算证据。保留审计，不接受替代汇率；版本或范围有变则整批拒绝。", mcpWriteSchema(repairApplyTool), false, false, s.RestoreSettlementEvidence)
 	addLedgerTool(server, logger, assetReadTool, "按账户和日期查询当日明确记录的资产观察值，返回有效条数和最后一条原记录；不把沿用或推算金额当观察值。", mcpObject(mcpSchema{"account_id": mcpID("准确账户ID"), "date": mcpDate("观察日期")}, "account_id", "date"), true, false, s.AssetDay)
 	addLedgerTool(server, logger, assetWriteTool, "记录用户确认的历史资产观察值。须注明仅持仓市值还是持仓加券商现金。先按日查询，已有资产则拒绝重复；不产生转账或改变券商现金。", mcpWriteSchema(assetWriteTool), false, false, s.RecordAsset)
 	addLedgerTool(server, logger, currencyTool, "把账户本位币切换到另一种币种。只重述账户级金额：每条账户记录按它自己日期的历史汇率折算，证券成交价、数量与结算汇率不改写。先读取账户当前版本；同一账户已是该币种时拒绝。", mcpWriteSchema(currencyTool), false, true, s.ChangeCurrency)

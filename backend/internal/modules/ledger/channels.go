@@ -155,7 +155,8 @@ func (s *Store) AccountChannels(ctx context.Context, id, to string) (AccountChan
 		return result, ErrQuery
 	}
 	err := s.db.WithTx(ctx, func(tx *sql.Tx) error {
-		if _, err := scanAccountInfo(ctx, tx.QueryRowContext(ctx, accountInfoSelect+` WHERE id=?`, id)); err != nil {
+		info, err := scanAccountInfo(ctx, tx.QueryRowContext(ctx, accountInfoSelect+` WHERE id=?`, id))
+		if err != nil {
 			return err
 		}
 		rows, err := tx.QueryContext(ctx, accountRecordSelect+` WHERE account_id=? AND business_date<=? AND voided=0
@@ -169,7 +170,11 @@ func (s *Store) AccountChannels(ctx context.Context, id, to string) (AccountChan
 			if err != nil {
 				return err
 			}
-			r = withRecordChannels(r)
+			r, err = reportingRecord(ctx, tx, r, info.Currency)
+			if err != nil {
+				return err
+			}
+			r.AccountEntry = r.baseEntry()
 			if len(r.ChannelAssets) > 0 {
 				result.Items = r.ChannelAssets
 				result.SourceRecordID, result.SourceDate = r.ID, r.Date

@@ -249,7 +249,7 @@ func (s MCPService) prepareCommand(ctx context.Context, tx *sql.Tx, in mcpStockI
 			return c, err
 		}
 	}
-	if identity.Currency == st.account.Currency {
+	if identity.Currency == st.settlementTarget(previous) {
 		if e.FX != 0 && e.FX != 100000000 {
 			return c, mcpInvalid("fx")
 		}

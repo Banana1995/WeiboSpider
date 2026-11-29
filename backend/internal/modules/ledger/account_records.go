@@ -26,6 +26,7 @@ type AccountRecord struct {
 	AccountEntry
 	Sequence        string               `json:"sequence,omitempty"`
 	Currency        Currency             `json:"currency,omitempty"`
+	Reporting       *ReportingAmounts    `json:"reporting,omitempty"` // read projection only
 	Origin          string               `json:"origin"`
 	Original        *ImportedRow         `json:"original"`
 	Version         string               `json:"version"`
@@ -51,6 +52,7 @@ type AccountRecordRevision struct {
 	Reason string        `json:"reason"`
 }
 type AccountRecordCommand struct {
+	Currency        Currency      `json:"currency,omitempty"`
 	Action          WriteAction   `json:"action"`
 	AccountID       string        `json:"account_id"`
 	ID              string        `json:"id"`
@@ -199,6 +201,9 @@ func scanAccountRecord(row interface{ Scan(...any) error }) (AccountRecord, erro
 	if decodeReceipt(payload, &r) != nil || r.ID != id || r.AccountID != account || r.Date != date || r.Sequence != sequence {
 		return r, ErrCorrupt
 	}
+	if r.Reporting != nil || r.Currency != "" && !r.Currency.valid() {
+		return r, ErrCorrupt
+	}
 	if !audited || !r.AccountEntry.valid() || !r.validProvenance() || r.Kind != kind || r.Note != note || r.Origin != origin || r.Voided != voided || r.Version != strconv.FormatInt(version.Int64, 10) || r.CreatedAt != stamp || r.UpdatedAt != updated || r.QuoteAuditID != quote.String || r.ManualAssertion != assertion ||
 		(r.Flow != nil) != flow.Valid || (r.TotalAssets != nil) != assets.Valid || r.Flow != nil && int64(*r.Flow) != flow.Int64 || r.TotalAssets != nil && int64(*r.TotalAssets) != assets.Int64 {
 		return r, ErrCorrupt
@@ -209,7 +214,7 @@ func scanAccountRecord(row interface{ Scan(...any) error }) (AccountRecord, erro
 const accountRecordSelect = `SELECT account_id,id,business_date,payload,created_at,CAST(sequence AS TEXT) AS stable_sequence,kind,flow_minor,total_assets_minor,note,origin,voided,version,updated_at,CAST(quote_audit_id AS TEXT),manual_assertion,
  EXISTS(SELECT 1 FROM audit_log a WHERE a.entity_type='account_record' AND a.account_id=account_records.account_id AND a.entity_id=account_records.id AND a.version=account_records.version AND a.after_json=account_records.payload) FROM account_records`
 
-func (s *Store) WriteAccountRecord(ctx context.Context, key string, c AccountRecordCommand) (json.RawMessage, error) {
+func (s *Store) WriteAccountRecord(ctx context.Context, key string, c AccountRecordCommand, fx ...FXProvider) (json.RawMessage, error) {
 	if c.Entry != nil {
 		entry := *c.Entry
 		entry.Flow, entry.TotalAssets = copyMoney(entry.Flow), copyMoney(entry.TotalAssets)
@@ -235,14 +240,26 @@ func (s *Store) WriteAccountRecord(ctx context.Context, key string, c AccountRec
 	} else if c.Action != CreateOperation && c.Action != ReplaceOperation || c.Entry == nil || !c.Entry.valid() {
 		return nil, ErrOperation
 	}
+	var marks map[FXRequest]FXQuote
+	if c.Entry != nil && (c.Entry.Flow != nil || c.Entry.TotalAssets != nil) {
+		var provider FXProvider
+		if len(fx) > 0 {
+			provider = fx[0]
+		}
+		var err error
+		marks, err = s.prepareWriteMark(ctx, key, c, c.AccountID, c.ID, c.Currency, c.Entry.Date, provider)
+		if err != nil {
+			return nil, err
+		}
+	}
 	return s.accountReceipt(ctx, key, "account_record", c, func(tx *sql.Tx) (any, int64, error) {
-		return s.applyAccountRecordTx(ctx, tx, key, c, nil)
+		return s.applyAccountRecordTx(ctx, tx, key, c, nil, marks)
 	})
 }
 
 // Shared by the REST editor and MCP account cash flows. The caller owns the
 // transaction containing the mutation, revision audit and idempotency receipt.
-func (s *Store) applyAccountRecordTx(ctx context.Context, tx *sql.Tx, key string, c AccountRecordCommand, transport *mcpAuditMetadata) (any, int64, error) {
+func (s *Store) applyAccountRecordTx(ctx context.Context, tx *sql.Tx, key string, c AccountRecordCommand, transport *mcpAuditMetadata, supplied ...map[FXRequest]FXQuote) (any, int64, error) {
 	info, err := scanAccountInfo(ctx, tx.QueryRowContext(ctx, accountInfoSelect+` WHERE id=?`, c.AccountID))
 	if err != nil {
 		return nil, 0, err
@@ -286,6 +303,30 @@ func (s *Store) applyAccountRecordTx(ctx context.Context, tx *sql.Tx, key string
 	}
 	if c.Entry != nil {
 		next.AccountEntry = *c.Entry
+		if c.Currency != "" {
+			if !c.Currency.valid() {
+				return nil, 0, ErrOperation
+			}
+			next.Currency = c.Currency
+		} else if next.Currency == "" && c.Action != CreateOperation {
+			next.Currency, err = recordCurrency(ctx, tx, current, info.Currency)
+			if err != nil {
+				return nil, 0, err
+			}
+		}
+		if next.Currency != info.Currency && (next.Flow != nil || next.TotalAssets != nil) {
+			var marks map[FXRequest]FXQuote
+			if len(supplied) > 0 {
+				marks = supplied[0]
+			}
+			q, e := ensureMark(ctx, tx, next.AccountID, markRequest(next.Currency, info.Currency, next.Date), marks)
+			if e != nil {
+				return nil, 0, e
+			}
+			if _, e = convertRecord(next, q); e != nil {
+				return nil, 0, e
+			}
+		}
 		if next.QuoteAuditID != "" {
 			next.ManualAssertion = true
 		}
@@ -328,7 +369,8 @@ func (s *Store) EffectiveSummary(ctx context.Context, id string) (EffectiveSumma
 	flows := map[string]*big.Int{}
 	incoming, outgoing := new(big.Int), new(big.Int)
 	err = s.db.WithTx(ctx, func(tx *sql.Tx) error {
-		if _, err := scanAccountInfo(ctx, tx.QueryRowContext(ctx, accountInfoSelect+` WHERE id=?`, id)); err != nil {
+		info, err := scanAccountInfo(ctx, tx.QueryRowContext(ctx, accountInfoSelect+` WHERE id=?`, id))
+		if err != nil {
 			return err
 		}
 		rows, err := tx.QueryContext(ctx, accountRecordSelect+` WHERE account_id=? ORDER BY business_date DESC,CAST(stable_sequence AS INTEGER) DESC`, id)
@@ -345,6 +387,11 @@ func (s *Store) EffectiveSummary(ctx context.Context, id string) (EffectiveSumma
 				summary.VoidedCount++
 				continue
 			}
+			r, err = reportingRecord(ctx, tx, r, info.Currency)
+			if err != nil {
+				return err
+			}
+			r.AccountEntry = r.baseEntry()
 			summary.RowCount++
 			date := r.Date
 			if summary.To == nil {

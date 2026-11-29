@@ -24,6 +24,7 @@ export interface DividendEvent {
   content: string;
 }
 export interface StockEntry {
+  fx_currency?: Currency;
   id: string;
   version: string;
   sequence: string;
@@ -103,6 +104,7 @@ export interface StockItem {
   channels: { channel: string; quantity: string }[];
 }
 export interface StockBook {
+  settlement_currency?: Currency;
   channel_summaries?: StockChannelSummary[];
   cash_balances?: CashBalance[];
   refresh_misses?: number;

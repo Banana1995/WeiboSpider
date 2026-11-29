@@ -46,6 +46,7 @@ const revisions = reactive(useLedgerRead<Page<AccountRecordRevision>>());
 const mode = ref<"create" | "edit" | "detail" | "void">(props.initialMode);
 const kind = ref("in");
 const date = ref(todayShanghai());
+const recordCurrency = ref(props.account.currency);
 const amount = ref("");
 const assets = ref("");
 const splitAssets = ref(false);
@@ -76,6 +77,7 @@ const serialize = () =>
   JSON.stringify([
     kind.value,
     date.value,
+    recordCurrency.value,
     amount.value,
     assets.value,
     note.value,
@@ -114,6 +116,7 @@ function populate() {
           ? "out"
           : "in";
   date.value = r.date;
+  recordCurrency.value = r.currency ?? props.account.currency;
   amount.value = r.flow?.replace(/^-/, "") ?? "";
   assets.value = r.total_assets ?? "";
   channelAssets.value = r.channel_assets?.map((item) => ({ ...item })) ?? [];
@@ -298,6 +301,7 @@ function save() {
       {
         id,
         entry,
+        currency: recordCurrency.value,
         reason: reason.value,
         expected_version: previous,
       },
@@ -394,7 +398,7 @@ function nextHistory() {
             </dd>
           </div>
           <div>
-            <dt>转入</dt>
+            <dt>转入（{{ read.data.currency ?? account.currency }}）</dt>
             <dd>
               {{
                 read.data.flow !== null && !read.data.flow.startsWith("-")
@@ -404,7 +408,7 @@ function nextHistory() {
             </dd>
           </div>
           <div>
-            <dt>转出</dt>
+            <dt>转出（{{ read.data.currency ?? account.currency }}）</dt>
             <dd>
               {{
                 read.data.flow?.startsWith("-")
@@ -415,7 +419,21 @@ function nextHistory() {
           </div>
           <div>
             <dt>总资产</dt>
-            <dd>{{ money(read.data.total_assets) }} {{ account.currency }}</dd>
+            <dd>
+              {{ money(read.data.total_assets) }}
+              {{ read.data.currency ?? account.currency }}
+            </dd>
+          </div>
+          <div v-if="read.data.reporting">
+            <dt>按记录日折合 {{ read.data.reporting.currency }}</dt>
+            <dd>
+              <span v-if="read.data.flow !== null"
+                >资金 {{ money(read.data.reporting.flow) }} </span
+              ><span v-if="read.data.total_assets !== null"
+                >资产 {{ money(read.data.reporting.total_assets) }} </span
+              >（参考汇率 {{ read.data.reporting.reference_fx.rate }}，报价日
+              {{ read.data.reporting.reference_fx.date }}）
+            </dd>
           </div>
           <div>
             <dt>备注</dt>
@@ -427,7 +445,10 @@ function nextHistory() {
           </div>
           <div v-for="channel in read.data.channel_assets" :key="channel.name">
             <dt>{{ channel.name }}</dt>
-            <dd>{{ money(channel.amount) }} {{ account.currency }}</dd>
+            <dd>
+              {{ money(channel.amount) }}
+              {{ read.data.currency ?? account.currency }}
+            </dd>
           </div>
           <div>
             <dt>来源</dt>
@@ -496,6 +517,7 @@ function nextHistory() {
                   · 资金 {{ money(r.record.flow) }}</template
                 >
                 · 总资产 {{ money(r.record.total_assets) }}
+                {{ r.record.currency }}
               </p>
               <p class="lp-note-text">{{ r.record.note || "无备注" }}</p>
               <p v-if="r.record.flow_channel">
@@ -503,7 +525,7 @@ function nextHistory() {
               </p>
               <p v-for="channel in r.record.channel_assets" :key="channel.name">
                 {{ channel.name }}：{{ money(channel.amount) }}
-                {{ account.currency }}
+                {{ r.record.currency }}
               </p>
             </li>
           </ol>
@@ -584,9 +606,16 @@ function nextHistory() {
           </div>
           <p v-else class="lp-reference">编辑原有备注，不改变记录类型。</p>
           <label>记录日期<LedgerDate v-model="date" required /></label>
+          <label v-if="kind !== 'log'"
+            >记录币种<select v-model="recordCurrency">
+              <option>CNY</option>
+              <option>HKD</option>
+              <option>USD</option>
+            </select></label
+          >
           <label v-if="kind === 'in' || kind === 'out'"
             >{{ kind === "in" ? "转入金额" : "转出金额" }}
-            <small>{{ account.currency }}</small
+            <small>{{ recordCurrency }}</small
             ><input
               v-model="amount"
               inputmode="decimal"
@@ -625,11 +654,11 @@ function nextHistory() {
             @update:model-value="updateChannelAssets"
             :previous="channels.data?.items ?? []"
             :source-date="channels.data?.source_date ?? ''"
-            :currency="account.currency"
+            :currency="recordCurrency"
           />
           <label v-else-if="hasAssets"
             >{{ kind === "asset" ? "总资产" : "资金变动后的总资产" }}
-            <small>{{ account.currency }}</small>
+            <small>{{ recordCurrency }}</small>
             <input
               v-model="assets"
               inputmode="decimal"

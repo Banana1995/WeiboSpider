@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"slices"
+	"strconv"
 	"strings"
 )
 
@@ -34,6 +35,12 @@ func mcpWriteSchema(tool string) mcpSchema {
 	p := mcpWriteProperties()
 	required := []string{"request_id", "account_id", "expected_version"}
 	switch tool {
+	case repairApplyTool:
+		delete(p, "source_ref")
+		p["switch_request_id"] = mcpField(mcpID("原币种切换的稳定业务请求ID"), "原切换请求", "", "ledger", "通过已保存的切换凭证核对原请求ID。")
+		p["plan_digest"] = mcpField(mcpSchema{"type": "string", "pattern": "^[a-f0-9]{64}$"}, "预览清单摘要", "", "ledger", "调用ledger_preview_settlement_repair核对原值并读取plan_digest和stock_version。")
+		p["reason"] = mcpField(mcpString("已核对的恢复原因", 512), "更正原因", "", "user", "为什么要恢复这些结算证据？")
+		return mcpObject(p, append(required, "switch_request_id", "plan_digest", "reason")...)
 	case assetWriteTool:
 		delete(p, "expected_version")
 		p["date"] = mcpValueProperties(false)["date"]
@@ -41,7 +48,7 @@ func mcpWriteSchema(tool string) mcpSchema {
 		p["amount"] = mcpFinancial("2", false, "确认的资产估值，允许确认为零", "资产估值", "观察值币种", "该日期、该统计范围的资产金额是多少？")
 		p["scope"] = mcpField(mcpEnum("positions_only", "positions_and_cash"), "统计范围", "", "user", "只统计持仓市值，还是包含券商现金？")
 		p["note"] = mcpValueProperties(false)["note"]
-		return mcpObject(p, "account_id", "request_id", "date", "currency", "amount", "scope")
+		return mcpObject(p, "account_id", "request_id", "date", "amount", "scope")
 	case currencyTool:
 		p["currency"] = mcpField(mcpEnum("CNY", "HKD", "USD"), "目标本位币", "ISO 4217", "user", "账户要切换到哪种本位币？")
 		p["expected_version"] = mcpField(mcpSchema{"type": "string", "pattern": "^[1-9][0-9]{0,18}$"}, "账户版本", "", "ledger", "读取账户资料里的version，不是持仓版本。")
@@ -52,20 +59,20 @@ func mcpWriteSchema(tool string) mcpSchema {
 		p["reason"] = mcpField(mcpString("用户确认调整渠道的原因", 512), "更正原因", "", "user", "为什么要统一该账户的渠道？")
 		return mcpObject(p, append(required, "channel", "reason")...)
 	case flowCreateTool, flowEditTool:
-		p["currency"] = mcpField(mcpEnum("CNY", "HKD", "USD"), "账户币种", "ISO 4217", "ledger", "通过ledger_list_accounts确认账户币种。")
-		p["amount"] = mcpFinancial("2", true, "账户币种的实际转账金额，正数；方向单独填写", "实际转账金额", "账户币种", "折合该账户币种的实际转入或转出金额是多少？")
+		p["currency"] = mcpField(mcpEnum("CNY", "HKD", "USD"), "记录原币", "ISO 4217", "user", "原记录使用什么币种？创建时省略按当时账户币种，编辑时省略保留原币。")
+		p["amount"] = mcpFinancial("2", true, "原币金额，正数；方向单独填写", "实际金额", "记录原币", "这笔转入或转出的原币金额是多少？")
 		p["direction"] = mcpField(mcpEnum("in", "out"), "转账方向", "", "user", "钱是从账户外转入，还是转出到外部？")
 		p["date"] = mcpValueProperties(false)["date"]
 		p["note"], p["channel"] = mcpValueProperties(false)["note"], mcpValueProperties(false)["channel"]
 		if tool == flowCreateTool {
 			delete(p, "expected_version")
-			return mcpObject(p, "request_id", "account_id", "currency", "date", "direction", "amount")
+			return mcpObject(p, "request_id", "account_id", "date", "direction", "amount")
 		}
 		p["record_id"] = mcpField(mcpID("目标账户资金流水ID"), "账户流水ID", "", "ledger", "用ledger_list_account_cash_flows定位准确记录。")
 		p["action"] = mcpField(mcpEnum("replace", "void"), "操作", "", "user", "保留并修改用replace；作废这笔流水用void。")
 		p["expected_version"] = mcpField(mcpSchema{"type": "string", "pattern": "^[1-9][0-9]{0,18}$"}, "流水版本", "", "ledger", "读取该笔账户流水的version。不要使用持仓版本。")
 		p["reason"] = mcpField(mcpSchema{"type": "string", "minLength": 1, "maxLength": 512, "x-ledger-nonblank": true}, "更正原因", "", "user", "为什么需要更正这笔转账？")
-		schema := mcpObject(p, "request_id", "account_id", "currency", "record_id", "expected_version", "reason")
+		schema := mcpObject(p, "request_id", "account_id", "record_id", "expected_version", "reason")
 		schema["dependentRequired"] = map[string][]string{"amount": {"direction"}, "direction": {"amount"}}
 		return schema
 	case "ledger_record_trade":
@@ -171,7 +178,7 @@ type MCPContractQuery struct {
 
 func mcpContractQuerySchema() mcpSchema {
 	return mcpObject(mcpSchema{
-		"tool_name":  mcpEnum("ledger_record_trade", "ledger_record_dividend", "ledger_edit_entry", "ledger_set_cash_balance", "ledger_set_opening_positions", "ledger_record_dividend_tax", "ledger_record_closed", flowCreateTool, flowEditTool, brokerAccountTool, brokerChannelTool, currencyTool, assetWriteTool),
+		"tool_name":  mcpEnum("ledger_record_trade", "ledger_record_dividend", "ledger_edit_entry", "ledger_set_cash_balance", "ledger_set_opening_positions", "ledger_record_dividend_tax", "ledger_record_closed", flowCreateTool, flowEditTool, brokerAccountTool, brokerChannelTool, currencyTool, assetWriteTool, repairApplyTool),
 		"record_id":  mcpID("要更正的账户资金流水ID"),
 		"account_id": mcpID("可选准确账户ID，用于解释当前上下文；不提供则显示尚未确定的规则"),
 		"instrument": mcpInstrumentSchema(), "entry_id": mcpID("更正或作废的原流水ID"),
@@ -280,7 +287,7 @@ func (q MCPContractQuery) valid() bool {
 		return q.EntryID == "" && q.Action == "" && q.ReplacementKind == "" && (q.Mode == "" || q.Mode == "trade" || q.Mode == "complete_opening")
 	case "ledger_record_dividend", "ledger_record_dividend_tax", "ledger_record_closed":
 		return q.EntryID == "" && q.Mode == "" && q.Action == "" && q.ReplacementKind == ""
-	case "ledger_set_cash_balance", brokerChannelTool, currencyTool:
+	case "ledger_set_cash_balance", brokerChannelTool, currencyTool, repairApplyTool:
 		return q.Instrument == nil && q.EntryID == "" && q.Date == "" && q.Mode == "" && q.Action == "" && q.ReplacementKind == ""
 	case "ledger_set_opening_positions":
 		return q.Instrument == nil && q.EntryID == "" && q.Date == "" && q.Mode == "" && q.Action == "" && q.ReplacementKind == ""
@@ -414,7 +421,10 @@ func (s MCPService) WriteContract(ctx context.Context, q MCPContractQuery) (MCPW
 		out.ConditionalRequirements = append(out.ConditionalRequirements, MCPConditionalRequirement{"observed_date", "required", "首次提交必须为当前北京时间业务日；已提交重试先恢复原回执"})
 		return out, nil
 	}
-	if q.ToolName == brokerChannelTool || q.ToolName == currencyTool {
+	if q.ToolName == brokerChannelTool || q.ToolName == currencyTool || q.ToolName == repairApplyTool {
+		if q.ToolName == currencyTool && q.AccountID != "" {
+			out.KnownContext["expected_version"] = strconv.FormatInt(st.account.Version, 10)
+		}
 		if q.ToolName == brokerChannelTool && q.AccountID != "" {
 			out.KnownContext["default_channel"] = st.journal.DefaultChannel
 		}
@@ -451,7 +461,8 @@ func (s MCPService) WriteContract(ctx context.Context, q MCPContractQuery) (MCPW
 		out.UnresolvedContext = append(out.UnresolvedContext, "instrument")
 	}
 	if q.AccountID != "" && identity != nil && (q.ToolName != "ledger_edit_entry" || q.Action == "replace") {
-		if identity.Currency == st.account.Currency {
+		out.KnownContext["settlement_currency"] = st.settlementTarget(previous)
+		if identity.Currency == st.settlementTarget(previous) {
 			status, reason = "optional", "同币种确定使用1；显式提供非1值将拒绝"
 		} else if q.Date == "" {
 			out.UnresolvedContext = append(out.UnresolvedContext, "date")
@@ -474,7 +485,7 @@ func (s MCPService) WriteContract(ctx context.Context, q MCPContractQuery) (MCPW
 // Shared by contract discovery and the transactional write check. No prices or
 // exchange rates are fetched here, and this explanation never authorizes a write.
 func mcpNeedsFX(st stockState, instrument Instrument, channel, date string, opening bool, previous *StockEntry) (bool, string) {
-	if instrument.Currency == st.account.Currency {
+	if instrument.Currency == st.settlementTarget(previous) {
 		return false, "同币种确定使用1"
 	}
 	if len(st.journal.CashBalances) > 0 && nativeBShare(instrument) {
@@ -493,7 +504,7 @@ func mcpNeedsFX(st stockState, instrument Instrument, channel, date string, open
 	if a == nil {
 		p := st.journal.earliestCash()
 		for _, row := range st.journal.CashBalances {
-			if row.Channel == channel && row.Currency == st.account.Currency {
+			if row.Channel == channel && row.Currency == st.settlementTarget(previous) {
 				p = row
 				break
 			}
@@ -519,6 +530,8 @@ func mcpContractExample(q MCPContractQuery) map[string]any {
 	case assetWriteTool:
 		delete(in, "expected_version")
 		in["date"], in["currency"], in["amount"], in["scope"] = "2026-09-06", "CNY", "1234.56", "positions_only"
+	case repairApplyTool:
+		in["expected_version"], in["switch_request_id"], in["plan_digest"], in["reason"] = "2", "previous-switch", receiptDigest("synthetic-preview"), "按原审计恢复"
 	case flowCreateTool:
 		delete(in, "expected_version")
 		in["direction"], in["date"], in["amount"], in["currency"] = "out", "2026-09-06", "80.00", "CNY"

@@ -75,13 +75,18 @@ func readStockState(ctx context.Context, tx *sql.Tx, id string) (stockState, err
 	if err != nil {
 		return st, err
 	}
-	st.current, err = readCurrentHoldings(ctx, tx, id)
+	history, err := loadDenominations(ctx, tx, id)
+	if err != nil {
+		return st, err
+	}
+	st.current, err = readCurrentHoldingsRaw(ctx, tx, id)
 	if err != nil {
 		return st, err
 	}
 	var audited string
-	var version int64
-	err = tx.QueryRowContext(ctx, `SELECT j.version,j.payload,coalesce(a.after_json,'') FROM stock_journals j LEFT JOIN audit_log a ON a.id=j.audit_id AND a.entity_type='stock_journal' AND a.entity_id=j.account_id AND a.account_id=j.account_id AND a.version=j.version WHERE j.account_id=?`, id).Scan(&version, &st.journalRaw, &audited)
+	var version, journalAudit int64
+	var journalKey string
+	err = tx.QueryRowContext(ctx, `SELECT j.version,j.payload,coalesce(a.after_json,''),j.audit_id,coalesce(a.correlation_id,'') FROM stock_journals j LEFT JOIN audit_log a ON a.id=j.audit_id AND a.entity_type='stock_journal' AND a.entity_id=j.account_id AND a.account_id=j.account_id AND a.version=j.version WHERE j.account_id=?`, id).Scan(&version, &st.journalRaw, &audited, &journalAudit, &journalKey)
 	if errors.Is(err, sql.ErrNoRows) {
 		st.journal = StockJournal{Version: "0", Openings: []OpeningPosition{}}
 		if s := st.current.Snapshot; s != nil {
@@ -94,7 +99,11 @@ func readStockState(ctx context.Context, tx *sql.Tx, id string) (stockState, err
 				if err != nil {
 					return st, ErrCorrupt
 				}
-				st.journal.Cash = &CashAnchor{Amount: s.Cash, Date: saved.In(fxBeijing).Format(time.DateOnly)}
+				id, e := positiveInteger(st.current.AuditID)
+				if e != nil {
+					return st, e
+				}
+				st.journal.Cash = &CashAnchor{Currency: history.at(id, "", st.account.Currency), Amount: s.Cash, Date: saved.In(fxBeijing).Format(time.DateOnly)}
 			}
 		}
 	} else if err != nil {
@@ -104,6 +113,24 @@ func readStockState(ctx context.Context, tx *sql.Tx, id string) (stockState, err
 	}
 	if a := st.journal.Cash; a != nil && (a.Amount < 0 || !validDate(a.Date) || a.Sequence < 0) {
 		return st, ErrCorrupt
+	}
+	if a := st.journal.Cash; a != nil {
+		if a.Currency == "" {
+			a.Currency = history.at(journalAudit, journalKey, st.account.Currency)
+		}
+		if !a.Currency.valid() {
+			return st, ErrCorrupt
+		}
+	}
+	if st.current.Snapshot != nil {
+		aid, e := positiveInteger(st.current.AuditID)
+		if e != nil {
+			return st, e
+		}
+		st.current, e = holdingsAtCurrency(st.current, history.at(aid, journalKey, st.account.Currency), st.account.Currency)
+		if e != nil {
+			return st, e
+		}
 	}
 	if rows := st.journal.CashBalances; len(rows) > 0 {
 		if len(rows) > maxCashBalances || st.journal.Cash != nil {
@@ -118,7 +145,7 @@ func readStockState(ctx context.Context, tx *sql.Tx, id string) (stockState, err
 	if st.journal.DefaultChannel != "" && !validChannelName(st.journal.DefaultChannel) || st.journal.StatementThrough != "" && !validDate(st.journal.StatementThrough) {
 		return st, ErrCorrupt
 	}
-	rows, err := tx.QueryContext(ctx, `SELECT e.id,e.sequence,e.version,e.payload,coalesce(a.after_json,'') FROM stock_entries e LEFT JOIN audit_log a ON a.id=e.audit_id AND a.entity_type='stock_entry' AND a.account_id=e.account_id AND a.entity_id=e.id AND a.version=e.version WHERE e.account_id=? ORDER BY e.sequence LIMIT ?`, id, maxStockEntries+1)
+	rows, err := tx.QueryContext(ctx, `SELECT e.id,e.sequence,e.version,e.payload,coalesce(a.after_json,''),e.audit_id,coalesce(a.correlation_id,'') FROM stock_entries e LEFT JOIN audit_log a ON a.id=e.audit_id AND a.entity_type='stock_entry' AND a.account_id=e.account_id AND a.entity_id=e.id AND a.version=e.version WHERE e.account_id=? ORDER BY e.sequence LIMIT ?`, id, maxStockEntries+1)
 	if err != nil {
 		return st, err
 	}
@@ -126,12 +153,23 @@ func readStockState(ctx context.Context, tx *sql.Tx, id string) (stockState, err
 		var e StockEntry
 		var eid, payload, proof string
 		var seq, v int64
-		if err = rows.Scan(&eid, &seq, &v, &payload, &proof); err != nil {
+		var aid int64
+		var key string
+		if err = rows.Scan(&eid, &seq, &v, &payload, &proof, &aid, &key); err != nil {
 			break
 		}
 		if payload != proof || decodeReceipt(payload, &e) != nil || e.ID != eid || e.Sequence != seq || e.Version != strconv.FormatInt(v, 10) || !validStockEntry(e) {
 			err = ErrCorrupt
 			break
+		}
+		if e.Kind != "closed" && e.FXCurrency == "" {
+			e.FXCurrency = history.at(aid, key, st.account.Currency)
+			if e.SettlementFX != nil {
+				e.FXCurrency = e.SettlementFX.Quote
+			}
+		}
+		if e.Closed != nil && e.Closed.Currency == "" {
+			e.Closed.Currency = history.at(aid, key, st.account.Currency)
 		}
 		st.entries = append(st.entries, e)
 	}
@@ -170,6 +208,9 @@ func readStockState(ctx context.Context, tx *sql.Tx, id string) (stockState, err
 }
 
 func validStockEntry(e StockEntry) bool {
+	if e.FXCurrency != "" && (!e.FXCurrency.valid() || e.SettlementFX != nil && e.SettlementFX.Quote != e.FXCurrency) {
+		return false
+	}
 	if !validID(e.ID) || !validID(e.InstrumentID) || !validDate(e.Date) || e.Sequence <= 0 || e.Fee < 0 || e.Amount < 0 || e.FX < 0 || len(e.Note) > 2000 {
 		return false
 	}
@@ -322,7 +363,11 @@ func saveStockProjection(ctx context.Context, tx *sql.Tx, st *stockState, key, s
 	var before any
 	action := "create"
 	if st.current.Snapshot != nil {
-		before = st.current.Snapshot
+		raw, e := readCurrentHoldingsRaw(ctx, tx, st.account.ID)
+		if e != nil {
+			return 0, e
+		}
+		before = raw.Snapshot
 		action = "replace"
 	}
 	audit, err := appendAudit(ctx, tx, key, action, "current_holdings", st.account.ID, st.account.ID, v+1, stamp, source, before, next, nil)
@@ -527,7 +572,7 @@ func (s *Store) applyStockCommandTx(ctx context.Context, tx *sql.Tx, account, ke
 				if *c.Cash < 0 || len(st.journal.CashBalances) > 0 {
 					return ErrOperation
 				}
-				st.journal.Cash = &CashAnchor{Amount: *c.Cash, Date: today, Sequence: sequence}
+				st.journal.Cash = &CashAnchor{Currency: st.account.Currency, Amount: *c.Cash, Date: today, Sequence: sequence}
 			}
 		case "openings":
 			if c.Entry != nil || c.Cash != nil || c.ID != "" || c.ReplaceOpening || len(c.Openings) == 0 || len(c.Openings) > maxStockOpenings {
@@ -618,7 +663,8 @@ func (s *Store) applyStockCommandTx(ctx context.Context, tx *sql.Tx, account, ke
 				if !ok {
 					return ErrOperation
 				}
-				if !validDate(in.Date) || in.Date > today || in.Fee < 0 || len(in.Note) > 2000 || in.FX < 0 || in.Kind != "closed" && i.Currency == st.account.Currency && in.FX != 100000000 {
+				target := st.settlementTarget(previous)
+				if !validDate(in.Date) || in.Date > today || in.Fee < 0 || len(in.Note) > 2000 || in.FX < 0 || in.Kind != "closed" && i.Currency == target && in.FX != 100000000 {
 					return ErrOperation
 				}
 				covered := st.journal.Cash == nil || c.ReplaceOpening || next.Opening
@@ -648,6 +694,9 @@ func (s *Store) applyStockCommandTx(ctx context.Context, tx *sql.Tx, account, ke
 				next.Price = in.Price
 				next.Fee = in.Fee
 				next.FX = in.FX
+				if in.Kind != "closed" {
+					next.FXCurrency = target
+				}
 				next.Note = strings.TrimSpace(in.Note)
 				next.Closed = in.Closed
 				if previous != nil && previous.Subscription && !in.Subscription {
@@ -946,23 +995,24 @@ func stockDays(from, to string) int {
 }
 
 type StockBook struct {
-	RefreshMisses    int                   `json:"refresh_misses,omitempty"`
-	AccountID        string                `json:"account_id"`
-	Currency         Currency              `json:"currency"`
-	Version          string                `json:"version"`
-	Cash             Money                 `json:"cash"`
-	CashBalances     []CashBalance         `json:"cash_balances,omitempty"`
-	CashDate         string                `json:"cash_date"`
-	AsOf             string                `json:"as_of"`
-	PositionsValue   *Money                `json:"positions_value"`
-	TotalAssets      *Money                `json:"total_assets"`
-	Complete         bool                  `json:"complete"`
-	Items            []StockItem           `json:"items"`
-	Entries          []StockEntry          `json:"entries"`
-	Closed           []ClosedItem          `json:"closed"`
-	ChannelSummaries []StockChannelSummary `json:"channel_summaries,omitempty"`
-	SyncCheckedAt    string                `json:"sync_checked_at"`
-	SyncMessage      string                `json:"sync_message"`
+	SettlementCurrency Currency              `json:"settlement_currency,omitempty"` // only for an actual unsplit cash anchor
+	RefreshMisses      int                   `json:"refresh_misses,omitempty"`
+	AccountID          string                `json:"account_id"`
+	Currency           Currency              `json:"currency"`
+	Version            string                `json:"version"`
+	Cash               Money                 `json:"cash"`
+	CashBalances       []CashBalance         `json:"cash_balances,omitempty"`
+	CashDate           string                `json:"cash_date"`
+	AsOf               string                `json:"as_of"`
+	PositionsValue     *Money                `json:"positions_value"`
+	TotalAssets        *Money                `json:"total_assets"`
+	Complete           bool                  `json:"complete"`
+	Items              []StockItem           `json:"items"`
+	Entries            []StockEntry          `json:"entries"`
+	Closed             []ClosedItem          `json:"closed"`
+	ChannelSummaries   []StockChannelSummary `json:"channel_summaries,omitempty"`
+	SyncCheckedAt      string                `json:"sync_checked_at"`
+	SyncMessage        string                `json:"sync_message"`
 }
 
 func (h Handler) stockBookView(ctx context.Context, id string) (StockBook, error) {
@@ -996,6 +1046,9 @@ func (h Handler) pricedStockBook(ctx context.Context, id string, refresh bool) (
 		return out, err
 	}
 	out.Currency = st.account.Currency
+	if st.journal.Cash != nil {
+		out.SettlementCurrency = st.journal.Cash.Currency
+	}
 	out.Version = st.version()
 	out.AsOf = today
 	out.Entries = st.entries

@@ -3,6 +3,7 @@ package ledger
 import (
 	"context"
 	"encoding/json"
+	"errors"
 )
 
 const currencyTool = "ledger_change_currency"
@@ -32,35 +33,16 @@ func (s MCPService) ChangeCurrency(ctx context.Context, in MCPCurrencyInput) (MC
 	if _, err := positiveInteger(in.ExpectedVersion); err != nil {
 		return out, mcpInvalid("expected_version")
 	}
-	if s.FX == nil {
-		return out, mcpIssue("fx_unavailable", "汇率服务暂不可用，未切换币种", "retry_same_request")
+	raw, count, err := s.Store.ChangeCurrency(ctx, mcpWriteKey(in.AccountID, in.RequestID), in.AccountID, in.Currency, in.ExpectedVersion, in.Reason, s.FX)
+	if errors.Is(err, ErrFXUnavailable) || errors.Is(err, ErrFXTimeout) {
+		return out, mcpIssue("fx_unavailable", "缺少记录日期的历史参考汇率，未切换币种", "retry_same_request")
 	}
-	info, _, err := s.Store.Account(ctx, in.AccountID)
-	if err != nil {
-		return out, err
-	}
-	if info.Currency == in.Currency {
-		return out, mcpIssue("same_currency", "账户已经是该币种", "fix_input", "currency")
-	}
-	dates, err := s.Store.RecordDates(ctx, in.AccountID)
-	if err != nil {
-		return out, err
-	}
-	rates := map[string]Rate{}
-	for _, d := range dates {
-		q, err := s.FX.Fetch(ctx, FXRequest{Base: info.Currency, Quote: in.Currency, Mode: "historical", Date: d})
-		if err != nil || q.Rate <= 0 || q.Date > d {
-			return out, mcpIssue("fx_unavailable", "无法取得该记录日期的历史汇率，未切换币种", "retry_same_request")
-		}
-		rates[d] = q.Rate
-	}
-	raw, err := s.Store.ChangeCurrency(ctx, mcpWriteKey(in.AccountID, in.RequestID), in.AccountID, in.Currency, in.ExpectedVersion, in.Reason, rates)
 	if err != nil {
 		return out, err
 	}
 	if err := json.Unmarshal(raw, &out.Account); err != nil {
 		return out, err
 	}
-	out.Rates = len(rates)
+	out.Rates = count
 	return out, nil
 }

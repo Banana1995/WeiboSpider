@@ -16,7 +16,7 @@ const flowListTool = "ledger_list_account_cash_flows"
 type MCPFlowInput struct {
 	RequestID       string   `json:"request_id"`
 	AccountID       string   `json:"account_id"`
-	Currency        Currency `json:"currency"`
+	Currency        Currency `json:"currency,omitempty"`
 	SourceRef       string   `json:"source_ref,omitempty"`
 	RecordID        string   `json:"record_id,omitempty"`
 	ExpectedVersion string   `json:"expected_version,omitempty"`
@@ -40,7 +40,7 @@ type mcpFlowIntent struct {
 
 func (i mcpFlowIntent) check() error {
 	in := i.Input
-	if !validID(in.AccountID) || !validID(in.RequestID) || !in.Currency.valid() || !mcpText(in.SourceRef, 256, false) {
+	if !validID(in.AccountID) || !validID(in.RequestID) || (in.Currency != "" && !in.Currency.valid()) || !mcpText(in.SourceRef, 256, false) {
 		return mcpInvalid("account_id", "request_id", "currency", "source_ref")
 	}
 	if in.Date != "" && !validDate(in.Date) {
@@ -76,7 +76,7 @@ func (i mcpFlowIntent) check() error {
 		if _, err := positiveInteger(in.ExpectedVersion); err != nil {
 			return mcpInvalid("expected_version")
 		}
-		if in.Action != "" && in.Action != "void" {
+		if in.Action != "" && in.Action != "replace" && in.Action != "void" {
 			return mcpInvalid("action")
 		}
 		if in.Action == "void" {
@@ -96,7 +96,7 @@ func (i mcpFlowIntent) check() error {
 // observations (especially total_assets and channel breakdown) stay intact.
 func (i mcpFlowIntent) command(key string, previous *AccountRecord) (AccountRecordCommand, error) {
 	in := i.Input
-	c := AccountRecordCommand{Action: CreateOperation, AccountID: in.AccountID, ID: "manual-" + receiptDigest(key), Reason: in.Reason}
+	c := AccountRecordCommand{Action: CreateOperation, AccountID: in.AccountID, ID: "manual-" + receiptDigest(key), Reason: in.Reason, Currency: in.Currency}
 	entry := AccountEntry{Kind: "cash_flow"}
 	if i.Tool == flowEditTool {
 		if previous == nil || previous.AccountID != in.AccountID || previous.ID != in.RecordID || previous.Kind != "cash_flow" {
@@ -156,13 +156,17 @@ func (s MCPService) writeFlow(ctx context.Context, tool string, in MCPFlowInput)
 		return
 	}
 	key := mcpWriteKey(in.AccountID, in.RequestID)
+	var marks map[FXRequest]FXQuote
+	if in.Action != "void" {
+		marks, err = s.Store.prepareWriteMark(ctx, key, intent, in.AccountID, in.RecordID, in.Currency, in.Date, s.FX)
+		if err != nil {
+			return out, err
+		}
+	}
 	raw, err := s.Store.accountReceipt(ctx, key, "account_record", intent, func(tx *sql.Tx) (any, int64, error) {
 		info, err := scanAccountInfo(ctx, tx.QueryRowContext(ctx, accountInfoSelect+` WHERE id=?`, in.AccountID))
 		if err != nil {
 			return nil, 0, err
-		}
-		if info.Currency != in.Currency {
-			return nil, 0, mcpInvalid("currency")
 		}
 		day, _, err := s.Store.cutoff()
 		if err != nil {
@@ -178,6 +182,13 @@ func (s MCPService) writeFlow(ctx context.Context, tool string, in MCPFlowInput)
 				return nil, 0, err
 			}
 			if err == nil {
+				native, e := recordCurrency(ctx, tx, r, info.Currency)
+				if e != nil {
+					return nil, 0, e
+				}
+				if in.Currency != "" && in.Currency != native && (in.Action == "void" || in.Amount == "" || r.TotalAssets != nil) {
+					return nil, 0, mcpInvalid("currency", "amount")
+				}
 				prev = &r
 			}
 		}
@@ -185,7 +196,7 @@ func (s MCPService) writeFlow(ctx context.Context, tool string, in MCPFlowInput)
 		if err != nil {
 			return nil, 0, err
 		}
-		return s.Store.applyAccountRecordTx(ctx, tx, key, c, &mcpAuditMetadata{SchemaVersion: 1, Transport: "mcp", Tool: tool, RequestID: in.RequestID, SourceRef: in.SourceRef, Reason: in.Reason})
+		return s.Store.applyAccountRecordTx(ctx, tx, key, c, &mcpAuditMetadata{SchemaVersion: 1, Transport: "mcp", Tool: tool, RequestID: in.RequestID, SourceRef: in.SourceRef, Reason: in.Reason}, marks)
 	})
 	if err != nil {
 		return out, err
@@ -196,6 +207,9 @@ func (s MCPService) writeFlow(ctx context.Context, tool string, in MCPFlowInput)
 func (i mcpFlowIntent) result(key, raw string) (MCPFlowWriteResult, error) {
 	out := MCPFlowWriteResult{Tool: i.Tool, RequestID: i.Input.RequestID, ReceiptID: key, Currency: i.Input.Currency, Reason: i.Input.Reason}
 	err := decodeReceipt(raw, &out.Record)
+	if out.Record.Currency != "" {
+		out.Currency = out.Record.Currency
+	}
 	return out, err
 }
 
@@ -206,7 +220,22 @@ func validateMCPFlowReceipt(ctx context.Context, tx *sql.Tx, i mcpFlowIntent, ra
 	var before sql.NullString
 	var meta string
 	var currency Currency
-	if err := tx.QueryRowContext(ctx, `SELECT a.before_json,a.metadata_json,c.currency FROM audit_log a JOIN accounts c ON c.id=a.account_id WHERE a.id=? AND a.account_id=?`, auditID, i.Input.AccountID).Scan(&before, &meta, &currency); err != nil || currency != i.Input.Currency {
+	if err := tx.QueryRowContext(ctx, `SELECT a.before_json,a.metadata_json,c.currency FROM audit_log a JOIN accounts c ON c.id=a.account_id WHERE a.id=? AND a.account_id=?`, auditID, i.Input.AccountID).Scan(&before, &meta, &currency); err != nil {
+		return ErrCorrupt
+	}
+	var frozen AccountRecord
+	if decodeReceipt(raw, &frozen) != nil {
+		return ErrCorrupt
+	}
+	denom := frozen.Currency
+	if denom == "" {
+		var err error
+		denom, err = currencyAtAudit(ctx, tx, i.Input.AccountID, auditID, currency)
+		if err != nil {
+			return err
+		}
+	}
+	if i.Input.Currency != "" && denom != i.Input.Currency {
 		return ErrCorrupt
 	}
 	var stamp recordAuditMetadata
@@ -335,6 +364,10 @@ func (s MCPService) AccountFlows(ctx context.Context, q MCPFlowQuery) (out MCPFl
 				break
 			}
 			r, e := scanAccountRecord(rows)
+			if e != nil {
+				return e
+			}
+			r, e = reportingRecord(ctx, tx, r, info.Currency)
 			if e != nil {
 				return e
 			}

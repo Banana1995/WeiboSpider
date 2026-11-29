@@ -95,7 +95,7 @@ func (s *Store) analysisBasis(ctx context.Context, tx *sql.Tx, id, from, to stri
 		out.Currency = info.Currency
 		var revision int64
 		if err := tx.QueryRowContext(ctx, `SELECT coalesce(max(id),0) FROM audit_log
-			WHERE account_id=? AND entity_type='account_record'`, id).Scan(&revision); err != nil {
+			WHERE account_id=? AND (entity_type='account_record' OR (entity_type='account' AND json_extract(metadata_json,'$.reporting_only')=1))`, id).Scan(&revision); err != nil {
 			return err
 		}
 		if since > revision {
@@ -104,7 +104,7 @@ func (s *Store) analysisBasis(ctx context.Context, tx *sql.Tx, id, from, to stri
 		out.ChangeRevision = strconv.FormatInt(revision, 10)
 		rows, err := tx.QueryContext(ctx, `SELECT CAST(id AS TEXT),entity_id,CAST(version AS TEXT),
 			json_extract(metadata_json,'$.from_date'),coalesce(json_extract(metadata_json,'$.reason'),action),entity_type
-			FROM audit_log WHERE account_id=? AND entity_type='account_record' AND id>?
+			FROM audit_log WHERE account_id=? AND (entity_type='account_record' OR (entity_type='account' AND json_extract(metadata_json,'$.reporting_only')=1)) AND id>?
 			ORDER BY id LIMIT 10001`, id, since)
 		if err != nil {
 			return err
@@ -117,7 +117,7 @@ func (s *Store) analysisBasis(ctx context.Context, tx *sql.Tx, id, from, to stri
 				return err
 			}
 			out.Changes = append(out.Changes, c)
-			if c.From <= to && entity == "account_record" {
+			if c.From <= to && (entity == "account_record" || entity == "account") {
 				out.PreviousBasisAffected = true
 			}
 		}
@@ -147,9 +147,15 @@ func (s *Store) analysisBasis(ctx context.Context, tx *sql.Tx, id, from, to stri
 				if r.Voided {
 					continue
 				}
-				p := BasisPoint{Date: r.Date, Sequence: r.Sequence, RecordID: r.ID, Version: r.Version, Flow: r.Flow, Record: &r, Status: "unavailable"}
+				r, err = reportingRecord(ctx, tx, r, info.Currency)
+				if err != nil {
+					rows.Close()
+					return err
+				}
+				base := r.baseEntry()
+				p := BasisPoint{Date: r.Date, Sequence: r.Sequence, RecordID: r.ID, Version: r.Version, Flow: base.Flow, Record: &r, Status: "unavailable"}
 				if r.TotalAssets != nil {
-					p.Assets = r.TotalAssets
+					p.Assets = base.TotalAssets
 					if r.CarriedFrom != nil && !r.ManualAssertion {
 						p.Status, p.SourceID, p.SourceVersion, p.SourceDate = "carried", r.CarriedFrom.ID, r.CarriedFrom.Version, r.CarriedFrom.Date
 					} else {

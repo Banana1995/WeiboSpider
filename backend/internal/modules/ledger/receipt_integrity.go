@@ -107,6 +107,8 @@ func saveReceipt(ctx context.Context, tx *sql.Tx, key, kind, request, response s
 
 func validateAccountReceipt(ctx context.Context, tx *sql.Tx, intent any, payload, key string, auditID int64) error {
 	switch c := intent.(type) {
+	case settlementRepairIntent:
+		return validateRepairReceipt(ctx, tx, c, payload, key, auditID)
 	case mcpAssetIntent:
 		return validateMCPAssetReceipt(ctx, tx, c, payload, key, auditID)
 	case mcpFlowIntent:
@@ -225,7 +227,7 @@ func validateAccountReceipt(ctx context.Context, tx *sql.Tx, intent any, payload
 			return ErrCorrupt
 		}
 		info, err := scanAccountInfo(ctx, tx.QueryRowContext(ctx, accountInfoSelect+` WHERE id=?`, c.AccountID))
-		if err != nil || info.Currency != c.Currency || info.Version < expected+1 {
+		if err != nil || info.Version < expected+1 || (info.Version == expected+1 && info.Currency != c.Currency) {
 			return ErrCorrupt
 		}
 		return nil

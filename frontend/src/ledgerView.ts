@@ -200,10 +200,13 @@ export function validateBasis(
           p.record.date === p.date &&
           p.record.version === p.version &&
           p.record.sequence === p.sequence &&
-          p.record.flow === p.flow &&
+          (!p.record.reporting ||
+            p.record.reporting.currency === account.currency) &&
+          (p.record.reporting?.flow ?? p.record.flow) === p.flow &&
           (p.record.total_assets === null ||
             (p.record.carried_from && !p.record.manual_assertion) ||
-            p.assets === p.record.total_assets) &&
+            p.assets ===
+              (p.record.reporting?.total_assets ?? p.record.total_assets)) &&
           !p.record.voided)) &&
       (!p.valuation ||
         (p.valuation.account_id === account.id &&

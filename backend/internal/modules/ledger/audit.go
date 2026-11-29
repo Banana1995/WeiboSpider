@@ -58,6 +58,14 @@ type recordAuditMetadata struct {
 }
 
 func putAccountRecordVia(ctx context.Context, tx *sql.Tx, next *AccountRecord, previous *AccountRecord, correlation, reason, source string, via *mcpAuditMetadata) (int64, error) {
+	if next.Reporting != nil {
+		return 0, ErrOperation
+	}
+	if previous == nil && next.Currency == "" && (next.Flow != nil || next.TotalAssets != nil) {
+		if err := tx.QueryRowContext(ctx, `SELECT currency FROM accounts WHERE id=?`, next.AccountID).Scan(&next.Currency); err != nil {
+			return 0, err
+		}
+	}
 	version, err := positiveInteger(next.Version)
 	if err != nil || !next.AccountEntry.valid() || !next.validProvenance() {
 		return 0, ErrCorrupt

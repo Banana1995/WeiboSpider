@@ -104,7 +104,7 @@ func normalizePortfolioMember(ctx context.Context, member *portfolioMember) ([]P
 			}
 			if p.Selected && p.Record != nil && p.Record.TotalAssets != nil {
 				if p.Record.CarriedFrom == nil || p.Record.ManualAssertion {
-					explicit = p.Record.TotalAssets
+					explicit = p.Assets
 				} else {
 					hasCarry = true
 				}
@@ -327,13 +327,9 @@ func (s *Store) PortfolioAnalysis(ctx context.Context, id, from, to string, prov
 			if err != nil {
 				return out, err
 			}
-			if point.Record != nil {
-				record := *point.Record
-				record.TotalAssets, err = convert(record.TotalAssets)
-				if err != nil {
-					return out, err
-				}
-				point.Record = &record
+			point.Assets, err = convert(point.Assets)
+			if err != nil {
+				return out, err
 			}
 		}
 	}

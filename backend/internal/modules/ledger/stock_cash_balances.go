@@ -167,7 +167,10 @@ func (st stockState) projectCash(today string) (Money, []CashBalance, error) {
 	points := st.journal.CashBalances
 	if len(points) == 0 {
 		m, e := stockCash(st.journal, st.entries, today)
-		return m, nil, e
+		if e != nil {
+			return 0, nil, e
+		}
+		return reportingCash(m, nil, st.settlementTarget(nil), st.account.Currency)
 	}
 	rows := make([]CashBalance, len(points))
 	indices := make(map[cashKey]int, len(points))
@@ -196,7 +199,7 @@ func (st stockState) projectCash(today string) (Money, []CashBalance, error) {
 			continue
 		}
 		i := st.instruments[e.InstrumentID]
-		currency := st.account.Currency
+		currency := st.settlementTarget(&e)
 		if nativeBShare(i) {
 			currency = i.Currency
 		}
@@ -260,7 +263,7 @@ type cashPart struct {
 }
 
 func (st stockState) cashCovered(e StockEntry) bool {
-	c := st.account.Currency
+	c := st.settlementTarget(&e)
 	i := st.instruments[e.InstrumentID]
 	if nativeBShare(i) {
 		c = i.Currency

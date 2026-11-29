@@ -53,6 +53,12 @@ const emit = defineEmits<{ close: []; saved: [] }>();
 const { locked, busy, error, send } = useLedgerWorkspace();
 const version = ref(props.book.version);
 const basis = ref(props.book);
+const settlementCurrency = computed(
+  () =>
+    props.entry?.fx_currency ??
+    basis.value.settlement_currency ??
+    props.account.currency,
+);
 const security = ref<Instrument | undefined>(props.item?.instrument);
 const kind = ref(
   props.entry?.kind ??
@@ -70,16 +76,23 @@ const quantity = ref(
 const price = ref(props.entry?.price ?? "");
 const fee = ref(props.entry?.fee ?? "0");
 const amount = ref(
-  props.mode === "cash" ? props.book.cash : (props.entry?.amount ?? ""),
+  props.mode === "cash"
+    ? props.book.settlement_currency &&
+      props.book.settlement_currency !== props.account.currency
+      ? ""
+      : props.book.cash
+    : (props.entry?.amount ?? ""),
 );
 type DraftCash = CashBalance & { key: number; savedAmount?: string };
 let nextCashKey = 0;
 const cashRows = ref<DraftCash[]>(
-  (props.book.cash_balances ?? []).map((r) => ({
-    ...r,
-    key: nextCashKey++,
-    savedAmount: r.amount,
-  })),
+  (props.book.settlement_currency ? [] : (props.book.cash_balances ?? [])).map(
+    (r) => ({
+      ...r,
+      key: nextCashKey++,
+      savedAmount: r.amount,
+    }),
+  ),
 );
 const splitCash = ref(cashRows.value.length > 0);
 const channelNames = computed(() =>
@@ -113,7 +126,7 @@ const amountOnly = computed(
 const fx = ref(
   props.entry?.fx && positiveDecimal(props.entry.fx, 8)
     ? props.entry.fx
-    : props.item?.instrument.currency === props.account.currency
+    : props.item?.instrument.currency === settlementCurrency.value
       ? "1"
       : "",
 );
@@ -176,10 +189,11 @@ const preview = computed(() =>
   tradePreview(quantity.value, price.value, fee.value, kind.value),
 );
 const foreign = computed(
-  () => security.value && security.value.currency !== props.account.currency,
+  () => security.value && security.value.currency !== settlementCurrency.value,
 );
 const nativeB = computed(
   () =>
+    !basis.value.settlement_currency &&
     !!basis.value.cash_balances?.length &&
     ((security.value?.market === "SZ" &&
       security.value.code.startsWith("200")) ||
@@ -206,7 +220,7 @@ function selected(i: Instrument) {
       (row) =>
         row.instrument.market === i.market && row.instrument.code === i.code,
     )?.instrument ?? i;
-  fx.value = i.currency === props.account.currency ? "1" : "";
+  fx.value = i.currency === settlementCurrency.value ? "1" : "";
 }
 async function loadFX() {
   if (!security.value || !foreign.value || !validDay(date.value)) return;
@@ -216,16 +230,15 @@ async function loadFX() {
     const day = props.entry?.event?.pay_date ?? date.value;
     const mode = day >= todayShanghai() ? "latest" : "historical";
     const q = await request<FXQuote>(
-      `/fx?base=${security.value.currency}&quote=${props.account.currency}&mode=${mode}${mode === "historical" ? `&date=${day}` : ""}`,
+      `/fx?base=${security.value.currency}&quote=${settlementCurrency.value}&mode=${mode}${mode === "historical" ? `&date=${day}` : ""}`,
     );
     if (
       q.base !== security.value.currency ||
-      q.quote !== props.account.currency ||
+      q.quote !== settlementCurrency.value ||
       !positiveDecimal(q.rate, 8)
     )
       throw new Error("汇率响应无效");
-    fx.value = q.rate;
-    fxInfo.value = `${q.date} ${q.source}，可按实际结算汇率修改`;
+    fxInfo.value = `${q.date} 参考汇率 ${q.rate}（${q.source}）；结算汇率以交割单为准。`;
   } catch (e) {
     validation.value = errorText(failure(e));
   } finally {
@@ -543,7 +556,7 @@ function save() {
             <div v-if="requiresFX" class="stock-fx-field">
               <label
                 >结算汇率（1 {{ security.currency }} =
-                {{ account.currency }}）<input
+                {{ settlementCurrency }}）<input
                   v-model="fx"
                   name="fx"
                   inputmode="decimal"

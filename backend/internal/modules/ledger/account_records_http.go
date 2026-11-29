@@ -49,6 +49,7 @@ func (h Handler) writeAccountRecord(w http.ResponseWriter, r *http.Request, acti
 		input, ok := body[struct {
 			ID              string        `json:"id"`
 			Entry           *AccountEntry `json:"entry"`
+			Currency        Currency      `json:"currency,omitempty"`
 			ExpectedVersion string        `json:"expected_version"`
 			Reason          string        `json:"reason"`
 		}](w, r)
@@ -62,10 +63,11 @@ func (h Handler) writeAccountRecord(w http.ResponseWriter, r *http.Request, acti
 			return
 		}
 		c.Entry = input.Entry
+		c.Currency = input.Currency
 		c.ExpectedVersion = input.ExpectedVersion
 		c.Reason = input.Reason
 	}
-	result, err := h.Store.WriteAccountRecord(r.Context(), key, c)
+	result, err := h.Store.WriteAccountRecord(r.Context(), key, c, h.FX)
 	if err != nil {
 		h.fail(w, r, err)
 		return
@@ -123,7 +125,8 @@ func (h Handler) accountRecords(w http.ResponseWriter, r *http.Request) {
 	}
 	result := listJSON[AccountRecord]{Items: []AccountRecord{}}
 	err = h.Store.db.WithTx(r.Context(), func(tx *sql.Tx) error {
-		if _, err := scanAccountInfo(r.Context(), tx.QueryRowContext(r.Context(), accountInfoSelect+` WHERE id=?`, id)); err != nil {
+		info, err := scanAccountInfo(r.Context(), tx.QueryRowContext(r.Context(), accountInfoSelect+` WHERE id=?`, id))
+		if err != nil {
 			return err
 		}
 		rows, err := tx.QueryContext(r.Context(), accountRecordSelect+where+` ORDER BY business_date DESC,CAST(stable_sequence AS INTEGER) DESC LIMIT ?`, append(args, limit)...)
@@ -136,7 +139,11 @@ func (h Handler) accountRecords(w http.ResponseWriter, r *http.Request) {
 			if err != nil {
 				return err
 			}
-			result.Items = append(result.Items, withRecordChannels(record))
+			record, err = reportingRecord(r.Context(), tx, record, info.Currency)
+			if err != nil {
+				return err
+			}
+			result.Items = append(result.Items, record)
 		}
 		return rows.Err()
 	})
@@ -170,6 +177,14 @@ func (h Handler) accountRecord(w http.ResponseWriter, r *http.Request) {
 	err := h.Store.db.WithTx(r.Context(), func(tx *sql.Tx) error {
 		var err error
 		record, err = scanAccountRecord(tx.QueryRowContext(r.Context(), accountRecordSelect+` WHERE account_id=? AND id=?`, r.PathValue("id"), r.PathValue("recordID")))
+		if err != nil {
+			return err
+		}
+		info, err := scanAccountInfo(r.Context(), tx.QueryRowContext(r.Context(), accountInfoSelect+` WHERE id=?`, r.PathValue("id")))
+		if err != nil {
+			return err
+		}
+		record, err = reportingRecord(r.Context(), tx, record, info.Currency)
 		return err
 	})
 	if err != nil {

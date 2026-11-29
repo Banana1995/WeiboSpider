@@ -122,7 +122,7 @@ func readMCPReceipt(ctx context.Context, tx *sql.Tx, account, requestID, expecte
 				if err != nil {
 					return out, true, ErrCorrupt
 				}
-			} else if v.Currency == out.Cash.Currency {
+			} else if v.Currency == e.FXCurrency || e.FXCurrency == "" && v.Currency == out.Cash.Currency {
 				rate = 100000000
 			}
 			if rate != e.FX {
@@ -209,12 +209,14 @@ type MCPReceiptQuery struct {
 }
 
 type MCPReceiptResult struct {
-	Status        string               `json:"status"`
-	Definitive    bool                 `json:"definitive"`
-	Result        *MCPStockWriteResult `json:"result"`
-	NextAction    string               `json:"next_action"`
-	AccountFlow   *MCPFlowWriteResult  `json:"account_flow,omitempty"`
-	AssetSnapshot *MCPAssetResult      `json:"asset_snapshot,omitempty"`
+	Status           string               `json:"status"`
+	Definitive       bool                 `json:"definitive"`
+	Result           *MCPStockWriteResult `json:"result"`
+	NextAction       string               `json:"next_action"`
+	AccountFlow      *MCPFlowWriteResult  `json:"account_flow,omitempty"`
+	AssetSnapshot    *MCPAssetResult      `json:"asset_snapshot,omitempty"`
+	SettlementRepair *MCPRepairResult     `json:"settlement_repair,omitempty"`
+	CurrencyProfile  *accountJSON         `json:"currency_profile,omitempty"`
 }
 
 func (s MCPService) WriteResult(ctx context.Context, q MCPReceiptQuery) (MCPReceiptResult, error) {
@@ -234,6 +236,40 @@ func (s MCPService) WriteResult(ctx context.Context, q MCPReceiptQuery) (MCPRece
 		}
 		if err != nil {
 			return err
+		}
+		if kind == "account_profile" || kind == "stock_command" {
+			saved, _, e := loadReceipt(ctx, tx, key, kind, raw)
+			if e != nil {
+				return e
+			}
+			if kind == "account_profile" {
+				var i accountCurrencyIntent
+				var profile accountJSON
+				if decodeReceipt(raw, &i) != nil || i.AccountID != q.AccountID {
+					return ErrCorrupt
+				}
+				if e := validateAccountReceipt(ctx, tx, i, saved.Response, key, saved.AuditID); e != nil {
+					return e
+				}
+				if e := decodeReceipt(saved.Response, &profile); e != nil {
+					return e
+				}
+				out = MCPReceiptResult{Status: "committed", Definitive: true, CurrencyProfile: &profile, NextAction: "read_account_profile"}
+				return nil
+			}
+			var i settlementRepairIntent
+			var result MCPRepairResult
+			if decodeReceipt(raw, &i) != nil || i.Input.AccountID != q.AccountID || i.Input.RequestID != q.RequestID {
+				return ErrCorrupt
+			}
+			if e := validateRepairReceipt(ctx, tx, i, saved.Response, key, saved.AuditID); e != nil {
+				return e
+			}
+			if e := decodeReceipt(saved.Response, &result); e != nil {
+				return e
+			}
+			out = MCPReceiptResult{Status: "committed", Definitive: true, SettlementRepair: &result, NextAction: "read_stock_book_for_current_state"}
+			return nil
 		}
 		if kind == "account_record" {
 			var asset mcpAssetIntent

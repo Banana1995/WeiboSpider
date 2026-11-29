@@ -73,6 +73,8 @@ func mcpToolFailure(err error) *MCPToolError {
 		code, message, retry = "operation_voided", "记录已经作废", "inspect_entry"
 	case errors.Is(err, ErrPrecision):
 		code, message, retry = "invalid_precision", "数值格式、精度或范围不合法", "fix_input"
+	case errors.Is(err, ErrFXUnavailable), errors.Is(err, ErrFXTimeout):
+		code, message, retry = "fx_unavailable", "缺少该日期和币种对应的汇率，未提交", "retry_same_request"
 	case errors.Is(err, ErrOperation), errors.Is(err, ErrQuery), errors.Is(err, ErrUnsupported):
 		return mcpInvalid()
 	case errors.Is(err, ErrNotFound):

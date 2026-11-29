@@ -310,14 +310,20 @@ onBeforeUnmount(() => {
           </td>
           <td data-label="转入" class="lp-money lp-in">
             {{
-              r.flow !== null && !r.flow.startsWith("-") ? money(r.flow) : "—"
+              r.flow !== null && !r.flow.startsWith("-")
+                ? money(r.reporting?.flow ?? r.flow)
+                : "—"
             }}
           </td>
           <td data-label="转出" class="lp-money lp-out">
-            {{ r.flow?.startsWith("-") ? money(r.flow.slice(1)) : "—" }}
+            {{
+              r.flow?.startsWith("-")
+                ? money((r.reporting?.flow ?? r.flow).replace(/^-/, ""))
+                : "—"
+            }}
           </td>
           <td data-label="总资产" class="lp-money lp-record-assets">
-            {{ money(r.total_assets) }}
+            {{ money(r.reporting?.total_assets ?? r.total_assets) }}
             <small v-if="r.channel_assets?.length"
               >{{ r.channel_assets.length }} 个渠道</small
             >

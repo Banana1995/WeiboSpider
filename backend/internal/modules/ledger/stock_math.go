@@ -26,6 +26,7 @@ type StockEntry struct {
 	Fee          Money          `json:"fee"`
 	Amount       Money          `json:"amount"`
 	FX           Rate           `json:"fx"`
+	FXCurrency   Currency       `json:"fx_currency,omitempty"` // units received per unit of the trading currency
 	Note         string         `json:"note"`
 	Voided       bool           `json:"voided"`
 	Event        *DividendEvent `json:"event,omitempty"`
@@ -71,9 +72,10 @@ type StockClosed struct {
 }
 
 type CashAnchor struct {
-	Amount   Money  `json:"amount"`
-	Date     string `json:"date"`
-	Sequence int64  `json:"sequence,string"`
+	Currency Currency `json:"currency,omitempty"`
+	Amount   Money    `json:"amount"`
+	Date     string   `json:"date"`
+	Sequence int64    `json:"sequence,string"`
 }
 
 // OpeningPosition is a starting quantity per broker channel. Channel is empty
@@ -318,6 +320,9 @@ func stockCash(j StockJournal, entries []StockEntry, today string) (Money, error
 			if e.Event != nil {
 				continue
 			}
+			return 0, ErrFXUnavailable
+		}
+		if e.FXCurrency != "" && j.Cash.Currency != "" && e.FXCurrency != j.Cash.Currency {
 			return 0, ErrFXUnavailable
 		}
 		amount, err := ConvertMoney(e.Amount, e.FX)

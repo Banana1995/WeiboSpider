@@ -1,4 +1,5 @@
 import type { ImportedRow } from "./ledgerImport";
+import type { Currency } from "./ledger";
 export type AccountRecordOrigin =
   "import" | "manual" | "currentrefresh" | "weekly" | "weekly_carry";
 export const accountRecordOriginLabels: Record<AccountRecordOrigin, string> = {
@@ -39,6 +40,21 @@ export interface AccountRecordSource {
   manual_assertion?: boolean;
 }
 export interface AccountRecord extends AccountEntry {
+  currency?: Currency;
+  reporting?: {
+    currency: Currency;
+    flow: string | null;
+    total_assets: string | null;
+    channel_assets?: ChannelAsset[];
+    reference_fx: {
+      base: Currency;
+      quote: Currency;
+      rate: string;
+      date: string;
+      requested_date: string;
+      source: string;
+    };
+  };
   id: string;
   sequence?: string;
   account_id: string;

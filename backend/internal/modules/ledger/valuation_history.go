@@ -206,6 +206,13 @@ func (s *Store) recordValuation(ctx context.Context, tx *sql.Tx, v Valuation, in
 		if !reflect.DeepEqual(current, *v.CurrentHoldings) {
 			return 0, 0, errWeeklyBasis
 		}
+		var currency Currency
+		if err := tx.QueryRowContext(ctx, `SELECT currency FROM accounts WHERE id=?`, v.AccountID).Scan(&currency); err != nil {
+			return 0, 0, err
+		}
+		if currency != v.Currency {
+			return 0, 0, errWeeklyBasis
+		}
 		revision, _ := positiveInteger(current.AuditID)
 		v.changeRevision = &revision
 	}

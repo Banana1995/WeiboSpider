@@ -16,7 +16,7 @@ type MCPAssetInput struct {
 	RequestID string   `json:"request_id"`
 	Date      string   `json:"date"`
 	Amount    string   `json:"amount"`
-	Currency  Currency `json:"currency"`
+	Currency  Currency `json:"currency,omitempty"`
 	Scope     string   `json:"scope"`
 	Note      string   `json:"note,omitempty"`
 	SourceRef string   `json:"source_ref,omitempty"`
@@ -34,7 +34,7 @@ type mcpAssetIntent struct {
 func (i mcpAssetIntent) command(key string) (AccountRecordCommand, error) {
 	in := i.Input
 	var c AccountRecordCommand
-	if i.Tool != assetWriteTool || !validID(in.AccountID) || !validID(in.RequestID) || !validDate(in.Date) || !in.Currency.valid() || !mcpText(in.Note, 2000, false) || !mcpText(in.SourceRef, 256, false) {
+	if i.Tool != assetWriteTool || !validID(in.AccountID) || !validID(in.RequestID) || !validDate(in.Date) || (in.Currency != "" && !in.Currency.valid()) || !mcpText(in.Note, 2000, false) || !mcpText(in.SourceRef, 256, false) {
 		return c, mcpInvalid("account_id", "request_id", "date", "currency", "note", "source_ref")
 	}
 	amount, err := ParseMoney(in.Amount)
@@ -53,7 +53,7 @@ func (i mcpAssetIntent) command(key string) (AccountRecordCommand, error) {
 	if in.Note != "" {
 		note += "；" + in.Note
 	}
-	return AccountRecordCommand{Action: CreateOperation, AccountID: in.AccountID, ID: "manual-" + receiptDigest(key), Entry: &AccountEntry{Kind: "asset", Date: in.Date, TotalAssets: &amount, Note: note}}, nil
+	return AccountRecordCommand{Action: CreateOperation, AccountID: in.AccountID, ID: "manual-" + receiptDigest(key), Currency: in.Currency, Entry: &AccountEntry{Kind: "asset", Date: in.Date, TotalAssets: &amount, Note: note}}, nil
 }
 
 type MCPAssetQuery struct {
@@ -83,6 +83,7 @@ func assetDayTx(ctx context.Context, tx *sql.Tx, q MCPAssetQuery) (MCPAssetDay, 
 	}
 	r, err := scanAccountRecord(tx.QueryRowContext(ctx, accountRecordSelect+where+` ORDER BY sequence DESC LIMIT 1`, q.AccountID, q.Date))
 	if err == nil {
+		r, err = reportingRecord(ctx, tx, r, info.Currency)
 		out.Latest = &r
 	}
 	return out, err
@@ -121,6 +122,10 @@ func (s MCPService) RecordAsset(ctx context.Context, in MCPAssetInput) (MCPAsset
 	if err != nil {
 		return out, err
 	}
+	marks, err := s.Store.prepareWriteMark(ctx, key, i, in.AccountID, "", in.Currency, in.Date, s.FX)
+	if err != nil {
+		return out, err
+	}
 	raw, err := s.Store.accountReceipt(ctx, key, "account_record", i, func(tx *sql.Tx) (any, int64, error) {
 		today, _, err := s.Store.cutoff()
 		if err != nil {
@@ -133,15 +138,12 @@ func (s MCPService) RecordAsset(ctx context.Context, in MCPAssetInput) (MCPAsset
 		if in.Date < day.Account.OpeningDate || in.Date > today {
 			return nil, 0, mcpInvalid("date")
 		}
-		if in.Currency != day.Account.Currency {
-			return nil, 0, mcpInvalid("currency")
-		}
 		if day.Count > 0 {
 			e := mcpIssue("asset_already_recorded", "该日已有资产观察值，请核对原记录", "read_asset_snapshot", "date")
 			e.Details["record_id"] = day.Latest.ID
 			return nil, 0, e
 		}
-		return s.Store.applyAccountRecordTx(ctx, tx, key, c, &mcpAuditMetadata{SchemaVersion: 1, Transport: "mcp", Tool: assetWriteTool, RequestID: in.RequestID, SourceRef: in.SourceRef})
+		return s.Store.applyAccountRecordTx(ctx, tx, key, c, &mcpAuditMetadata{SchemaVersion: 1, Transport: "mcp", Tool: assetWriteTool, RequestID: in.RequestID, SourceRef: in.SourceRef}, marks)
 	})
 	if err != nil {
 		return out, err
@@ -158,7 +160,7 @@ func validateMCPAssetReceipt(ctx context.Context, tx *sql.Tx, i mcpAssetIntent, 
 		return err
 	}
 	out, err := i.result(key, raw)
-	if err != nil || out.Record.Currency != i.Input.Currency {
+	if err != nil || (i.Input.Currency != "" && out.Record.Currency != i.Input.Currency) {
 		return ErrCorrupt
 	}
 	var rawMeta string

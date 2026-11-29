@@ -340,17 +340,21 @@ func reconcileStockDividends(ctx context.Context, tx *sql.Tx, st *stockState, to
 			}
 			rate := Rate(100000000)
 			var fx *FXQuote
-			if i.Currency != st.account.Currency {
+			target := st.settlementTarget(nil)
+			if n >= 0 {
+				target = st.settlementTarget(&st.entries[n])
+			}
+			if i.Currency != target {
 				rate = 0
-				if q, ok := cache.FX[event.ID+"/"+string(st.account.Currency)]; ok {
-					if q.Base != i.Currency || q.Quote != st.account.Currency || q.Rate <= 0 || q.RequestedDate != event.PayDate || q.Date > event.PayDate {
+				if q, ok := cache.FX[event.ID+"/"+string(target)]; ok {
+					if q.Base != i.Currency || q.Quote != target || q.Rate <= 0 || q.RequestedDate != event.PayDate || q.Date > event.PayDate {
 						return ErrCorrupt
 					}
 					rate = q.Rate
 					fx = &q
 				}
 			}
-			next := StockEntry{ID: entryID, InstrumentID: id, Kind: "dividend", Date: event.ExDate, Quantity: position.quantity, Price: event.PerShare, Amount: amount, FX: rate, Event: &event, Cycle: position.cycle, SettlementFX: fx, Note: "自动分红 · 公告金额"}
+			next := StockEntry{ID: entryID, InstrumentID: id, Kind: "dividend", Date: event.ExDate, Quantity: position.quantity, Price: event.PerShare, Amount: amount, FX: rate, FXCurrency: target, Event: &event, Cycle: position.cycle, SettlementFX: fx, Note: "自动分红 · 公告金额"}
 			// Keep automatic payouts on the configured broker only when the entitlement is entirely there.
 			if ch := st.journal.DefaultChannel; ch != "" && position.channels[ch] == position.quantity {
 				next.Channel = ch
@@ -520,10 +524,17 @@ func (w *DividendWorker) syncAccount(ctx context.Context, id string) error {
 			if st.journal.Cash != nil {
 				cashDate = st.journal.Cash.Date
 			}
-			if event.PayDate > today || i.Currency == st.account.Currency || cashDate == "" || event.PayDate <= cashDate || len(st.journal.CashBalances) > 0 && nativeBShare(i) {
+			target := st.settlementTarget(nil)
+			for _, old := range st.entries {
+				if old.InstrumentID == i.ID && old.Event != nil && old.Event.ID == event.ID {
+					target = st.settlementTarget(&old)
+					break
+				}
+			}
+			if event.PayDate > today || i.Currency == target || cashDate == "" || event.PayDate <= cashDate || len(st.journal.CashBalances) > 0 && nativeBShare(i) {
 				continue
 			}
-			key := event.ID + "/" + string(st.account.Currency)
+			key := event.ID + "/" + string(target)
 			if _, ok := cache.FX[key]; ok {
 				continue
 			}
@@ -536,8 +547,8 @@ func (w *DividendWorker) syncAccount(ctx context.Context, id string) error {
 			if w.fx == nil {
 				continue
 			}
-			q, e := w.fx.Fetch(ctx, FXRequest{Base: i.Currency, Quote: st.account.Currency, Mode: "historical", Date: event.PayDate})
-			if e == nil && q.Base == i.Currency && q.Quote == st.account.Currency && q.Rate > 0 && q.RequestedDate == event.PayDate && validDate(q.Date) && q.Date <= event.PayDate {
+			q, e := w.fx.Fetch(ctx, FXRequest{Base: i.Currency, Quote: target, Mode: "historical", Date: event.PayDate})
+			if e == nil && q.Base == i.Currency && q.Quote == target && q.Rate > 0 && q.RequestedDate == event.PayDate && validDate(q.Date) && q.Date <= event.PayDate {
 				cache.FX[key] = q
 			}
 		}

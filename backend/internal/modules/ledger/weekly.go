@@ -338,7 +338,11 @@ func (w *WeeklyWorker) completeCarry(ctx context.Context, job WeeklyJob) error {
 		}
 		reference := AccountRecordSource{ID: source.ID, AccountID: source.AccountID, Sequence: source.Sequence, Version: source.Version, Date: source.Date, Origin: source.Origin, TotalAssets: *source.TotalAssets, ManualAssertion: source.ManualAssertion}
 		recordID := "weekly-carry-" + job.ID
-		snapshot := weeklyCarrySnapshot{SchemaVersion: 1, AccountName: info.Name, RecordID: recordID, AccountID: job.AccountID, Currency: info.Currency, AsOf: job.ScheduledBusinessDate, TotalAssets: *source.TotalAssets, SourceRecord: reference}
+		native, err := recordCurrency(ctx, tx, source, info.Currency)
+		if err != nil {
+			return err
+		}
+		snapshot := weeklyCarrySnapshot{SchemaVersion: 1, AccountName: info.Name, RecordID: recordID, AccountID: job.AccountID, Currency: native, AsOf: job.ScheduledBusinessDate, TotalAssets: *source.TotalAssets, SourceRecord: reference}
 		if err := snapshot.validate(); err != nil {
 			return err
 		}
@@ -347,7 +351,7 @@ func (w *WeeklyWorker) completeCarry(ctx context.Context, job WeeklyJob) error {
 		if err != nil {
 			return err
 		}
-		next := AccountRecord{ID: recordID, AccountID: job.AccountID, AccountEntry: AccountEntry{Kind: "asset", Date: job.ScheduledBusinessDate, TotalAssets: copyMoney(source.TotalAssets), Note: "Carried forward from " + source.Date + " record " + source.ID + " v" + source.Version}, Sequence: strconv.FormatInt(id, 10), Origin: "weekly_carry", QuoteAuditID: strconv.FormatInt(auditID, 10), CarriedFrom: &reference, Version: "1", CreatedAt: savedAt, UpdatedAt: savedAt}
+		next := AccountRecord{ID: recordID, AccountID: job.AccountID, Currency: native, AccountEntry: AccountEntry{Kind: "asset", Date: job.ScheduledBusinessDate, TotalAssets: copyMoney(source.TotalAssets), Note: "Carried forward from " + source.Date + " record " + source.ID + " v" + source.Version}, Sequence: strconv.FormatInt(id, 10), Origin: "weekly_carry", QuoteAuditID: strconv.FormatInt(auditID, 10), CarriedFrom: &reference, Version: "1", CreatedAt: savedAt, UpdatedAt: savedAt}
 		if _, err := putAccountRecord(ctx, tx, &next, nil, "weekly-"+job.ID, "weekly carry-forward", "system"); err != nil {
 			return err
 		}

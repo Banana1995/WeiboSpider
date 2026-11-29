@@ -58,7 +58,7 @@ func (p HoldingsSnapshot) valid() bool {
 	return true
 }
 
-func readCurrentHoldings(ctx context.Context, tx *sql.Tx, id string) (CurrentHoldings, error) {
+func readCurrentHoldingsRaw(ctx context.Context, tx *sql.Tx, id string) (CurrentHoldings, error) {
 	out := CurrentHoldings{AccountID: id}
 	var version int64
 	var payload, audited string
@@ -156,7 +156,7 @@ func (s *Store) PutCurrentHoldings(ctx context.Context, id, key string, input Cu
 		if managed {
 			return ErrStockManaged
 		}
-		old, err := readCurrentHoldings(ctx, tx, id)
+		old, err := readCurrentHoldingsRaw(ctx, tx, id)
 		if err != nil {
 			return err
 		}

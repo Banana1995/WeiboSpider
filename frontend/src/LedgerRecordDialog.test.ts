@@ -227,14 +227,12 @@ it("offers brokers known only from stock trades as channels", async () => {
       : original(url, init),
   );
   await start("create");
-  expect(
-    wrapper.findAll(".lp-chip-group button").map((chip) => chip.text()),
-  ).toEqual(["华泰思惠"]);
+  const chips = () =>
+    wrapper.findAll(".lp-chip-group button:not(.lp-chip-add)");
+  expect(chips().map((chip) => chip.text())).toEqual(["华泰思惠"]);
   await click("更新总资产");
-  expect(
-    wrapper.findAll(".lp-chip-group button").map((chip) => chip.text()),
-  ).toEqual(["华泰思惠"]);
-  await wrapper.findAll(".lp-chip-group button")[0]!.trigger("click");
+  expect(chips().map((chip) => chip.text())).toEqual(["华泰思惠"]);
+  await chips()[0]!.trigger("click");
   expect(wrapper.findAll(".lp-channel-row")).toHaveLength(1);
   expect(wrapper.find('input[aria-label="华泰思惠资产金额"]').exists()).toBe(
     true,
@@ -324,7 +322,7 @@ it("adds a first channel from the total-only editor without creating an extra ca
   await start("create");
   await click("更新总资产");
   await wrapper.get('input[inputmode="decimal"]').setValue("123.45");
-  await click("＋ 添加渠道");
+  await wrapper.get('[aria-label="新增渠道"]').trigger("click");
   await wrapper.get('input[aria-label="渠道名称 1"]').setValue("新平台");
   await wrapper.get("form").trigger("submit");
   await flushPromises();

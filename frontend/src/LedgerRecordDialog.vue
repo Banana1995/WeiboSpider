@@ -73,6 +73,12 @@ const channelNames = computed(() => [
     ...(read.data?.flow_channel ? [read.data.flow_channel] : []),
   ]),
 ]);
+const suggestedChannels = computed(() => [
+  ...new Set([
+    ...(channels.data?.items.map((item) => item.name) ?? []),
+    ...(channels.data?.names ?? []),
+  ]),
+]);
 const currencies = [
   { value: "CNY", label: "人民币" },
   { value: "HKD", label: "港币" },
@@ -166,11 +172,6 @@ function edit() {
   populate();
   mode.value = "edit";
 }
-function addFirstChannel() {
-  channelAssets.value = [{ name: "", amount: assets.value }];
-  channelsEdited.value = true;
-  splitAssets.value = true;
-}
 // Picking an existing channel keeps whatever total was typed, so the first
 // pick carries it and later picks start empty for their own amount.
 function addChannel(name: string) {
@@ -178,6 +179,15 @@ function addChannel(name: string) {
   channelAssets.value = [
     ...channelAssets.value,
     { name, amount: channelAssets.value.length ? "" : assets.value },
+  ];
+  channelsEdited.value = true;
+  splitAssets.value = true;
+}
+function addEmptyChannel() {
+  if (channelAssets.value.length >= maxAccountChannels) return;
+  channelAssets.value = [
+    ...channelAssets.value,
+    { name: "", amount: channelAssets.value.length ? "" : assets.value },
   ];
   channelsEdited.value = true;
   splitAssets.value = true;
@@ -704,11 +714,11 @@ function nextHistory() {
               重新读取渠道
             </button>
           </p>
-          <div v-if="hasAssets && channelNames.length" class="lp-choice">
+          <div v-if="hasAssets" class="lp-choice">
             <span class="lp-choice-label">渠道</span>
             <div class="lp-chip-group" role="group" aria-label="渠道">
               <button
-                v-for="name in channelNames"
+                v-for="name in suggestedChannels"
                 :key="name"
                 type="button"
                 :aria-pressed="channelAdded(name)"
@@ -717,6 +727,17 @@ function nextHistory() {
                 @click="addChannel(name)"
               >
                 {{ name }}
+              </button>
+              <button
+                type="button"
+                class="lp-chip-add"
+                aria-label="新增渠道"
+                :disabled="
+                  channels.loading || channelAssets.length >= maxAccountChannels
+                "
+                @click="addEmptyChannel"
+              >
+                ＋
               </button>
             </div>
           </div>
@@ -727,6 +748,7 @@ function nextHistory() {
             :previous="channels.data?.items ?? []"
             :source-date="channels.data?.source_date ?? ''"
             :currency="recordCurrency"
+            :known="suggestedChannels"
           />
           <label v-else-if="hasAssets"
             >{{ kind === "asset" ? "总资产" : "资金变动后的总资产" }}
@@ -738,15 +760,6 @@ function nextHistory() {
               required
               placeholder="0.00"
           /></label>
-          <button
-            v-if="hasAssets && !splitAssets"
-            type="button"
-            class="lp-text-button"
-            :disabled="channels.loading"
-            @click="addFirstChannel"
-          >
-            ＋ 添加渠道
-          </button>
           <p v-if="kind !== 'log'" class="lp-field-hint">
             {{
               kind === "asset"

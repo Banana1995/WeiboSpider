@@ -157,34 +157,60 @@
   color: var(--lp-primary);
 }
 .ledger-page .lp-channel-editor {
-  border: 1px solid var(--lp-rule);
-  border-radius: 6px;
-  padding: 12px;
   min-width: 0;
 }
-.ledger-page .lp-channel-heading {
+.ledger-page .lp-channel-hint {
   display: flex;
-  align-items: center;
-  justify-content: space-between;
   flex-wrap: wrap;
-  gap: 8px;
+  align-items: baseline;
+  gap: 4px 12px;
+  margin: 0 0 4px;
+  color: var(--lp-muted);
+  font-size: 12px;
 }
 .ledger-page .lp-channel-row {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
   gap: 8px;
-  align-items: start;
-  margin: 12px 0;
+  margin: 8px 0;
 }
-.ledger-page .lp-channel-row input {
+.ledger-page .lp-channel-name {
+  flex: 0 1 30%;
+  min-width: 96px;
+  color: var(--lp-text);
+  font-size: 13px;
+}
+.ledger-page .lp-channel-name input {
   width: 100%;
 }
-.ledger-page .lp-channel-row input[inputmode="decimal"] {
+.ledger-page .lp-channel-amount {
+  flex: 1 1 140px;
+  min-width: 0;
+}
+.ledger-page .lp-channel-amount input {
+  width: 100%;
   text-align: right;
   font-variant-numeric: tabular-nums;
 }
+.ledger-page .lp-channel-row > small {
+  color: var(--lp-muted);
+  font-size: 12px;
+  white-space: nowrap;
+}
+.ledger-page .lp-chip-group button.lp-chip-add {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  padding: 0;
+  border-style: dashed;
+  border-radius: 50%;
+  font-size: 15px;
+  line-height: 1;
+}
 .ledger-page .lp-channel-total {
-  padding-top: 10px;
+  padding-top: 8px;
   border-top: 1px solid var(--lp-rule);
 }
 .ledger-page .lp-channel-total output {

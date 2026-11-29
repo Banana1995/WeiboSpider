@@ -107,6 +107,8 @@ func saveReceipt(ctx context.Context, tx *sql.Tx, key, kind, request, response s
 
 func validateAccountReceipt(ctx context.Context, tx *sql.Tx, intent any, payload, key string, auditID int64) error {
 	switch c := intent.(type) {
+	case mcpAssetIntent:
+		return validateMCPAssetReceipt(ctx, tx, c, payload, key, auditID)
 	case mcpFlowIntent:
 		return validateMCPFlowReceipt(ctx, tx, c, payload, key, auditID)
 	case accountProfileIntent:

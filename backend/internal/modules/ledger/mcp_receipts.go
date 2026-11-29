@@ -209,11 +209,12 @@ type MCPReceiptQuery struct {
 }
 
 type MCPReceiptResult struct {
-	Status      string               `json:"status"`
-	Definitive  bool                 `json:"definitive"`
-	Result      *MCPStockWriteResult `json:"result"`
-	NextAction  string               `json:"next_action"`
-	AccountFlow *MCPFlowWriteResult  `json:"account_flow,omitempty"`
+	Status        string               `json:"status"`
+	Definitive    bool                 `json:"definitive"`
+	Result        *MCPStockWriteResult `json:"result"`
+	NextAction    string               `json:"next_action"`
+	AccountFlow   *MCPFlowWriteResult  `json:"account_flow,omitempty"`
+	AssetSnapshot *MCPAssetResult      `json:"asset_snapshot,omitempty"`
 }
 
 func (s MCPService) WriteResult(ctx context.Context, q MCPReceiptQuery) (MCPReceiptResult, error) {
@@ -235,6 +236,25 @@ func (s MCPService) WriteResult(ctx context.Context, q MCPReceiptQuery) (MCPRece
 			return err
 		}
 		if kind == "account_record" {
+			var asset mcpAssetIntent
+			if decodeReceipt(raw, &asset) == nil && asset.Tool == assetWriteTool {
+				if asset.Input.AccountID != q.AccountID || asset.Input.RequestID != q.RequestID {
+					return ErrCorrupt
+				}
+				saved, _, e := loadReceipt(ctx, tx, key, kind, raw)
+				if e != nil {
+					return e
+				}
+				if e := validateMCPAssetReceipt(ctx, tx, asset, saved.Response, key, saved.AuditID); e != nil {
+					return e
+				}
+				r, e := asset.result(key, saved.Response)
+				if e != nil {
+					return e
+				}
+				out = MCPReceiptResult{Status: "committed", Definitive: true, AssetSnapshot: &r, NextAction: "read_asset_snapshot"}
+				return nil
+			}
 			var i mcpFlowIntent
 			if decodeReceipt(raw, &i) != nil || i.Input.AccountID != q.AccountID || i.Input.RequestID != q.RequestID {
 				return ErrCorrupt

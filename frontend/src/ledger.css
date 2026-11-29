@@ -1250,6 +1250,36 @@ html.lp-tab-grabbing * {
 .ledger-page .lp-form-tabs button {
   flex: 1;
 }
+.ledger-page .lp-choice {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.ledger-page .lp-choice-label {
+  color: var(--lp-muted);
+  font-size: 13px;
+}
+.ledger-page .lp-choice .lp-segment {
+  align-self: flex-start;
+}
+.ledger-page .lp-chip-group {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.ledger-page .lp-chip-group button {
+  padding: 5px 12px;
+  border: 1px solid var(--lp-control-border);
+  border-radius: 999px;
+  background: var(--lp-surface);
+  font-size: 13px;
+}
+.ledger-page .lp-chip-group button[aria-pressed="true"] {
+  border-color: var(--lp-primary);
+  background: var(--lp-tint);
+  color: var(--lp-primary);
+  font-weight: 600;
+}
 .ledger-page .lp-field-hint {
   font-size: 12px;
   color: var(--lp-muted);

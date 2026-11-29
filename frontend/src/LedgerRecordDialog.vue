@@ -68,6 +68,13 @@ const channelNames = computed(() => [
     ...(read.data?.flow_channel ? [read.data.flow_channel] : []),
   ]),
 ]);
+const currencies = [
+  { value: "CNY", label: "人民币" },
+  { value: "HKD", label: "港币" },
+  { value: "USD", label: "美元" },
+] as const;
+const channelAdded = (name: string) =>
+  channelAssets.value.some((item) => item.name === name);
 const note = ref("");
 const validation = ref("");
 const original = ref("");
@@ -159,9 +166,23 @@ function addFirstChannel() {
   channelsEdited.value = true;
   splitAssets.value = true;
 }
+// Picking an existing channel keeps whatever total was typed, so the first
+// pick carries it and later picks start empty for their own amount.
+function addChannel(name: string) {
+  if (channelAdded(name)) return;
+  channelAssets.value = [
+    ...channelAssets.value,
+    { name, amount: channelAssets.value.length ? "" : assets.value },
+  ];
+  channelsEdited.value = true;
+  splitAssets.value = true;
+}
 function updateChannelAssets(items: ChannelAsset[]) {
   channelAssets.value = items;
   channelsEdited.value = true;
+  // Removing the last row must return to the single total input, never leave
+  // the dialog with no amount field at all.
+  splitAssets.value = items.length > 0;
 }
 function selectKind(value: string) {
   kind.value = value;
@@ -615,13 +636,20 @@ function nextHistory() {
           </div>
           <p v-else class="lp-reference">编辑原有备注，不改变记录类型。</p>
           <label>记录日期<LedgerDate v-model="date" required /></label>
-          <label v-if="kind !== 'log'"
-            >记录币种<select v-model="recordCurrency">
-              <option>CNY</option>
-              <option>HKD</option>
-              <option>USD</option>
-            </select></label
-          >
+          <div v-if="kind !== 'log'" class="lp-choice">
+            <span class="lp-choice-label">记录币种</span>
+            <div class="lp-segment" role="group" aria-label="记录币种">
+              <button
+                v-for="currency in currencies"
+                :key="currency.value"
+                type="button"
+                :aria-pressed="recordCurrency === currency.value"
+                @click="recordCurrency = currency.value"
+              >
+                {{ currency.label }}
+              </button>
+            </div>
+          </div>
           <label v-if="kind === 'in' || kind === 'out'"
             >{{ kind === "in" ? "转入金额" : "转出金额" }}
             <small>{{ recordCurrency }}</small
@@ -631,20 +659,30 @@ function nextHistory() {
               placeholder="0.00"
               required
           /></label>
-          <label
+          <div
             v-if="(kind === 'in' || kind === 'out') && channelNames.length"
+            class="lp-choice"
           >
-            {{ kind === "in" ? "转入渠道" : "转出渠道" }}
-            <select
-              v-model="flowChannel"
-              aria-label="资金渠道"
-              :disabled="channels.loading"
+            <span class="lp-choice-label">{{
+              kind === "in" ? "转入渠道" : "转出渠道"
+            }}</span>
+            <div
+              class="lp-chip-group"
+              role="group"
+              :aria-label="kind === 'in' ? '转入渠道' : '转出渠道'"
             >
-              <option v-for="name in channelNames" :key="name" :value="name">
+              <button
+                v-for="name in channelNames"
+                :key="name"
+                type="button"
+                :aria-pressed="flowChannel === name"
+                :disabled="channels.loading"
+                @click="flowChannel = name"
+              >
                 {{ name }}
-              </option>
-            </select>
-          </label>
+              </button>
+            </div>
+          </div>
           <label v-if="kind === 'in' || kind === 'out'" class="lp-check">
             <input v-model="withAssets" type="checkbox" />同时更新总资产
           </label>
@@ -657,6 +695,22 @@ function nextHistory() {
               重新读取渠道
             </button>
           </p>
+          <div v-if="hasAssets && channelNames.length" class="lp-choice">
+            <span class="lp-choice-label">渠道</span>
+            <div class="lp-chip-group" role="group" aria-label="渠道">
+              <button
+                v-for="name in channelNames"
+                :key="name"
+                type="button"
+                :aria-pressed="channelAdded(name)"
+                :disabled="channelAdded(name) || channels.loading"
+                :title="channelAdded(name) ? '已加入，可在下方填写金额' : ''"
+                @click="addChannel(name)"
+              >
+                {{ name }}
+              </button>
+            </div>
+          </div>
           <LedgerChannelEditor
             v-if="hasAssets && splitAssets"
             :model-value="channelAssets"

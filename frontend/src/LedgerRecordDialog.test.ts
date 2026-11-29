@@ -131,16 +131,16 @@ it("hides the channel selector without channels and offers one total input for a
   expect(entry.flow_channel).toBeUndefined();
 });
 
-it("defaults inflows to the first existing channel and lets outflows choose another", async () => {
+it("defaults inflows to the first existing channel and lets outflows pick another chip", async () => {
   withChannels();
   await start("create");
-  const select = wrapper.get('select[aria-label="资金渠道"]');
-  expect((select.element as HTMLSelectElement).value).toBe("平台甲");
-  expect(select.findAll("option").map((option) => option.text())).toEqual([
+  const chips = () => wrapper.findAll(".lp-chip-group button");
+  expect(chips().map((chip) => chip.text())).toEqual([
     "平台甲",
     "平台乙",
     "钱包",
   ]);
+  expect(chips()[0]!.attributes("aria-pressed")).toBe("true");
   await wrapper.get('input[inputmode="decimal"]').setValue("10.25");
   await wrapper.get("form").trigger("submit");
   await flushPromises();
@@ -150,13 +150,72 @@ it("defaults inflows to the first existing channel and lets outflows choose anot
     total_assets: null,
   });
   await click("转出");
-  await select.setValue("平台乙");
+  await chips()[1]!.trigger("click");
+  expect(chips()[1]!.attributes("aria-pressed")).toBe("true");
   await wrapper.get("form").trigger("submit");
   await flushPromises();
   expect(JSON.parse(writes()[1]![1].body).entry).toMatchObject({
     flow_channel: "平台乙",
     flow: "-10.25",
     total_assets: null,
+  });
+});
+
+it("replaces the currency dropdown with 人民币/港币/美元 buttons", async () => {
+  await start("create");
+  const group = wrapper.get('[role="group"][aria-label="记录币种"]');
+  expect(group.findAll("button").map((b) => b.text())).toEqual([
+    "人民币",
+    "港币",
+    "美元",
+  ]);
+  expect(
+    group.findAll("button").map((b) => b.attributes("aria-pressed")),
+  ).toEqual(["true", "false", "false"]);
+  await group.findAll("button")[1]!.trigger("click");
+  await wrapper.get('input[inputmode="decimal"]').setValue("10.25");
+  await wrapper.get("form").trigger("submit");
+  await flushPromises();
+  expect(JSON.parse(writes()[0]![1].body)).toMatchObject({
+    currency: "HKD",
+    entry: { flow: "10.25" },
+  });
+});
+
+it("re-adds a removed channel from its chip and keeps the typed total", async () => {
+  withChannels();
+  await start("create");
+  await click("更新总资产");
+  expect(wrapper.findAll(".lp-channel-row")).toHaveLength(3);
+  while (wrapper.findAll(".lp-channel-row").length) {
+    const remove = wrapper
+      .findAll(".lp-channel-row")[0]!
+      .findAll("button")
+      .find((button) => button.text() === "移除")!;
+    await remove.trigger("click");
+  }
+  // Removing the last row must restore a place to type the total.
+  expect(wrapper.find(".lp-channel-editor").exists()).toBe(false);
+  expect(wrapper.findAll('input[inputmode="decimal"]')).toHaveLength(1);
+  await wrapper.get('input[inputmode="decimal"]').setValue("123.45");
+  const chip = wrapper
+    .findAll(".lp-chip-group button")
+    .find((button) => button.text() === "平台甲")!;
+  expect(chip.attributes("disabled")).toBeUndefined();
+  await chip.trigger("click");
+  expect(wrapper.findAll(".lp-channel-row")).toHaveLength(1);
+  expect(
+    (
+      wrapper.get('input[aria-label="平台甲资产金额"]')
+        .element as HTMLInputElement
+    ).value,
+  ).toBe("123.45");
+  await wrapper.get("form").trigger("submit");
+  await flushPromises();
+  expect(JSON.parse(writes()[0]![1].body).entry).toMatchObject({
+    kind: "asset",
+    total_assets: "123.45",
+    channel_assets: [{ name: "平台甲", amount: "123.45" }],
   });
 });
 

@@ -16,12 +16,11 @@ import StockClosedDetail from "./StockClosedDetail.vue";
 import { errorText, request, type Account } from "./ledger";
 import { holdingMoney, holdingNumber } from "./holdings";
 import { cashByCurrency, currencyName } from "./cashBalances";
+import { groupClosed } from "./closedPositions";
 import {
   stockLabels,
   stockTone,
   validateStockBook,
-  type ClosedItem,
-  type ClosedRecord,
   type StockBook,
   type StockEntry,
   type StockItem,
@@ -104,14 +103,11 @@ const rows = computed(() => {
     return (left < right ? -1 : 1) * sortDir.value;
   });
 });
-type ClosedWithRecord = ClosedItem & { closed: ClosedRecord };
-const closedRows = computed<ClosedWithRecord[]>(() =>
-  (read.data?.closed ?? []).filter(
-    (row): row is ClosedWithRecord => !!row.closed,
-  ),
-);
+const closedGroups = computed(() => groupClosed(read.data?.closed ?? []));
 const closedDetail = computed(() =>
-  closedRows.value.find((row) => row.id === selectedClosed.value),
+  closedGroups.value.find(
+    (group) => group.instrument.id === selectedClosed.value,
+  ),
 );
 const showPositions = computed(() => filter.value !== "closed");
 const showClosed = computed(() => filter.value !== "open");
@@ -441,7 +437,7 @@ defineExpose({ load });
           </table>
         </div>
         <div
-          v-if="read.data.items.length || closedRows.length"
+          v-if="read.data.items.length || closedGroups.length"
           class="stock-list-toolbar"
         >
           <div class="stock-filter" role="group" aria-label="持仓筛选">
@@ -574,16 +570,16 @@ defineExpose({ load });
           aria-label="已清仓记录"
         >
           <h3>已清仓</h3>
-          <p v-if="!closedRows.length" class="lp-empty">
+          <p v-if="!closedGroups.length" class="lp-empty">
             还没有录入历史已清仓记录。
           </p>
           <button
-            v-for="row in closedRows"
-            :key="row.id"
+            v-for="row in closedGroups"
+            :key="row.instrument.id"
             type="button"
             class="stock-closed-row"
             :aria-label="`查看${row.instrument.name}已清仓记录`"
-            @click="selectedClosed = row.id"
+            @click="selectedClosed = row.instrument.id"
           >
             <span class="stock-identity"
               ><strong>{{ row.instrument.name }}</strong
@@ -591,26 +587,29 @@ defineExpose({ load });
                 ><span class="stock-market">{{ row.instrument.market }}</span>
                 {{ row.instrument.code }}
                 <span class="stock-closed-badge">已清仓</span>
-                <span v-if="row.closed.new_stock" class="stock-new-badge"
+                <span v-if="row.newStock" class="stock-new-badge"
                   >新股</span
                 ></small
               ></span
             >
             <span
-              ><strong>{{ holdingNumber(row.closed.quantity) }} 股</strong
+              ><strong>{{ holdingNumber(row.quantity) }} 股</strong
               ><small
-                >{{ row.closed.opened_on }} ~ {{ row.closed.closed_on }}</small
+                >{{ row.openedOn }} ~ {{ row.closedOn
+                }}<template v-if="row.rounds.length > 1">
+                  · {{ row.rounds.length }} 轮</template
+                ></small
               ></span
             >
             <span
-              ><strong>{{ row.channel || "未分渠道" }}</strong
+              ><strong>{{ row.channelLabel }}</strong
               ><small>渠道</small></span
             >
-            <span :class="stockTone(row.closed.profit)"
-              ><strong>{{ signed(row.closed.profit) }}</strong
-              ><small :class="stockTone(row.closed.profit)"
-                >{{ row.closed.profit_rate }}%</small
-              ></span
+            <span :class="stockTone(row.profit)"
+              ><strong>{{ signed(row.profit) }}</strong
+              ><small :class="stockTone(row.profit)">{{
+                percent(row.profitRate)
+              }}</small></span
             >
             <span class="stock-chevron" aria-hidden="true">›</span>
           </button>
@@ -933,7 +932,7 @@ defineExpose({ load });
       </LedgerDialog>
       <StockClosedDetail
         v-if="closedDetail"
-        :item="closedDetail"
+        :group="closedDetail"
         :account-currency="account.currency"
         @close="selectedClosed = ''"
       />

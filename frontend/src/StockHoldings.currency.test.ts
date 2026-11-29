@@ -3,7 +3,12 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { flushPromises, mount, type VueWrapper } from "@vue/test-utils";
 import StockHoldings from "./StockHoldings.vue";
 import { emptyStockBook, stockItem } from "./stockBook.testHelpers";
-import type { ClosedItem, StockBook, StockItem } from "./stockBook";
+import type {
+  ClosedItem,
+  ClosedRecord,
+  StockBook,
+  StockItem,
+} from "./stockBook";
 import type { Account, FXQuote } from "./ledger";
 import {
   createLedgerWorkspace,
@@ -481,4 +486,114 @@ it("lists a fully sold round under closed instead of a zero-share holding", asyn
   expect(names).toContain("合成港币股");
   expect(names).not.toContain("合成茅台");
   expect(wrapper.get(".stock-closed-list").text()).toContain("合成茅台");
+});
+
+it("merges the closed rounds of one stock into a single row and lists every round in the detail", async () => {
+  const item = domestic();
+  const round = (
+    id: string,
+    sequence: string,
+    record: ClosedRecord,
+    channel: string,
+  ): ClosedItem => ({
+    id,
+    version: "1",
+    sequence,
+    instrument_id: item.instrument.id,
+    kind: "closed",
+    date: record.closed_on,
+    quantity: "0.000000",
+    price: "0.000000",
+    fee: "0.00",
+    amount: "0.00",
+    fx: "1.00000000",
+    note: "",
+    voided: false,
+    channel,
+    instrument: item.instrument,
+    closed: record,
+    created_at: "",
+    updated_at: "",
+  });
+  const first = round(
+    "closed-a",
+    "4",
+    {
+      opened_on: "2025-07-03",
+      closed_on: "2025-11-06",
+      quantity: "800.000000",
+      income: "1000.00",
+      expense: "900.00",
+      fees: "10.00",
+      profit: "100.00",
+      profit_rate: "11.11",
+      currency: "CNY",
+      flows: [
+        {
+          kind: "buy",
+          date: "2025-07-03",
+          price: "1.125",
+          quantity: "800",
+          fee: "10.00",
+          amount: "900.00",
+          fx: "1",
+        },
+      ],
+    },
+    "券商甲",
+  );
+  const second = round(
+    "closed-b",
+    "9",
+    {
+      opened_on: "2026-06-29",
+      closed_on: "2026-09-01",
+      quantity: "100.000000",
+      income: "300.00",
+      expense: "200.00",
+      fees: "5.00",
+      profit: "100.00",
+      profit_rate: "50.00",
+      currency: "CNY",
+      flows: [
+        {
+          kind: "sell",
+          date: "2026-09-01",
+          price: "3.00",
+          quantity: "100",
+          fee: "5.00",
+          amount: "300.00",
+          fx: "1",
+        },
+      ],
+    },
+    "券商乙",
+  );
+  await start({ ...book([]), closed: [second, first] });
+  await wrapper
+    .findAll(".stock-filter button")
+    .find((b) => b.text() === "已清仓")!
+    .trigger("click");
+  const rows = wrapper.findAll(".stock-closed-row");
+  expect(rows).toHaveLength(1);
+  const text = rows[0]!.text();
+  expect(text).toContain("900 股");
+  expect(text).toContain("2025-07-03 ~ 2026-09-01 · 2 轮");
+  expect(text).toContain("+200.00");
+  expect(text).toContain("18.18%");
+  expect(text).toContain("券商乙、券商甲");
+  await rows[0]!.trigger("click");
+  const dialog = wrapper.get("dialog.stock-closed-dialog");
+  expect(dialog.text()).toContain("共 2 轮");
+  expect(dialog.text()).toContain("累计清仓数量");
+  expect(dialog.text()).toContain("各轮合计");
+  expect(
+    dialog.findAll(".stock-closed-round-badge").map((b) => b.text()),
+  ).toEqual(["第 1 轮", "第 2 轮"]);
+  expect(dialog.text()).toContain("2026-06-29 ~ 2026-09-01");
+  expect(dialog.text()).toContain("2025-07-03 ~ 2025-11-06");
+  expect(dialog.text()).toContain("券商乙");
+  expect(dialog.text()).toContain("卖出");
+  expect(dialog.text()).toContain("买入");
+  expect(dialog.findAll(".stock-closed-flows")).toHaveLength(2);
 });

@@ -1022,6 +1022,75 @@
 .stock-closed-figures small {
   font-size: 0.75rem;
 }
+.stock-closed-round {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.stock-closed-round + .stock-closed-round {
+  padding-top: 14px;
+  border-top: 1px dashed var(--lp-rule);
+}
+.stock-closed-round-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 6px 16px;
+}
+.stock-closed-round-title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 8px;
+  min-width: 0;
+}
+.stock-closed-round-title strong {
+  font-size: 0.875rem;
+  font-variant-numeric: tabular-nums;
+}
+.stock-closed-round-title small {
+  color: var(--lp-muted);
+  font-size: 0.75rem;
+}
+.stock-closed-round-badge {
+  flex-shrink: 0;
+  padding: 1px 7px;
+  border-radius: 4px;
+  background: var(--lp-table-heading);
+  color: var(--lp-emphasis);
+  font-size: 0.6875rem;
+  font-weight: 600;
+}
+.stock-closed-round-profit {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  font-variant-numeric: tabular-nums;
+}
+.stock-closed-round-profit strong {
+  font-size: 0.9375rem;
+}
+.stock-closed-round-profit small {
+  font-size: 0.75rem;
+}
+.stock-closed-round-figures {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+  margin: 0;
+}
+.stock-closed-round-figures dt {
+  color: var(--lp-muted);
+  font-size: 0.75rem;
+}
+.stock-closed-round-figures dd {
+  margin: 2px 0 0;
+  font-size: 0.875rem;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
 .stock-closed-flows {
   border: 1px solid var(--lp-rule);
   border-radius: 8px;
@@ -1141,6 +1210,10 @@
   .stock-closed-row > .stock-chevron {
     display: none;
   }
+  .stock-closed-round-figures {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 6px;
+  }
   .stock-closed-flow {
     grid-template-columns: 68px minmax(0, 1fr) auto;
     grid-template-areas:
@@ -1220,10 +1293,9 @@
 }
 .stock-cash-row {
   display: grid;
-  grid-template-columns: minmax(5rem, 1.2fr) minmax(6.5rem, 0.9fr) minmax(
-      5rem,
-      1fr
-    ) auto;
+  grid-template-columns:
+    minmax(5rem, 1.2fr) minmax(6.5rem, 0.9fr) minmax(5rem, 1fr)
+    auto;
   align-items: end;
   gap: 0.5rem;
 }

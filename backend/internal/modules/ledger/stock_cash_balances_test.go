@@ -86,6 +86,10 @@ func TestCashOnlyForeignCurrencyValuationRetainsEvidence(t *testing.T) {
 	require.False(t, b.Complete)
 	require.Nil(t, b.TotalAssets)
 	require.Len(t, b.CashBalances, 3)
+	for _, ch := range b.ChannelSummaries {
+		require.Nil(t, ch.CashValue)
+		require.Nil(t, ch.TotalAssets)
+	}
 	stamp := now.UTC().Format(time.RFC3339Nano)
 	var calls int
 	h := Handler{Store: s, Now: s.now, FX: valuationFX(func(_ context.Context, r FXRequest) (FXQuote, error) {
@@ -95,6 +99,11 @@ func TestCashOnlyForeignCurrencyValuationRetainsEvidence(t *testing.T) {
 	b, err := h.stockBookView(ctx, "a")
 	require.NoError(t, err)
 	require.Equal(t, Money(18000), *b.TotalAssets)
+	require.Len(t, b.ChannelSummaries, 2)
+	require.Equal(t, "甲", b.ChannelSummaries[0].Channel)
+	require.Equal(t, Money(9500), *b.ChannelSummaries[0].TotalAssets)
+	require.Empty(t, b.ChannelSummaries[0].Holdings)
+	require.Equal(t, Money(8500), *b.ChannelSummaries[1].CashValue)
 	require.Equal(t, 1, calls)
 	v := sampleValuation(t, s, "a", h)
 	require.Equal(t, Money(18000), v.Cash)

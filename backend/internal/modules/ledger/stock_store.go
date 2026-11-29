@@ -946,22 +946,23 @@ func stockDays(from, to string) int {
 }
 
 type StockBook struct {
-	RefreshMisses  int           `json:"refresh_misses,omitempty"`
-	AccountID      string        `json:"account_id"`
-	Currency       Currency      `json:"currency"`
-	Version        string        `json:"version"`
-	Cash           Money         `json:"cash"`
-	CashBalances   []CashBalance `json:"cash_balances,omitempty"`
-	CashDate       string        `json:"cash_date"`
-	AsOf           string        `json:"as_of"`
-	PositionsValue *Money        `json:"positions_value"`
-	TotalAssets    *Money        `json:"total_assets"`
-	Complete       bool          `json:"complete"`
-	Items          []StockItem   `json:"items"`
-	Entries        []StockEntry  `json:"entries"`
-	Closed         []ClosedItem  `json:"closed"`
-	SyncCheckedAt  string        `json:"sync_checked_at"`
-	SyncMessage    string        `json:"sync_message"`
+	RefreshMisses    int                   `json:"refresh_misses,omitempty"`
+	AccountID        string                `json:"account_id"`
+	Currency         Currency              `json:"currency"`
+	Version          string                `json:"version"`
+	Cash             Money                 `json:"cash"`
+	CashBalances     []CashBalance         `json:"cash_balances,omitempty"`
+	CashDate         string                `json:"cash_date"`
+	AsOf             string                `json:"as_of"`
+	PositionsValue   *Money                `json:"positions_value"`
+	TotalAssets      *Money                `json:"total_assets"`
+	Complete         bool                  `json:"complete"`
+	Items            []StockItem           `json:"items"`
+	Entries          []StockEntry          `json:"entries"`
+	Closed           []ClosedItem          `json:"closed"`
+	ChannelSummaries []StockChannelSummary `json:"channel_summaries,omitempty"`
+	SyncCheckedAt    string                `json:"sync_checked_at"`
+	SyncMessage      string                `json:"sync_message"`
 }
 
 func (h Handler) stockBookView(ctx context.Context, id string) (StockBook, error) {
@@ -1106,7 +1107,8 @@ func (h Handler) pricedStockBook(ctx context.Context, id string, refresh bool) (
 	if out.Complete || hasValuedPosition {
 		out.PositionsValue = &known
 	}
-	return out, nil
+	out.ChannelSummaries, err = stockChannelSummaries(&out, st.journal, view.cashFX)
+	return out, err
 }
 
 func stockStateChanged(st stockState, original []StockEntry, today string) bool {

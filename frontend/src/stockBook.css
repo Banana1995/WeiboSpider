@@ -133,7 +133,7 @@
   white-space: nowrap;
 }
 .stock-list-labels,
-.ledger-page .stock-row {
+.ledger-page .stock-grid-line {
   display: grid;
   grid-template-columns:
     minmax(150px, 1.3fr) repeat(4, minmax(0, 1fr))
@@ -171,48 +171,50 @@
 .stock-identity {
   text-align: left;
 }
-.ledger-page .stock-row {
+.ledger-page .stock-grid-line {
   border: 0;
   border-top: 1px solid var(--lp-rule);
   border-radius: 0;
   background: transparent;
   padding: 13px;
+}
+.ledger-page .stock-grid-row {
   cursor: pointer;
 }
-.ledger-page .stock-row:hover:not(:disabled) {
+.ledger-page .stock-grid-row:hover:not(:disabled) {
   background: var(--lp-hover);
   color: var(--lp-text);
 }
-.stock-row > span:not(.stock-chevron) {
+.stock-grid-line > span:not(.stock-chevron) {
   display: flex;
   flex-direction: column;
   min-width: 0;
   gap: 3px;
 }
-.stock-row strong {
+.stock-grid-line strong {
   font-size: 15px;
   font-weight: 550;
   font-variant-numeric: tabular-nums;
 }
-.stock-row .stock-identity strong {
+.stock-grid-line .stock-identity strong {
   font-weight: 650;
 }
-.stock-row small {
+.stock-grid-line small {
   overflow-wrap: anywhere;
 }
-.stock-row .stock-value-currency,
+.stock-grid-line .stock-value-currency,
 .stock-metrics .stock-value-currency {
   font-size: 11px;
   font-weight: 400;
   color: var(--lp-muted);
 }
-.stock-row .stock-value-converted,
+.stock-grid-line .stock-value-converted,
 .stock-metrics .stock-value-converted {
   font-size: 12px;
   color: var(--lp-primary);
   font-variant-numeric: tabular-nums;
 }
-.stock-row .stock-value-unavailable,
+.stock-grid-line .stock-value-unavailable,
 .stock-metrics .stock-value-unavailable {
   color: var(--lp-muted);
 }
@@ -673,26 +675,26 @@
   .stock-cash > strong {
     font-size: 16px;
   }
-  .ledger-page .stock-row {
+  .ledger-page .stock-grid-line {
     grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 10px 8px;
     text-align: left;
     position: relative;
     padding: 16px 0;
   }
-  .stock-row .stock-identity {
+  .stock-grid-line .stock-identity {
     grid-column: 1/-1;
     padding-right: 20px;
   }
-  .stock-row > .stock-chevron {
+  .stock-grid-line > .stock-chevron {
     position: absolute;
     top: 17px;
     right: 0;
   }
-  .stock-row strong {
+  .stock-grid-line strong {
     font-size: 15px;
   }
-  .stock-row .stock-identity strong {
+  .stock-grid-line .stock-identity strong {
     font-size: 17px;
   }
   .ledger-page .stock-detail-dialog .lp-dialog-header {
@@ -1304,27 +1306,88 @@
   min-width: 0;
   width: 100%;
 }
-.stock-cash-breakdown {
-  overflow-x: auto;
-  margin-block: 0.5rem 1rem;
+.stock-channel-summary {
+  margin: 0 0 20px;
+  border-bottom: 1px solid var(--lp-rule);
 }
-.stock-cash-breakdown table {
-  width: 100%;
-  border-collapse: collapse;
+.stock-channel-heading,
+.stock-channel-detail-head,
+.stock-channel-balances {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 16px;
+}
+.stock-channel-heading,
+.stock-channel-detail-head {
+  justify-content: space-between;
+  padding-block: 6px 10px;
+}
+.ledger-page .stock-channel-heading h3,
+.ledger-page .stock-channel-detail-head h4 {
+  margin: 0;
+  font-size: 0.9375rem;
+}
+.ledger-page .stock-channel-detail-head h4 {
+  font-size: 0.8125rem;
+}
+.stock-channel-summary small,
+.stock-channel-empty {
+  color: var(--lp-muted);
+  font-size: 0.75rem;
+}
+.stock-channel-summary .stock-grid-line strong {
+  overflow-wrap: anywhere;
+}
+.ledger-page .stock-channel-row[aria-expanded="true"] {
+  background: var(--lp-hover);
+}
+.stock-channel-row .stock-chevron {
+  display: inline-flex;
+  align-items: center;
+  justify-content: end;
+}
+.stock-channel-detail {
+  margin: 0 0 10px 13px;
+  padding: 8px 13px 0;
+  border-left: 2px solid var(--lp-rule);
+}
+.stock-channel-balances {
+  font-size: 0.8125rem;
   font-variant-numeric: tabular-nums;
 }
-.stock-cash-breakdown caption {
-  text-align: start;
-  font-weight: 650;
-  padding-block: 0.4rem;
+.stock-channel-empty {
+  margin: 0;
+  padding-block: 8px;
 }
-.stock-cash-breakdown th,
-.stock-cash-breakdown td {
-  text-align: end;
-  padding: 0.35rem 0.6rem;
+@media (min-width: 701px) {
+  .stock-channel-detail-labels,
+  .ledger-page .stock-channel-holding {
+    grid-template-columns: minmax(140px, 1.3fr) repeat(4, minmax(0, 1fr));
+  }
+  .stock-channel-detail-labels {
+    background: transparent;
+    padding-block: 6px;
+  }
+  .stock-channel-field {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
 }
-.stock-cash-breakdown th:first-child {
-  text-align: start;
+@media (max-width: 700px) {
+  .stock-channel-detail {
+    margin-left: 0;
+    padding-right: 0;
+  }
+  .stock-channel-row .stock-identity {
+    align-items: baseline;
+    flex-direction: row;
+    gap: 8px;
+  }
 }
 @media (max-width: 540px) {
   .stock-cash-row {

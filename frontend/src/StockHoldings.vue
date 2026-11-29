@@ -13,9 +13,10 @@ import StockTradeDialog from "./StockTradeDialog.vue";
 import StockSyncStatus from "./StockSyncStatus.vue";
 import StockFxReference from "./StockFxReference.vue";
 import StockClosedDetail from "./StockClosedDetail.vue";
+import StockChannelSummaryList from "./StockChannelSummaryList.vue";
 import { errorText, request, type Account } from "./ledger";
 import { holdingMoney, holdingNumber } from "./holdings";
-import { cashByCurrency, currencyName } from "./cashBalances";
+import { cashByCurrency } from "./cashBalances";
 import { groupClosed } from "./closedPositions";
 import {
   stockLabels,
@@ -37,13 +38,6 @@ const expanded = ref(false);
 const cashTotals = computed(() =>
   cashByCurrency(read.data?.cash_balances ?? []),
 );
-const cashChannels = computed(() => [
-  ...new Set(read.data?.cash_balances?.map((r) => r.channel) ?? []),
-]);
-const channelCash = (channel: string, ccy: string) =>
-  read.data?.cash_balances?.find(
-    (r) => r.channel === channel && r.currency === ccy,
-  )?.amount;
 const selected = ref("");
 const selectedClosed = ref("");
 type StockFilter = "open" | "all" | "closed";
@@ -413,29 +407,11 @@ defineExpose({ load });
       </p>
       <p v-if="!read.data && read.loading" role="status">正在读取持仓…</p>
       <div v-if="read.data" class="stock-list-content">
-        <div v-if="cashChannels.length" class="stock-cash-breakdown">
-          <table>
-            <caption>
-              分渠道现金余额
-            </caption>
-            <thead>
-              <tr>
-                <th scope="col">券商渠道</th>
-                <th v-for="t in cashTotals" :key="t.currency" scope="col">
-                  {{ currencyName[t.currency] }} · {{ t.currency }}
-                </th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr v-for="ch in cashChannels" :key="ch">
-                <th scope="row">{{ ch }}</th>
-                <td v-for="t in cashTotals" :key="t.currency">
-                  {{ holdingMoney(channelCash(ch, t.currency)) }}
-                </td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
+        <StockChannelSummaryList
+          v-if="read.data.channel_summaries?.length"
+          :key="read.data.account_id"
+          :book="read.data"
+        />
         <div
           v-if="read.data.items.length || closedGroups.length"
           class="stock-list-toolbar"
@@ -504,7 +480,7 @@ defineExpose({ load });
           <button
             v-for="row in rows"
             :key="row.instrument.id"
-            class="stock-row"
+            class="stock-row stock-grid-line stock-grid-row"
             :disabled="locked"
             @click="view(row.instrument.id)"
             :aria-label="`查看${row.instrument.name}持仓详情`"

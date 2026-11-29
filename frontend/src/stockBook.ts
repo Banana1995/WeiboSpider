@@ -9,6 +9,7 @@ import {
 } from "./ledger";
 import { opaqueID, validDay, versionString } from "./ledgerView";
 import { validCashBalances, type CashBalance } from "./cashBalances";
+import { validChannelName } from "./ledgerChannels";
 
 export interface DividendEvent {
   id: string;
@@ -102,6 +103,7 @@ export interface StockItem {
   channels: { channel: string; quantity: string }[];
 }
 export interface StockBook {
+  channel_summaries?: StockChannelSummary[];
   cash_balances?: CashBalance[];
   refresh_misses?: number;
   account_id: string;
@@ -118,6 +120,21 @@ export interface StockBook {
   closed: ClosedItem[];
   sync_checked_at: string;
   sync_message: string;
+}
+export interface StockChannelSummary {
+  channel: string;
+  cash_value: string | null;
+  positions_value: string | null;
+  total_assets: string | null;
+  profit: string | null;
+  holdings: {
+    instrument_id: string;
+    quantity: string | null;
+    cost: string | null;
+    market_value: string | null;
+    account_market_value: string | null;
+    profit: string | null;
+  }[];
 }
 export interface StockWriteResult {
   account_id: string;
@@ -255,6 +272,45 @@ export function validateStockBook(
       throw new LedgerError("invalid_response");
     ids.add(i.id);
     identities.add(`${i.market}/${i.code}`);
+  }
+  if (b.channel_summaries !== undefined) {
+    if (!Array.isArray(b.channel_summaries))
+      throw new LedgerError("invalid_response");
+    const channels = new Set<string>();
+    for (const row of b.channel_summaries) {
+      if (
+        !row ||
+        (row.channel !== "" && !validChannelName(row.channel)) ||
+        channels.has(row.channel) ||
+        !nullable(row.cash_value, 2) ||
+        !nullable(row.positions_value, 2) ||
+        !nullable(row.total_assets, 2) ||
+        !nullable(row.profit, 2, true) ||
+        (row.total_assets !== null) !==
+          (row.cash_value !== null && row.positions_value !== null) ||
+        !Array.isArray(row.holdings)
+      )
+        throw new LedgerError("invalid_response");
+      channels.add(row.channel);
+      const held = new Set<string>();
+      for (const h of row.holdings) {
+        if (
+          !h ||
+          !ids.has(h.instrument_id) ||
+          held.has(h.instrument_id) ||
+          !(
+            h.quantity === null ||
+            (number(h.quantity, 6) && /[1-9]/.test(h.quantity))
+          ) ||
+          !nullable(h.cost, 6) ||
+          !nullable(h.market_value, 2) ||
+          !nullable(h.account_market_value, 2) ||
+          !nullable(h.profit, 2, true)
+        )
+          throw new LedgerError("invalid_response");
+        held.add(h.instrument_id);
+      }
+    }
   }
   const entryIDs = new Set<string>();
   for (const c of b.closed ?? []) {

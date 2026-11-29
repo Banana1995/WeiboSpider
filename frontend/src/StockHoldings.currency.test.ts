@@ -103,7 +103,7 @@ afterEach(() => {
   document.body.innerHTML = "";
 });
 
-it("keeps cash in separate currencies and distinguishes an absent channel balance from zero", async () => {
+it("opens a cash-only broker and keeps native balances visible even without a conversion", async () => {
   await start({
     ...book([]),
     cash_balances: [
@@ -111,12 +111,107 @@ it("keeps cash in separate currencies and distinguishes an absent channel balanc
       { channel: "券商乙", currency: "CNY", amount: "0.00" },
       { channel: "券商丙", currency: "HKD", amount: "10.09" },
     ],
+    channel_summaries: [
+      {
+        channel: "券商乙",
+        cash_value: "0.00",
+        total_assets: "0.00",
+        positions_value: "0.00",
+        profit: "0.00",
+        holdings: [],
+      },
+      ...["券商甲", "券商丙"].map((channel) => ({
+        channel,
+        cash_value: null,
+        total_assets: null,
+        positions_value: "0.00",
+        profit: "0.00",
+        holdings: [],
+      })),
+    ],
   });
-  const table = wrapper.get(".stock-cash-breakdown");
-  expect(table.text()).toContain("分渠道现金余额");
-  expect(table.text()).toContain("0.00");
-  expect(table.text()).toContain("—");
+  const rows = wrapper.findAll(".stock-channel-row");
+  expect(rows).toHaveLength(3);
+  expect(rows[0]!.text()).not.toContain("—");
+  expect(rows[1]!.text()).toContain("—");
+  await rows[1]!.trigger("click");
+  const region = wrapper.get('[aria-label="券商甲持仓明细"]');
+  expect(region.text()).toContain("该渠道暂无持仓");
+  expect(region.text()).toMatch(/100\.01\s*HKD/);
+  expect(region.text()).toContain("汇率暂缺");
   expect(wrapper.get(".stock-cash").text()).toMatch(/110\.10\s*HKD/);
+});
+
+it("drills into only the selected broker's shares, native values and cost in a shared security", async () => {
+  const hk = foreign(),
+    cn = domestic();
+  const holding = {
+    instrument_id: hk.instrument.id,
+    quantity: "2",
+    market_value: "240.00",
+    account_market_value: "204.00",
+    cost: "125.00",
+    profit: "-10.00",
+  };
+  await start({
+    ...book([hk, cn]),
+    cash_balances: [{ channel: "甲", currency: "CNY", amount: "500.00" }],
+    channel_summaries: [
+      {
+        channel: "甲",
+        cash_value: "500.00",
+        positions_value: "204.00",
+        total_assets: "704.00",
+        profit: "-8.50",
+        holdings: [holding],
+      },
+      {
+        channel: "乙",
+        cash_value: null,
+        positions_value: "1916.00",
+        total_assets: null,
+        profit: null,
+        holdings: [
+          {
+            ...holding,
+            quantity: "8",
+            market_value: "960.00",
+            account_market_value: "816.00",
+            cost: "100.00",
+            profit: "160.00",
+          },
+          {
+            instrument_id: cn.instrument.id,
+            quantity: "10",
+            market_value: "1100.00",
+            account_market_value: "1100.00",
+            cost: null,
+            profit: null,
+          },
+        ],
+      },
+    ],
+  });
+  const [a, b] = wrapper.findAll(".stock-channel-row");
+  expect(a!.text()).toContain("704.00");
+  expect(a!.text()).toContain("-8.50");
+  await a!.trigger("click");
+  const detail = wrapper.get('[aria-label="甲持仓明细"]');
+  expect(detail.text()).toContain("2 股");
+  expect(detail.text()).toContain("125");
+  expect(detail.text()).toMatch(/-10\.00\s*HKD/);
+  expect(detail.text()).toContain("≈ 204.00 CNY");
+  expect(detail.text()).not.toContain(cn.instrument.name);
+  await b!.trigger("click");
+  expect(a!.attributes("aria-expanded")).toBe("false");
+  const other = wrapper.get('[aria-label="乙持仓明细"]');
+  expect(other.text()).toContain(cn.instrument.name);
+  expect(other.text()).toContain("8 股");
+  expect(other.text()).toContain("成本暂缺");
+  expect(other.text()).toContain("未登记");
+  await b!.trigger("click");
+  expect(b!.attributes("aria-expanded")).toBe("false");
+  expect(fetcher).toHaveBeenCalledTimes(1);
 });
 it("shows native and account currency market values without duplicating domestic amounts", async () => {
   await start(book([foreign(), domestic()]));

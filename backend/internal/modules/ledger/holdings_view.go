@@ -23,19 +23,20 @@ type HoldingItem struct {
 }
 
 type HoldingsView struct {
-	AccountID     string        `json:"account_id"`
-	Currency      Currency      `json:"currency"`
-	Source        string        `json:"source"`
-	AsOf          string        `json:"as_of"`
-	LedgerAt      string        `json:"ledger_at"`
-	Revision      string        `json:"revision"`
-	ManualVersion *string       `json:"manual_version"`
-	Configured    bool          `json:"configured"`
-	Cash          *Money        `json:"cash"`
-	CashBalances  []CashBalance `json:"cash_balances,omitempty"`
-	Complete      bool          `json:"complete"`
-	TotalAssets   *Money        `json:"total_assets"`
-	Items         []HoldingItem `json:"items"`
+	AccountID     string               `json:"account_id"`
+	Currency      Currency             `json:"currency"`
+	Source        string               `json:"source"`
+	AsOf          string               `json:"as_of"`
+	LedgerAt      string               `json:"ledger_at"`
+	Revision      string               `json:"revision"`
+	ManualVersion *string              `json:"manual_version"`
+	Configured    bool                 `json:"configured"`
+	Cash          *Money               `json:"cash"`
+	CashBalances  []CashBalance        `json:"cash_balances,omitempty"`
+	cashFX        map[Currency]FXQuote // accepted cash marks from this valuation, reused by the stock book
+	Complete      bool                 `json:"complete"`
+	TotalAssets   *Money               `json:"total_assets"`
+	Items         []HoldingItem        `json:"items"`
 }
 
 // Read account-local inputs in one snapshot; provider I/O happens after release.
@@ -98,6 +99,7 @@ func valueHoldings(ctx context.Context, out *HoldingsView, instruments []Instrum
 		return err
 	}
 	out.Complete, out.TotalAssets = v.Complete, v.TotalAssets
+	out.cashFX = v.CashFX
 	if v.CashValueUnavailable {
 		out.Cash = nil
 	} else {

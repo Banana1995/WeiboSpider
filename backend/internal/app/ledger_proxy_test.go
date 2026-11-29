@@ -75,10 +75,8 @@ func TestSiteProxyProtectsPrivateUpstreams(t *testing.T) {
 		case "= /_site_owner":
 			require.Contains(t, body, "internal;")
 			require.Contains(t, body, "/api/platform/auth/owner;")
-			require.Contains(t, body, `proxy_set_header X-Site-Machine "${BACKEND_API_TOKEN}";`)
 		case "^~ /api/platform/auth/":
 			require.Contains(t, body, "access_log off;")
-			require.Contains(t, body, `proxy_set_header X-Site-Machine "";`)
 		default:
 			require.Contains(t, []string{"= /healthz", "/"}, pattern, "review new locations for private API bypasses")
 		}
@@ -92,7 +90,7 @@ func TestSiteProxyProtectsPrivateUpstreams(t *testing.T) {
 		proxies++
 	}
 	require.Equal(t, proxies, strings.Count(config, "proxy_pass http"))
-	require.Equal(t, 7, strings.Count(config, "${BACKEND_API_TOKEN}"))
+	require.Equal(t, 6, strings.Count(config, "${BACKEND_API_TOKEN}"))
 }
 
 func TestLedgerViteProxyRequiresLocalOptIn(t *testing.T) {

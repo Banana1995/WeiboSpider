@@ -14,7 +14,6 @@ server {
         proxy_set_header Host $http_host;
         proxy_set_header Authorization "Bearer ${BACKEND_API_TOKEN}";
         proxy_set_header X-Site-Method "";
-        proxy_set_header X-Site-Machine "";
     }
 
     location = /_site_owner {
@@ -26,7 +25,6 @@ server {
         proxy_set_header Host $http_host;
         proxy_set_header Authorization "Bearer ${BACKEND_API_TOKEN}";
         proxy_set_header X-Site-Method $request_method;
-        proxy_set_header X-Site-Machine "${BACKEND_API_TOKEN}";
     }
 
     location = /weibo { return 302 /weibo/; }

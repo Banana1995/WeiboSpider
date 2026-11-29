@@ -47,7 +47,7 @@ func NewSite(ctx context.Context, cfg Config, logger *slog.Logger) (*Application
 		return nil, errors.Join(e, a.Close())
 	}
 	runCtx, cancel := context.WithCancel(ctx)
-	t := &siteRouter{ctx: runCtx, cancel: cancel, cfg: cfg, logger: logger, store: s, auth: accounts.NewHTTP(s, !loopbackHost(cfg.Address)).WithMachine(cfg.APIToken), owner: a.Handler, mcpToken: cfg.APIToken, users: map[string]*Application{}}
+	t := &siteRouter{ctx: runCtx, cancel: cancel, cfg: cfg, logger: logger, store: s, auth: accounts.NewHTTP(s, !loopbackHost(cfg.Address)), owner: a.Handler, mcpToken: cfg.APIToken, users: map[string]*Application{}}
 	a.site = t
 	// No anonymous ledger exception in the production site, including MCP.
 	a.Handler = protect(cfg, t)

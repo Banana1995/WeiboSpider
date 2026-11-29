@@ -118,6 +118,10 @@ func (s MCPService) prepareCommand(ctx context.Context, tx *sql.Tx, in mcpStockI
 		e.Details["observed_version"] = st.version()
 		return c, e
 	}
+	if in.Action == brokerChannelAction {
+		c.BrokerChannel = in.Value.Channel
+		return c, nil
+	}
 	if in.Closed != nil {
 		if in.Value.Currency != st.account.Currency && in.Value.Currency != identity.Currency {
 			return c, mcpIssue("currency_mismatch", "历史已清仓汇总金额必须使用账户币种或证券币种", "fix_input", "currency")
@@ -152,6 +156,7 @@ func (s MCPService) prepareCommand(ctx context.Context, tx *sql.Tx, in mcpStockI
 		}
 		c.Openings = []StockOpening{}
 		for n, p := range in.Openings {
+			p.Channel = st.journal.brokerChannel(p.Channel)
 			i := openings[n]
 			if _, code := quoteSymbol(i); code != "" {
 				return c, mcpIssue(code, "现有证券身份不符合当前支持的市场和币种规则", "fix_input", "positions")
@@ -249,6 +254,7 @@ func (s MCPService) prepareCommand(ctx context.Context, tx *sql.Tx, in mcpStockI
 		}
 		e.FX = 100000000
 	}
+	e.Channel = st.journal.brokerChannel(e.Channel)
 	needsFX, _ := mcpNeedsFX(st, *identity, e.Channel, e.Date, c.ReplaceOpening, previous)
 	if e.FX == 0 && needsFX {
 		return c, mcpIssue("fx_required", "请提供每单位证券币种对应账户币种的结算汇率", "supply_fx", "fx")
@@ -359,6 +365,11 @@ func mcpMutationResult(in mcpStockIntent, key string, command StockCommand, chan
 	}
 	out.RelatedChanges.Truncated = out.RelatedChanges.Count > len(out.RelatedChanges.EntryIDs)
 	switch {
+	case in.Action == brokerChannelAction:
+		if out.Entry != nil || len(out.PositionsChanged) != 0 || out.Cash.Delta != 0 || !slices.Equal(out.CashBalancesBefore, out.CashBalancesAfter) {
+			return out, ErrConflict
+		}
+		out.CashEffectReason = "channel_only"
 	case in.Action == "cash":
 		out.CashEffectReason = "balance_reset"
 	case in.Action == "openings":

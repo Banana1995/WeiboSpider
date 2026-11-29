@@ -35,6 +35,7 @@ type StockOpening struct {
 	Quantity   Quantity       `json:"quantity"`
 }
 type StockCommand struct {
+	BrokerChannel   string             `json:"broker_channel,omitempty"`
 	Action          string             `json:"action"`
 	ExpectedVersion string             `json:"expected_version"`
 	ID              string             `json:"id,omitempty"`
@@ -114,7 +115,7 @@ func readStockState(ctx context.Context, tx *sql.Tx, id string) (stockState, err
 			}
 		}
 	}
-	if st.journal.StatementThrough != "" && !validDate(st.journal.StatementThrough) {
+	if st.journal.DefaultChannel != "" && !validChannelName(st.journal.DefaultChannel) || st.journal.StatementThrough != "" && !validDate(st.journal.StatementThrough) {
 		return st, ErrCorrupt
 	}
 	rows, err := tx.QueryContext(ctx, `SELECT e.id,e.sequence,e.version,e.payload,coalesce(a.after_json,'') FROM stock_entries e LEFT JOIN audit_log a ON a.id=e.audit_id AND a.entity_type='stock_entry' AND a.account_id=e.account_id AND a.entity_id=e.id AND a.version=e.version WHERE e.account_id=? ORDER BY e.sequence LIMIT ?`, id, maxStockEntries+1)
@@ -495,7 +496,17 @@ func (s *Store) applyStockCommandTx(ctx context.Context, tx *sql.Tx, account, ke
 		if c.CashBalances != nil && c.Action != "cash" {
 			return ErrOperation
 		}
+		if c.BrokerChannel != "" && c.Action != brokerChannelAction {
+			return ErrOperation
+		}
 		switch c.Action {
+		case brokerChannelAction:
+			if c.ID != "" || c.Entry != nil || c.Cash != nil || c.Openings != nil || c.ReplaceOpening {
+				return ErrOperation
+			}
+			if err := assignBrokerChannel(ctx, tx, &st, key, stamp, c.BrokerChannel); err != nil {
+				return err
+			}
 		case "cash":
 			if (c.Cash == nil) == (c.CashBalances == nil) || c.Entry != nil || c.ID != "" || c.ReplaceOpening || len(c.Openings) > 0 {
 				return ErrOperation
@@ -529,6 +540,7 @@ func (s *Store) applyStockCommandTx(ctx context.Context, tx *sql.Tx, account, ke
 				existing[p.InstrumentID+"\x00"+p.Channel] = p.Quantity
 			}
 			for _, o := range c.Openings {
+				o.Channel = st.journal.brokerChannel(o.Channel)
 				key := o.Instrument.ID + "\x00" + o.Channel
 				if !validID(o.Instrument.ID) || o.Quantity <= 0 || seen[key] || o.Channel != "" && !validChannelName(o.Channel) {
 					return ErrOperation
@@ -601,6 +613,7 @@ func (s *Store) applyStockCommandTx(ctx context.Context, tx *sql.Tx, account, ke
 					return ErrOperation
 				}
 				in := *c.Entry
+				in.Channel = st.journal.brokerChannel(in.Channel)
 				i, ok := st.instruments[in.InstrumentID]
 				if !ok {
 					return ErrOperation
@@ -725,12 +738,20 @@ func (s *Store) applyStockCommandTx(ctx context.Context, tx *sql.Tx, account, ke
 		}
 		// Counting broker cash alone cannot create or replace a dividend entry.
 		if c.CashBalances == nil {
-			if err := reconcileStockDividends(ctx, tx, &st, today, stamp, key); err != nil {
-				return err
+			if c.Action != brokerChannelAction { // Labeling does not settle pending financial events.
+				if err := reconcileStockDividends(ctx, tx, &st, today, stamp, key); err != nil {
+					return err
+				}
 			}
 		}
 		if _, err := saveStockProjection(ctx, tx, &st, key, "human", today, stamp); err != nil {
 			return err
+		}
+		if c.Action == brokerChannelAction && change.Before.current.Snapshot != nil {
+			a, b := change.Before.current.Snapshot, st.current.Snapshot
+			if a.Cash != b.Cash || !slices.Equal(a.CashBalances, b.CashBalances) || !slices.Equal(a.Positions, b.Positions) {
+				return ErrConflict
+			}
 		}
 		change.After = st
 		return nil

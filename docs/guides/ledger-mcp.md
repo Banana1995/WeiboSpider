@@ -26,6 +26,8 @@ go run ./cmd/server
 
 ## 账户资金流水
 
+用户确认整个投资账户只有一个券商渠道时，可用 `ledger_set_broker_channel`（`account_id`、持仓 `expected_version`、`request_id`、`channel`、`reason`）补记未标注的有效证券流水和期初股数。已有其他券商时拒绝整批操作；买卖、申购实际扣款和分红沿用原流水。`ledger_get_stock_book.default_channel` 返回设置后的默认渠道，以后新增证券流水省略渠道时使用它。
+
 - `ledger_list_account_cash_flows`：按账户、起止日期和 `status`（`active`、`voided`、`all`）分页，或用 `record_id` 精确查一笔。金额 `flow` 以账户币种表示，正数为转入，负数为转出。分页中账户记录被更改时需从头读取。
 - `ledger_record_account_cash_flow`：提供 `account_id`、稳定 `request_id`、实际 `date`、`direction`（`in`/`out`）、正数金额 `amount` 及账户 `currency`。例如从账户向银行卡转出 80 元，传 `direction: "out", amount: "80.00", currency: "CNY"`。创建新流水不需要持仓版本。
 - `ledger_edit_account_cash_flow`：提供 `account_id`、新的 `request_id`、目标 `record_id`、**该条记录**的 `expected_version`、`currency`、`reason`，以及要改的字段。改金额时同时给方向；只改备注时只给 `note`。原始导入行、总资产及没有修改的渠道继续保留。版本冲突应重新读取并核对。

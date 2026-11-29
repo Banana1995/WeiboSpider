@@ -85,6 +85,7 @@ type OpeningPosition struct {
 }
 
 type StockJournal struct {
+	DefaultChannel   string            `json:"default_channel,omitempty"`
 	Version          string            `json:"version"`
 	Openings         []OpeningPosition `json:"openings"`
 	Cash             *CashAnchor       `json:"cash,omitempty"`

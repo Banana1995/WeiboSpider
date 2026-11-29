@@ -74,6 +74,9 @@ func mcpInstrumentSchema() mcpSchema {
 }
 
 func registerLedgerTools(server *mcp.Server, s MCPService, logger *slog.Logger) {
+	addLedgerTool(server, logger, brokerChannelTool, "用户确认本投资账户只有一个券商渠道时，原子补记有效证券流水和期初股数中缺失的渠道，设为以后未填券商渠道的默认值。用账户当前持仓版本；如已有其他券商则拒绝，不会合并。", mcpWriteSchema(brokerChannelTool), false, false, func(ctx context.Context, in MCPBrokerChannelInput) (MCPStockWriteResult, error) {
+		return s.Write(ctx, brokerChannelTool, in)
+	})
 	addLedgerTool(server, logger, brokerAccountTool, "只新建投资账本账户；名称、本位币及开始日期须确认。可在同一事务导入完整、按实际日期排序的券商历史（通过日及之前到账的分红以该清单为准）。每行保留独立来源，普通买卖核对金额，LOF 申购保留实际扣款；失败整体回滚。超时以同一 request_id 和相同参数重试。", brokerAccountSchema(), false, true, s.createBrokerAccount)
 	addLedgerTool(server, logger, flowListTool, "查询账户转入/转出，flow为带符号的账户币种金额，正为转入。可按日期、状态分页或按record_id精确读取，version是该条记录版本。", mcpObject(mcpSchema{
 		"account_id": mcpID("准确账户ID"), "record_id": mcpID("精确查找的账户流水，返回最近变更原因"), "from": mcpDate("起日"), "to": mcpDate("止日"), "status": mcpEnum("active", "voided", "all"), "limit": mcpLimit(), "cursor": mcpString("上一页next_cursor", 1024), "include_summary": mcpSchema{"type": "boolean", "description": "同时读取全账户在该日期区间的有效净流入和收益，不是当页合计"},

@@ -351,6 +351,10 @@ func reconcileStockDividends(ctx context.Context, tx *sql.Tx, st *stockState, to
 				}
 			}
 			next := StockEntry{ID: entryID, InstrumentID: id, Kind: "dividend", Date: event.ExDate, Quantity: position.quantity, Price: event.PerShare, Amount: amount, FX: rate, Event: &event, Cycle: position.cycle, SettlementFX: fx, Note: "自动分红 · 公告金额"}
+			// Keep automatic payouts on the configured broker only when the entitlement is entirely there.
+			if ch := st.journal.DefaultChannel; ch != "" && position.channels[ch] == position.quantity {
+				next.Channel = ch
+			}
 			var old *StockEntry
 			if n >= 0 {
 				previous := st.entries[n]

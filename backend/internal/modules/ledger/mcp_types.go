@@ -195,6 +195,12 @@ func (i MCPInstrumentSelector) valid() bool {
 func normalizeMCPWrite(tool string, input any) (mcpStockIntent, error) {
 	in := mcpStockIntent{SchemaVersion: 1, Tool: tool}
 	switch v := input.(type) {
+	case MCPBrokerChannelInput:
+		ch, ok := mcpChannel(v.Channel)
+		if tool != brokerChannelTool || !ok || ch == "" || !mcpText(v.Reason, 512, true) {
+			return in, mcpInvalid("channel", "reason")
+		}
+		in.Write, in.Action, in.Value.Channel, in.Reason = v.MCPWriteFields, brokerChannelAction, ch, strings.TrimSpace(v.Reason)
 	case MCPTradeInput:
 		if tool != "ledger_record_trade" || v.Side != "buy" && v.Side != "sell" {
 			return in, mcpInvalid("side")
@@ -375,6 +381,9 @@ func normalizeMCPWrite(tool string, input any) (mcpStockIntent, error) {
 			}
 			in.Openings[n].Channel = channel
 		}
+		return in, nil
+	}
+	if in.Action == brokerChannelAction {
 		return in, nil
 	}
 	if in.Balances != nil {

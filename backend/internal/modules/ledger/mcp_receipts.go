@@ -75,6 +75,10 @@ func readMCPReceipt(ctx context.Context, tx *sql.Tx, account, requestID, expecte
 		if out.Entry != nil || out.CashAnchorAfter == nil || out.Cash.After.String() != in.Value.Amount || out.BusinessDate != in.ObservedDate || out.Cash.Currency != in.Value.Currency || out.CashAnchorAfter.Amount != out.Cash.After || out.CashAnchorAfter.Date != out.BusinessDate {
 			return out, true, ErrCorrupt
 		}
+	} else if in.Action == brokerChannelAction {
+		if out.Entry != nil || len(out.PositionsChanged) != 0 || out.CashEffectReason != "channel_only" || out.Cash.Delta != 0 || !slices.Equal(out.CashBalancesBefore, out.CashBalancesAfter) || !reflect.DeepEqual(out.CashAnchorBefore, out.CashAnchorAfter) {
+			return out, true, ErrCorrupt
+		}
 	} else if in.Action == "openings" {
 		if out.Entry != nil || len(in.Openings) == 0 || len(out.PositionsChanged) == 0 {
 			return out, true, ErrCorrupt
@@ -141,7 +145,7 @@ func readMCPReceipt(ctx context.Context, tx *sql.Tx, account, requestID, expecte
 		}
 	}
 	if out.RelatedChanges.Count < len(out.RelatedChanges.EntryIDs) || len(out.RelatedChanges.EntryIDs) > 100 || out.RelatedChanges.Truncated != (out.RelatedChanges.Count > len(out.RelatedChanges.EntryIDs)) ||
-		!slices.Contains([]string{"no_anchor", "covered_by_anchor", "settled", "opening_completion", "balance_reset", "recalculated", "opening_basis"}, out.CashEffectReason) {
+		!slices.Contains([]string{"no_anchor", "covered_by_anchor", "settled", "opening_completion", "balance_reset", "recalculated", "opening_basis", "channel_only"}, out.CashEffectReason) {
 		return out, true, ErrCorrupt
 	}
 	var proof, stamp, action, metadata string
@@ -169,6 +173,8 @@ func validMCPIntent(in mcpStockIntent) bool {
 	v := in.Value
 	var args any
 	switch in.Tool {
+	case brokerChannelTool:
+		args = MCPBrokerChannelInput{in.Write, v.Channel, in.Reason}
 	case "ledger_record_trade":
 		args = MCPTradeInput{MCPWriteFields: in.Write, Instrument: in.Instrument, Channel: v.Channel, Side: v.Kind, Mode: in.Mode,
 			Date: v.Date, Quantity: v.Quantity, Price: v.Price, Fee: v.Fee, Currency: v.Currency, FX: v.FX, Note: v.Note}

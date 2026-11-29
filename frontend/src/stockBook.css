@@ -202,6 +202,14 @@
 .stock-grid-line small {
   overflow-wrap: anywhere;
 }
+.stock-row-lifetime {
+  color: var(--lp-muted);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.stock-row-lifetime b {
+  font-weight: 600;
+}
 .stock-grid-line .stock-value-currency,
 .stock-metrics .stock-value-currency {
   font-size: 11px;

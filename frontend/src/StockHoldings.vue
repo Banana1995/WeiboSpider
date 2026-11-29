@@ -527,7 +527,23 @@ defineExpose({ load });
               ><strong>{{ signed(row.metrics.profit) }}</strong
               ><small :class="stockTone(row.metrics.profit_rate)">{{
                 percent(row.metrics.profit_rate)
-              }}</small></span
+              }}</small>
+              <small
+                v-if="row.metrics.total_profit !== null"
+                class="stock-row-lifetime"
+                >累计
+                <b :class="stockTone(row.metrics.total_profit)">{{
+                  signed(row.metrics.total_profit)
+                }}</b>
+                {{ row.instrument.currency
+                }}<template v-if="row.metrics.total_rate !== null">
+                  ·
+                  <b :class="stockTone(row.metrics.total_rate)">{{
+                    row.metrics.total_rate
+                  }}</b
+                  >%</template
+                ></small
+              ></span
             ><span class="stock-chevron" aria-hidden="true">›</span>
           </button>
         </div>

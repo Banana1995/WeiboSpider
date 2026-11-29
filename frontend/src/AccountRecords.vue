@@ -14,7 +14,11 @@ import { useLedgerRead } from "./useLedgerRead";
 import { useLedgerWorkspace } from "./useLedgerWorkspace";
 
 const props = defineProps<{ account: Account; refreshKey: number }>();
-const emit = defineEmits<{ edit: [id: string]; detail: [id: string] }>();
+const emit = defineEmits<{
+  edit: [id: string];
+  detail: [id: string];
+  create: [];
+}>();
 const { navigationLocked: locked } = useLedgerWorkspace();
 const pageSize = 10;
 const rows = reactive(useLedgerRead<AccountRecordPage>());
@@ -253,6 +257,15 @@ onBeforeUnmount(() => {
         role="status"
         aria-label="正在读取账户记录"
       />
+      <button
+        type="button"
+        class="lp-record-add"
+        data-test="records-add"
+        :disabled="locked"
+        @click.prevent.stop="emit('create')"
+      >
+        ＋ 新增记录
+      </button>
     </summary>
     <div class="lp-record-filterbar">
       <form class="lp-record-filters" @submit.prevent="filter">
@@ -372,7 +385,10 @@ onBeforeUnmount(() => {
     </table>
     <div v-else-if="!rows.loading && !rows.error" class="lp-empty">
       <h3>没有符合条件的记录</h3>
-      <p>从上方“记一笔”开始，或调整记录日期、显示已作废记录。</p>
+      <p>
+        点“＋
+        新增记录”或上方的“记一笔”开始，也可以调整记录日期、显示已作废记录。
+      </p>
     </div>
     <footer v-if="rows.data && !rows.error" class="lp-table-footer">
       <div class="lp-pagination">

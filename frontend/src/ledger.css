@@ -723,6 +723,12 @@ html.lp-tab-grabbing * {
   vertical-align: middle;
   margin-left: 2px;
 }
+.ledger-page .lp-record-summary > .lp-record-add {
+  margin-left: auto;
+  flex-shrink: 0;
+  padding: 5px 12px;
+  font-size: 13px;
+}
 .ledger-page .lp-records[open] > .lp-record-summary {
   border-bottom: 1px solid var(--lp-rule);
 }

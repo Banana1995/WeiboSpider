@@ -82,8 +82,15 @@ it("defers the first records read until expanded and preserves exact money colum
   ).toBe(false);
   expect(calls).toHaveLength(0);
   expect(
-    wrapper.get(".lp-record-summary").findAll("button, input, select"),
+    wrapper.get(".lp-record-summary").findAll("input, select"),
   ).toHaveLength(0);
+  // The heading carries only the new-record action; it must not toggle by itself.
+  expect(
+    wrapper
+      .get(".lp-record-summary")
+      .findAll("button")
+      .map((button) => button.text()),
+  ).toEqual(["＋ 新增记录"]);
   await wrapper.get(".lp-record-summary").trigger("click");
   await wrapper.get("details.lp-records").trigger("toggle");
   await flushPromises();
@@ -97,6 +104,13 @@ it("defers the first records read until expanded and preserves exact money colum
   expect(wrapper.text()).not.toContain("9007199254740993");
   expect(wrapper.find("pre").exists()).toBe(false);
 });
+it("records a new entry from the section heading without expanding it", async () => {
+  await start(false);
+  await wrapper.get('[data-test="records-add"]').trigger("click");
+  expect(wrapper.emitted("create")).toHaveLength(1);
+  expect(calls).toHaveLength(0);
+});
+
 it("keeps the fold state through refresh but closes and clears it for a new account", async () => {
   await start();
   await wrapper.setProps({ refreshKey: 1 });

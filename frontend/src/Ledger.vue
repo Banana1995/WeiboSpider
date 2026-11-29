@@ -531,6 +531,7 @@ onBeforeUnmount(() => {
           ref="records"
           :account="account"
           :refresh-key="refreshKey"
+          @create="openRecord('create')"
           @edit="openRecord('edit', $event)"
           @detail="openRecord('detail', $event)"
         />

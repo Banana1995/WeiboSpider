@@ -711,7 +711,10 @@ it("separates manager estimate provenance and earlier boundaries from unchanged 
     "基于 2020-02-01 明确总资产加后续净转入推算",
   );
   expect(sample("2020-03-01").note).not.toContain("90071992547509.03");
-  expect(wrapper.get(".lp-reference").text()).not.toContain("TWR");
+  // Estimated assets keep their per-point provenance, not a standing banner.
+  const reference = () => wrapper.find(".lp-income .lp-reference");
+  const referenceText = () => (reference().exists() ? reference().text() : "");
+  expect(referenceText()).not.toContain("最近明确总资产加后续净转入推算");
 
   await wrapper
     .findAll("button")
@@ -726,10 +729,8 @@ it("separates manager estimate provenance and earlier boundaries from unchanged 
   expect(sample("2020-03-01").note).toContain("累计净流入 100.00 CNY");
   expect(sample("2020-03-01").note).not.toContain("sample-1");
   expect(sample("2020-03-01").note).not.toContain("未增加资金流");
-  expect(wrapper.get(".lp-reference").text()).not.toContain("TWR");
-  expect(wrapper.get(".lp-reference").text()).toContain(
-    "最近明确总资产加后续净转入推算",
-  );
+  expect(referenceText()).not.toContain("TWR");
+  expect(wrapper.text()).not.toContain("最近明确总资产加后续净转入推算");
   expect(sample("2021-09-01").note).toContain("TWR 包含较早的估算边界");
   expect(sample("2021-09-01").note).not.toContain("沿用 2021-05-02");
   expect(sample("2021-09-01").note).not.toContain("TWR 估算资产");

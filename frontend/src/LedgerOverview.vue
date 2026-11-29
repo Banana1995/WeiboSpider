@@ -184,8 +184,6 @@ const benchmarkErrors = computed(() =>
     })),
 );
 const warningLabels: Record<string, string> = {
-  carried_assets_unchanged:
-    "部分资产按最近明确总资产加后续净转入推算，仅供参考。",
   twr_estimated_assets: returnWarnings.twr_estimated_assets!,
   sampled_valuation_not_daily_close:
     "自动估值是保存时的参考报价，不保证为当天收盘价。",
@@ -198,7 +196,10 @@ const warnings = computed(() => [
       .map((m) => returnReasons[m!.reason] ?? "当前指标暂不可计算"),
     ...(result.value?.warnings ?? [])
       .filter(
-        (w) => w !== "twr_estimated_assets" && w !== "portfolio_carried_assets",
+        (w) =>
+          w !== "twr_estimated_assets" &&
+          w !== "portfolio_carried_assets" &&
+          w !== "carried_assets_unchanged",
       )
       .map((w) => warningLabels[w] ?? "当前结果仅供参考"),
   ]),

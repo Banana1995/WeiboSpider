@@ -1064,7 +1064,7 @@
 .stock-closed-flow-columns,
 .stock-closed-flow {
   display: grid;
-  grid-template-columns: 76px 104px minmax(0, 1fr) 92px minmax(96px, auto);
+  grid-template-columns: 68px 104px minmax(0, 1fr) 92px minmax(96px, auto);
   gap: 14px;
   align-items: center;
   padding: 11px 18px;
@@ -1082,6 +1082,18 @@
   border-top: 1px solid var(--lp-rule);
   font-size: 0.8125rem;
 }
+.stock-closed-flow.stock-trade-buy {
+  --stock-entry-color: var(--stock-buy);
+  --stock-entry-tint: var(--stock-buy-tint);
+}
+.stock-closed-flow.stock-trade-sell {
+  --stock-entry-color: var(--stock-sell);
+  --stock-entry-tint: var(--stock-sell-tint);
+}
+.stock-closed-flow.stock-trade-dividend {
+  --stock-entry-color: var(--stock-dividend);
+  --stock-entry-tint: var(--stock-dividend-tint);
+}
 .stock-closed-flow:hover {
   background: var(--lp-hover);
 }
@@ -1089,12 +1101,13 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 62px;
-  height: 24px;
-  border-radius: 5px;
+  width: 68px;
+  height: 28px;
+  padding: 0 8px;
+  border-radius: 4px;
   color: var(--stock-entry-color);
   background: var(--stock-entry-tint);
-  font-size: 0.75rem;
+  font-size: 0.875rem;
   font-weight: 650;
   white-space: nowrap;
 }
@@ -1173,11 +1186,11 @@
     display: none;
   }
   .stock-closed-flow {
-    grid-template-columns: 62px minmax(0, 1fr) auto;
+    grid-template-columns: 68px minmax(0, 1fr) auto;
     grid-template-areas:
       "badge date amount"
       "badge detail fee";
-    gap: 2px 10px;
+    gap: 2px 12px;
     padding: 11px 14px;
   }
   .stock-closed-flow-columns {

@@ -61,11 +61,17 @@ const accountCurrencyName = computed(
   () => ({ CNY: "人民币", HKD: "港币", USD: "美元" })[props.account.currency],
 );
 const rows = computed(() => {
+  // A fully sold round is shown in the closed list below, not as a 0-share
+  // holding. Zero rows without a closed round stay visible so unfinished
+  // history is not silently hidden.
+  const closed = new Set(
+    (read.data?.closed ?? []).map((row) => row.instrument.id),
+  );
   const list =
     read.data?.items.filter(
       (row) =>
-        filter.value === "all" ||
-        (filter.value === "open" && /[1-9]/.test(row.quantity)),
+        /[1-9]/.test(row.quantity) ||
+        (filter.value === "all" && !closed.has(row.instrument.id)),
     ) ?? [];
   const key = sortKey.value;
   if (!key) return list;

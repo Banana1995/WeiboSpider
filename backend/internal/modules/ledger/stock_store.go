@@ -704,6 +704,172 @@ type ClosedItem struct {
 	StockEntry
 }
 
+// autoRound accumulates the open round of recorded trades so that a round the
+// user closed by selling everything can be projected without storing anything.
+type autoRound struct {
+	opened     string
+	quantity   Quantity
+	bought     Quantity
+	sells      Money
+	expenses   Money
+	fees       Money
+	dividends  Money
+	taxes      Money
+	flows      []StockClosedFlow
+	lastSeq    int64
+	channels   map[string]bool
+	hasOpening bool
+}
+
+func (r *autoRound) flow(e StockEntry) {
+	r.flows = append(r.flows, StockClosedFlow{Kind: e.Kind, Date: e.Date, Price: e.Price, Quantity: e.Quantity, Fee: e.Fee, Amount: e.Amount, FX: e.FX, Note: e.Note})
+	r.lastSeq = e.Sequence
+	if e.Channel != "" {
+		r.channels[e.Channel] = true
+	}
+}
+
+// derivedClosedRounds projects rounds that recorded trades already closed. The
+// projection is recomputed on every read, so correcting or voiding an entry
+// changes or removes it immediately. Rounds that start from an opening
+// quantity are skipped: their cost is unknown, so their profit cannot be
+// stated without inventing it.
+func derivedClosedRounds(j StockJournal, entries []StockEntry, today string, instruments map[string]Instrument) ([]ClosedItem, error) {
+	out := []ClosedItem{}
+	opening := map[string]Quantity{}
+	for _, o := range j.Openings {
+		opening[o.InstrumentID] += o.Quantity
+	}
+	rounds := map[string]*autoRound{}
+	for id, quantity := range opening {
+		if quantity > 0 {
+			rounds[id] = &autoRound{quantity: quantity, hasOpening: true, channels: map[string]bool{}}
+		}
+	}
+	ordered := slices.Clone(entries)
+	slices.SortFunc(ordered, entryLess)
+	for _, e := range ordered {
+		if e.Voided || e.Date > today || e.Kind == "closed" {
+			continue
+		}
+		r := rounds[e.InstrumentID]
+		if r == nil {
+			r = &autoRound{channels: map[string]bool{}}
+			rounds[e.InstrumentID] = r
+		}
+		var err error
+		switch e.Kind {
+		case "buy":
+			if r.quantity == 0 {
+				*r = autoRound{opened: e.Date, channels: map[string]bool{}}
+			}
+			if r.quantity, err = addQuantity(r.quantity, e.Quantity); err != nil {
+				return nil, err
+			}
+			if r.bought, err = addQuantity(r.bought, e.Quantity); err != nil {
+				return nil, err
+			}
+			if r.expenses, err = AddMoney(r.expenses, e.Amount); err != nil {
+				return nil, err
+			}
+			if r.fees, err = AddMoney(r.fees, e.Fee); err != nil {
+				return nil, err
+			}
+			r.flow(e)
+		case "sell":
+			if e.Quantity > r.quantity {
+				return nil, ErrCorrupt
+			}
+			r.quantity -= e.Quantity
+			if r.sells, err = AddMoney(r.sells, e.Amount); err != nil {
+				return nil, err
+			}
+			if r.fees, err = AddMoney(r.fees, e.Fee); err != nil {
+				return nil, err
+			}
+			r.flow(e)
+			if r.quantity > 0 {
+				continue
+			}
+			item, ok, err := r.closedItem(e, instruments[e.InstrumentID])
+			if err != nil {
+				return nil, err
+			}
+			if ok {
+				out = append(out, item)
+			}
+			*r = autoRound{channels: map[string]bool{}}
+		case "dividend":
+			if r.quantity == 0 {
+				continue
+			}
+			if r.dividends, err = AddMoney(r.dividends, e.Amount); err != nil {
+				return nil, err
+			}
+			r.flow(e)
+		case "tax":
+			if r.quantity == 0 {
+				continue
+			}
+			if r.taxes, err = AddMoney(r.taxes, e.Amount); err != nil {
+				return nil, err
+			}
+			r.flow(e)
+		}
+	}
+	return out, nil
+}
+
+func (r *autoRound) closedItem(last StockEntry, inst Instrument) (ClosedItem, bool, error) {
+	if r.opened == "" || r.hasOpening || r.bought <= 0 {
+		return ClosedItem{}, false, nil
+	}
+	income, err := AddMoney(r.sells, r.dividends)
+	if err != nil {
+		return ClosedItem{}, false, err
+	}
+	profit, err := SubMoney(income, r.expenses)
+	if err != nil {
+		return ClosedItem{}, false, err
+	}
+	if profit, err = SubMoney(profit, r.taxes); err != nil {
+		return ClosedItem{}, false, err
+	}
+	closed := &StockClosed{
+		OpenedOn: r.opened, ClosedOn: last.Date, Quantity: r.bought,
+		Income: income, Expense: r.expenses, Fees: r.fees, Profit: profit,
+		HoldingDays: stockDays(r.opened, last.Date), Currency: inst.Currency,
+		Flows: r.flows, Source: "交易流水自动汇总",
+	}
+	if rate := stockPercent(profit, r.expenses); rate != nil {
+		closed.ProfitRate = *rate
+	}
+	channel := ""
+	if len(r.channels) == 1 {
+		for name := range r.channels {
+			channel = name
+		}
+	}
+	entry := StockEntry{
+		ID: "auto-" + last.InstrumentID + "-" + last.Date + "-" + strconv.FormatInt(last.Sequence, 10),
+		Version: "1", Sequence: last.Sequence, InstrumentID: last.InstrumentID,
+		Kind: "closed", Date: last.Date, Channel: channel, Closed: closed,
+	}
+	return ClosedItem{instrumentJSON{inst.ID, inst.Market, inst.Code, inst.Name, inst.Currency}, entry}, true, nil
+}
+
+func stockDays(from, to string) int {
+	start, err := time.Parse(time.DateOnly, from)
+	if err != nil {
+		return 0
+	}
+	end, err := time.Parse(time.DateOnly, to)
+	if err != nil || end.Before(start) {
+		return 0
+	}
+	return int(end.Sub(start).Hours() / 24)
+}
+
 type StockBook struct {
 	RefreshMisses  int          `json:"refresh_misses,omitempty"`
 	AccountID      string       `json:"account_id"`
@@ -765,6 +931,18 @@ func (h Handler) pricedStockBook(ctx context.Context, id string, refresh bool) (
 			continue
 		}
 		out.Closed = append(out.Closed, ClosedItem{instrumentJSON{i.ID, i.Market, i.Code, i.Name, i.Currency}, e})
+	}
+	auto, err := derivedClosedRounds(st.journal, st.entries, today, st.instruments)
+	if err != nil {
+		return out, err
+	}
+	for _, item := range auto {
+		if slices.ContainsFunc(out.Closed, func(c ClosedItem) bool {
+			return c.Instrument.ID == item.Instrument.ID && c.Closed.ClosedOn == item.Closed.ClosedOn
+		}) {
+			continue
+		}
+		out.Closed = append(out.Closed, item)
 	}
 	slices.SortFunc(out.Closed, func(a, b ClosedItem) int {
 		if a.Closed.ClosedOn != b.Closed.ClosedOn {

@@ -406,3 +406,64 @@ it("lists recorded closed rounds under 已清仓 without mixing them into curren
   expect(dialog.text()).toContain("HKD");
   expect(dialog.text()).toContain("红利税");
 });
+
+it("lists a fully sold round under closed instead of a zero-share holding", async () => {
+  const zero: StockItem = {
+    ...foreign(),
+    instrument: {
+      ...foreign().instrument,
+      id: "zero",
+      code: "600519",
+      name: "合成茅台",
+    },
+    quantity: "0.000000",
+    market_value: "0.00",
+    account_market_value: "0.00",
+    price: null,
+    quote: null,
+    quote_status: "closed",
+    fx: null,
+  };
+  const closed: ClosedItem = {
+    id: "auto-zero-1",
+    instrument_id: "zero",
+    version: "1",
+    sequence: "9",
+    kind: "closed",
+    date: "2026-11-27",
+    quantity: "0.000000",
+    price: "0.000000",
+    fee: "0.00",
+    amount: "0.00",
+    fx: "1.00000000",
+    note: "",
+    voided: false,
+    created_at: "",
+    updated_at: "",
+    instrument: { ...zero.instrument },
+    closed: {
+      opened_on: "2025-02-10",
+      closed_on: "2026-11-27",
+      quantity: "100.000000",
+      income: "150771.72",
+      expense: "143456.85",
+      fees: "116.43",
+      profit: "7314.87",
+      profit_rate: "5.10",
+      holding_days: 655,
+      currency: "CNY",
+      flows: [],
+    },
+  };
+  await start({ ...book([foreign(), zero]), closed: [closed] });
+  const all = wrapper
+    .findAll(".stock-filter button")
+    .find((b) => b.text() === "全部")!;
+  await all.trigger("click");
+  const names = wrapper
+    .findAll(".stock-row .stock-identity strong")
+    .map((el) => el.text());
+  expect(names).toContain("合成港币股");
+  expect(names).not.toContain("合成茅台");
+  expect(wrapper.get(".stock-closed-list").text()).toContain("合成茅台");
+});

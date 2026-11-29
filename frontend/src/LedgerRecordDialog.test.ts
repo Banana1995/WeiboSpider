@@ -219,6 +219,28 @@ it("re-adds a removed channel from its chip and keeps the typed total", async ()
   });
 });
 
+it("offers brokers known only from stock trades as channels", async () => {
+  const original = fetcher.getMockImplementation()!;
+  fetcher.mockImplementation(async (url: string, init: RequestInit = {}) =>
+    url.includes("/channels?")
+      ? response({ ...channelContext(url), names: ["华泰思惠"] })
+      : original(url, init),
+  );
+  await start("create");
+  expect(
+    wrapper.findAll(".lp-chip-group button").map((chip) => chip.text()),
+  ).toEqual(["华泰思惠"]);
+  await click("更新总资产");
+  expect(
+    wrapper.findAll(".lp-chip-group button").map((chip) => chip.text()),
+  ).toEqual(["华泰思惠"]);
+  await wrapper.findAll(".lp-chip-group button")[0]!.trigger("click");
+  expect(wrapper.findAll(".lp-channel-row")).toHaveLength(1);
+  expect(wrapper.find('input[aria-label="华泰思惠资产金额"]').exists()).toBe(
+    true,
+  );
+});
+
 it("lists every channel with its last amount, preserves zero and sums a new asset snapshot", async () => {
   withChannels();
   await start("create");

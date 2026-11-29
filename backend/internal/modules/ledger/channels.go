@@ -3,7 +3,10 @@ package ledger
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
+	"errors"
 	"net/http"
+	"slices"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -145,12 +148,15 @@ type AccountChannels struct {
 	SourceRecordID string         `json:"source_record_id"`
 	SourceDate     string         `json:"source_date"`
 	Items          []ChannelAsset `json:"items"`
+	// Channel names seen in the stock journal, offered for picking without
+	// claiming any amount for them.
+	Names []string `json:"names"`
 }
 
 // These are suggestions for the next entry, explicitly dated last observations.
 // Later cash flows or total-only observations do not fabricate channel balances.
 func (s *Store) AccountChannels(ctx context.Context, id, to string) (AccountChannels, error) {
-	result := AccountChannels{AccountID: id, AsOf: to, Items: []ChannelAsset{}}
+	result := AccountChannels{AccountID: id, AsOf: to, Items: []ChannelAsset{}, Names: []string{}}
 	if !validID(id) || !validDate(to) {
 		return result, ErrQuery
 	}
@@ -159,6 +165,7 @@ func (s *Store) AccountChannels(ctx context.Context, id, to string) (AccountChan
 		if err != nil {
 			return err
 		}
+		names := map[string]bool{}
 		rows, err := tx.QueryContext(ctx, accountRecordSelect+` WHERE account_id=? AND business_date<=? AND voided=0
 			ORDER BY business_date DESC,CAST(stable_sequence AS INTEGER) DESC`, id, to)
 		if err != nil {
@@ -181,6 +188,58 @@ func (s *Store) AccountChannels(ctx context.Context, id, to string) (AccountChan
 				break
 			}
 		}
+		if err := rows.Err(); err != nil {
+			return err
+		}
+		// Broker accounts already used by stock trades are real channels even
+		// before the user records a channel asset snapshot.
+		var journal string
+		err = tx.QueryRowContext(ctx, `SELECT payload FROM stock_journals WHERE account_id=?`, id).Scan(&journal)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return err
+		}
+		if journal != "" {
+			var j StockJournal
+			if json.Unmarshal([]byte(journal), &j) != nil {
+				return ErrCorrupt
+			}
+			if j.DefaultChannel != "" {
+				names[j.DefaultChannel] = true
+			}
+			for _, o := range j.Openings {
+				if o.Channel != "" {
+					names[o.Channel] = true
+				}
+			}
+			for _, c := range j.CashBalances {
+				if c.Channel != "" {
+					names[c.Channel] = true
+				}
+			}
+		}
+		entries, err := tx.QueryContext(ctx, `SELECT DISTINCT json_extract(payload,'$.channel') FROM stock_entries WHERE account_id=?`, id)
+		if err != nil {
+			return err
+		}
+		defer entries.Close()
+		for entries.Next() {
+			var name sql.NullString
+			if err := entries.Scan(&name); err != nil {
+				return err
+			}
+			if name.Valid && name.String != "" {
+				names[name.String] = true
+			}
+		}
+		if err := entries.Err(); err != nil {
+			return err
+		}
+		for name := range names {
+			if validChannelName(name) {
+				result.Names = append(result.Names, name)
+			}
+		}
+		slices.Sort(result.Names)
 		return rows.Err()
 	})
 	return result, err

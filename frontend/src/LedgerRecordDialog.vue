@@ -3,7 +3,11 @@ import LedgerDate from "./LedgerDate.vue";
 import { computed, reactive, ref, watch } from "vue";
 import LedgerDialog from "./LedgerDialog.vue";
 import LedgerChannelEditor from "./LedgerChannelEditor.vue";
-import { channelAssetsTotal, validChannelName } from "./ledgerChannels";
+import {
+  channelAssetsTotal,
+  maxAccountChannels,
+  validChannelName,
+} from "./ledgerChannels";
 import {
   decimal,
   errorText,
@@ -64,6 +68,7 @@ const channels = reactive(useLedgerRead<AccountChannels>());
 const channelNames = computed(() => [
   ...new Set([
     ...(channels.data?.items.map((item) => item.name) ?? []),
+    ...(channels.data?.names ?? []),
     ...channelAssets.value.map((item) => item.name).filter(Boolean),
     ...(read.data?.flow_channel ? [read.data.flow_channel] : []),
   ]),
@@ -208,7 +213,11 @@ async function loadChannels() {
           !validDay(result.source_date) ||
           result.source_date > to)) ||
       (result.items.length === 0 &&
-        (result.source_record_id !== "" || result.source_date !== ""))
+        (result.source_record_id !== "" || result.source_date !== "")) ||
+      (result.names !== undefined &&
+        (!Array.isArray(result.names) ||
+          result.names.length > maxAccountChannels ||
+          result.names.some((name) => !validChannelName(name))))
     )
       throw new LedgerError("invalid_response");
     return result;

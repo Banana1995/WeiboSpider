@@ -147,3 +147,18 @@ func TestChannelRecordsHTTPValidationHistoryAndAtomicRetry(t *testing.T) {
 		f.request(t, "GET", path, "", "", 400)
 	}
 }
+
+func TestAccountChannelsOffersChannelsKnownFromStockTrades(t *testing.T) {
+	s, _ := stockFixture(t)
+	buy := buyCommand("buy", "0", "2026-01-02", 10, 10)
+	buy.Security = stockSecurity(CNY)
+	buy.Entry.Channel = "华泰思惠"
+	stockWrite(t, s, "buy", buy)
+	stockWrite(t, s, "cash", StockCommand{Action: "cash", ExpectedVersion: "1", CashBalances: []CashBalanceInput{cashInput("华泰思惠", CNY, 100)}})
+	got, err := s.AccountChannels(t.Context(), "a", "2026-09-06")
+	require.NoError(t, err)
+	// The broker is offered for picking before any channel asset snapshot exists.
+	require.Equal(t, []string{"华泰思惠"}, got.Names)
+	require.Empty(t, got.Items)
+	require.Empty(t, got.SourceDate)
+}

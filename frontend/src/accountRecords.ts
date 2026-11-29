@@ -28,6 +28,7 @@ export interface AccountChannels {
   source_record_id: string;
   source_date: string;
   items: ChannelAsset[];
+  names?: string[];
 }
 export interface AccountRecordSource {
   id: string;

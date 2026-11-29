@@ -132,6 +132,18 @@ func fmtUnits(value string) string {
 	return whole
 }
 
+// Cash amounts keep the two currency decimals even when they end in zero.
+func fmtMoney(value string) string {
+	whole, fraction, _ := strings.Cut(value, ".")
+	if whole == "" {
+		whole = "0"
+	}
+	for n := len(whole) - 3; n > 0; n -= 3 {
+		whole = whole[:n] + "," + whole[n:]
+	}
+	return whole + "." + (fraction + "00")[:2]
+}
+
 // The record start already shows the date, so the note names the security and
 // the actual transaction: quantity, displayed unit price or cash amount.
 func (r statementRow) readableNote(name string, quantity Quantity) string {
@@ -142,9 +154,9 @@ func (r statementRow) readableNote(name string, quantity Quantity) string {
 	}
 	switch r.Kind {
 	case "dividend":
-		return name + "分红 " + fmtUnits(amount.String()) + " " + string(r.Currency)
+		return name + "分红 " + fmtMoney(amount.String()) + " " + string(r.Currency)
 	case "tax":
-		return name + "红利税 " + fmtUnits(amount.String()) + " " + string(r.Currency)
+		return name + "红利税 " + fmtMoney(amount.String()) + " " + string(r.Currency)
 	}
 	action := map[string]string{"buy": "买入", "sell": "卖出", "subscribe": "申购"}[r.Kind]
 	unit := "股"
@@ -155,7 +167,7 @@ func (r statementRow) readableNote(name string, quantity Quantity) string {
 	// amount the broker took. Never present an unscaled figure as a unit price.
 	price, err := ParsePrice(r.Price)
 	if err != nil || r.Kind == "subscribe" || price <= 0 {
-		return action + name + " " + fmtUnits(quantity.String()) + " " + unit + "，实际扣款 " + fmtUnits(amount.String()) + " " + string(r.Currency)
+		return action + name + " " + fmtUnits(quantity.String()) + " " + unit + "，实际扣款 " + fmtMoney(amount.String()) + " " + string(r.Currency)
 	}
 	return action + name + " " + fmtUnits(quantity.String()) + " " + unit + "，成交单价 " + fmtUnits(price.String()) + " " + string(r.Currency)
 }

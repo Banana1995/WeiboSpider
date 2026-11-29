@@ -35,6 +35,7 @@ func TestInitialStatementThroughMCP(t *testing.T) {
 	}
 	require.Equal(t, names[book.Entries[0].InstrumentID]+"分红 10.01 CNY", book.Entries[0].Note)
 	require.Equal(t, "申购"+names[book.Entries[4].InstrumentID]+" 50 份，实际扣款 107.16 CNY", book.Entries[4].Note)
+	require.Equal(t, "云铝股份分红 709.60 CNY", (statementRow{Instrument: MCPInstrumentSelector{"SZ", "000807"}, Currency: CNY, Kind: "dividend", Amount: "709.6"}).readableNote("云铝股份", 0))
 	require.Equal(t, "买入"+names[book.Entries[1].InstrumentID]+" 100 股，成交单价 10 CNY", book.Entries[1].Note)
 	for _, r := range in.Statement.Rows {
 		var proof string

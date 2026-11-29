@@ -1311,48 +1311,32 @@
   border-bottom: 1px solid var(--lp-rule);
 }
 .stock-channel-heading,
-.stock-channel-detail-head,
 .stock-channel-balances {
   display: flex;
   flex-wrap: wrap;
   align-items: baseline;
   gap: 4px 16px;
 }
-.stock-channel-heading,
-.stock-channel-detail-head {
+.stock-channel-heading {
   justify-content: space-between;
   padding-block: 6px 10px;
 }
-.ledger-page .stock-channel-heading h3,
-.ledger-page .stock-channel-detail-head h4 {
+.ledger-page .stock-channel-heading h3 {
   margin: 0;
   font-size: 0.9375rem;
 }
-.ledger-page .stock-channel-detail-head h4 {
-  font-size: 0.8125rem;
-}
 .stock-channel-summary small,
+.stock-channel-dialog small,
 .stock-channel-empty {
   color: var(--lp-muted);
   font-size: 0.75rem;
 }
-.stock-channel-summary .stock-grid-line strong {
+.stock-channel-summary .stock-grid-line strong,
+.stock-channel-holding strong {
   overflow-wrap: anywhere;
 }
-.ledger-page .stock-channel-row[aria-expanded="true"] {
-  background: var(--lp-hover);
-}
-.stock-channel-row .stock-chevron {
-  display: inline-flex;
-  align-items: center;
-  justify-content: end;
-}
-.stock-channel-detail {
-  margin: 0 0 10px 13px;
-  padding: 8px 13px 0;
-  border-left: 2px solid var(--lp-rule);
-}
 .stock-channel-balances {
+  margin-bottom: 14px;
   font-size: 0.8125rem;
   font-variant-numeric: tabular-nums;
 }
@@ -1365,10 +1349,6 @@
   .ledger-page .stock-channel-holding {
     grid-template-columns: minmax(140px, 1.3fr) repeat(4, minmax(0, 1fr));
   }
-  .stock-channel-detail-labels {
-    background: transparent;
-    padding-block: 6px;
-  }
   .stock-channel-field {
     position: absolute;
     width: 1px;
@@ -1379,10 +1359,6 @@
   }
 }
 @media (max-width: 700px) {
-  .stock-channel-detail {
-    margin-left: 0;
-    padding-right: 0;
-  }
   .stock-channel-row .stock-identity {
     align-items: baseline;
     flex-direction: row;

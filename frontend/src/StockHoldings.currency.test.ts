@@ -135,10 +135,11 @@ it("opens a cash-only broker and keeps native balances visible even without a co
   expect(rows[0]!.text()).not.toContain("—");
   expect(rows[1]!.text()).toContain("—");
   await rows[1]!.trigger("click");
-  const region = wrapper.get('[aria-label="券商甲持仓明细"]');
-  expect(region.text()).toContain("该渠道暂无持仓");
-  expect(region.text()).toMatch(/100\.01\s*HKD/);
-  expect(region.text()).toContain("汇率暂缺");
+  const dialog = wrapper.get("dialog[open]");
+  expect(dialog.get("h2").text()).toBe("券商甲 · 持仓明细");
+  expect(dialog.text()).toContain("该渠道暂无持仓");
+  expect(dialog.text()).toMatch(/100\.01\s*HKD/);
+  expect(dialog.text()).toContain("汇率暂缺");
   expect(wrapper.get(".stock-cash").text()).toMatch(/110\.10\s*HKD/);
 });
 
@@ -192,25 +193,34 @@ it("drills into only the selected broker's shares, native values and cost in a s
       },
     ],
   });
-  const [a, b] = wrapper.findAll(".stock-channel-row");
+  await wrapper.get(".stock-toggle").trigger("click");
+  const summary = wrapper.get(".stock-channel-summary");
+  const [a, b] = summary.findAll<HTMLButtonElement>(".stock-channel-row");
   expect(a!.text()).toContain("704.00");
   expect(a!.text()).toContain("-8.50");
+  a!.element.focus();
   await a!.trigger("click");
-  const detail = wrapper.get('[aria-label="甲持仓明细"]');
+  const detail = wrapper.get("dialog[open]");
+  expect(detail.get("h2").text()).toBe("甲 · 持仓明细");
+  expect(summary.text()).not.toContain("2 股");
   expect(detail.text()).toContain("2 股");
   expect(detail.text()).toContain("125");
   expect(detail.text()).toMatch(/-10\.00\s*HKD/);
   expect(detail.text()).toContain("≈ 204.00 CNY");
   expect(detail.text()).not.toContain(cn.instrument.name);
+  await detail.get('[aria-label="关闭弹窗"]').trigger("click");
+  await flushPromises();
+  expect(wrapper.find("dialog").exists()).toBe(false);
+  expect(document.activeElement).toBe(a!.element);
   await b!.trigger("click");
-  expect(a!.attributes("aria-expanded")).toBe("false");
-  const other = wrapper.get('[aria-label="乙持仓明细"]');
+  const other = wrapper.get("dialog[open]");
+  expect(other.get("h2").text()).toBe("乙 · 持仓明细");
   expect(other.text()).toContain(cn.instrument.name);
   expect(other.text()).toContain("8 股");
   expect(other.text()).toContain("成本暂缺");
   expect(other.text()).toContain("未登记");
-  await b!.trigger("click");
-  expect(b!.attributes("aria-expanded")).toBe("false");
+  await other.trigger("cancel");
+  expect(wrapper.find("dialog").exists()).toBe(false);
   expect(fetcher).toHaveBeenCalledTimes(1);
 });
 it("shows native and account currency market values without duplicating domestic amounts", async () => {

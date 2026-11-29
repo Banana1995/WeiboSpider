@@ -141,7 +141,8 @@ func mcpWriteSchema(tool string) mcpSchema {
 		return mcpObject(p, append(required, "positions")...)
 	case "ledger_edit_entry":
 		p["entry_id"] = mcpField(mcpID("ledger_get_stock_book取得的准确流水ID"), "流水ID", "", "ledger", "调用ledger_get_stock_book定位准确流水，不能直接按最近一笔猜选。")
-		p["action"] = mcpField(mcpEnum("replace", "void"), "修改操作", "", "user", "需要完整更正这笔流水，还是将其作废？")
+		p["action"] = mcpField(mcpEnum("replace", "void", setNoteAction), "修改操作", "", "user", "只改备注用set_note，完整更正用replace，作废用void。")
+		p["note"] = mcpField(mcpString("set_note的新备注；显式空字符串表示清空，最多2000字节", 2000), "新备注", "", "user", "这条流水的备注要改成什么？")
 		p["reason"] = mcpField(mcpString("更正或作废原因，非空，最多512字节", 512), "修改原因", "", "user", "更正或作废这笔记录的原因是什么？")
 		p["reason"].(mcpSchema)["minLength"] = 1
 		p["reason"].(mcpSchema)["x-ledger-nonblank"] = true
@@ -156,8 +157,9 @@ func mcpWriteSchema(tool string) mcpSchema {
 		schema := mcpObject(p, append(required, "entry_id", "action", "reason")...)
 		schema["x-ledger-discriminator"] = "action"
 		schema["oneOf"] = []any{
-			mcpSchema{"properties": mcpSchema{"action": mcpSchema{"const": "replace"}}, "required": []string{"replacement"}},
-			mcpSchema{"properties": mcpSchema{"action": mcpSchema{"const": "void"}}, "not": mcpSchema{"required": []string{"replacement"}}},
+			mcpSchema{"properties": mcpSchema{"action": mcpSchema{"const": "replace"}}, "required": []string{"replacement"}, "not": mcpSchema{"required": []string{"note"}}},
+			mcpSchema{"properties": mcpSchema{"action": mcpSchema{"const": "void"}, "note": mcpSchema{"not": mcpSchema{}}}, "not": mcpSchema{"required": []string{"replacement"}}},
+			mcpSchema{"properties": mcpSchema{"action": mcpSchema{"const": setNoteAction}}, "required": []string{"note"}, "not": mcpSchema{"required": []string{"replacement"}}},
 		}
 		return schema
 	}
@@ -183,7 +185,7 @@ func mcpContractQuerySchema() mcpSchema {
 		"account_id": mcpID("可选准确账户ID，用于解释当前上下文；不提供则显示尚未确定的规则"),
 		"instrument": mcpInstrumentSchema(), "entry_id": mcpID("更正或作废的原流水ID"),
 		"date": mcpDate("拟记账日期，用于判断该交易是否已包含在现金余额中"), "mode": mcpEnum("trade", "complete_opening"),
-		"action": mcpEnum("replace", "void"), "replacement_kind": mcpEnum("buy", "sell", "dividend", "tax"),
+		"action": mcpEnum("replace", "void", setNoteAction), "replacement_kind": mcpEnum("buy", "sell", "dividend", "tax"),
 	}, "tool_name")
 }
 
@@ -292,8 +294,8 @@ func (q MCPContractQuery) valid() bool {
 	case "ledger_set_opening_positions":
 		return q.Instrument == nil && q.EntryID == "" && q.Date == "" && q.Mode == "" && q.Action == "" && q.ReplacementKind == ""
 	case "ledger_edit_entry":
-		return q.Instrument == nil && q.Mode == "" && (q.EntryID == "" || validID(q.EntryID)) && (q.Action == "" || q.Action == "replace" || q.Action == "void") &&
-			(q.ReplacementKind == "" || slices.Contains([]string{"buy", "sell", "dividend"}, q.ReplacementKind)) && (q.Action != "void" || q.Date == "" && q.ReplacementKind == "")
+		return q.Instrument == nil && q.Mode == "" && (q.EntryID == "" || validID(q.EntryID)) && slices.Contains([]string{"", "replace", "void", setNoteAction}, q.Action) &&
+			(q.ReplacementKind == "" || slices.Contains([]string{"buy", "sell", "dividend"}, q.ReplacementKind)) && ((q.Action != "void" && q.Action != setNoteAction) || q.Date == "" && q.ReplacementKind == "")
 	}
 	return false
 }
@@ -437,12 +439,15 @@ func (s MCPService) WriteContract(ctx context.Context, q MCPContractQuery) (MCPW
 	fxPath := "fx"
 	if q.ToolName == "ledger_edit_entry" {
 		fxPath = "replacement.fx"
-		status, reason := "undetermined", "先明确replace或void；replace完整提供replacement，void禁止该字段"
+		status, reason := "undetermined", "完整更正用replace并提供replacement；只改备注用set_note并提供note；作废用void"
 		switch q.Action {
 		case "replace":
 			status, reason = "required", "完整更正，必需金融字段不能省略"
 		case "void":
 			status, reason = "forbidden", "作废操作禁止replacement"
+		case setNoteAction:
+			status, reason = "forbidden", "只改原流水备注，不重填成交或结算数据"
+			out.ConditionalRequirements = append(out.ConditionalRequirements, MCPConditionalRequirement{"note", "required", "显式提供新备注，清空请传空字符串"})
 		default:
 			out.UnresolvedContext = append(out.UnresolvedContext, "action")
 		}
@@ -452,7 +457,7 @@ func (s MCPService) WriteContract(ctx context.Context, q MCPContractQuery) (MCPW
 		} else if q.ReplacementKind != "" && (q.ReplacementKind == "dividend") != (previous.Kind == "dividend") {
 			return out, mcpInvalid("replacement_kind")
 		}
-		if q.Action == "void" {
+		if q.Action == "void" || q.Action == setNoteAction {
 			return out, nil
 		}
 	}
@@ -569,6 +574,10 @@ func mcpContractExample(q MCPContractQuery) map[string]any {
 		}
 		if q.Action == "void" {
 			in["action"] = "void"
+			delete(in, "replacement")
+		}
+		if q.Action == setNoteAction {
+			in["action"], in["reason"], in["note"] = setNoteAction, "补充交易说明", "买入示例证券 100 股"
 			delete(in, "replacement")
 		}
 	}

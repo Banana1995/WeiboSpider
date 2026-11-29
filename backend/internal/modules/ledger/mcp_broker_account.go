@@ -79,7 +79,7 @@ func (r statementRow) stockInput() (*StockInput, error) {
 	if errors.Join(eq, ep, ef, ea) != nil {
 		return nil, ErrPrecision
 	}
-	e := &StockInput{Kind: r.Kind, Date: r.Date, Quantity: Quantity(mcpFixed(q, 6)), Price: Price(mcpFixed(p, 6)), Fee: Money(mcpFixed(f, 2)), Channel: c, Note: "券商流水 · " + strings.TrimSpace(r.Time+" "+r.SourceRef)}
+	e := &StockInput{Kind: r.Kind, Date: r.Date, Quantity: Quantity(mcpFixed(q, 6)), Price: Price(mcpFixed(p, 6)), Fee: Money(mcpFixed(f, 2)), Channel: c}
 	amount := Money(mcpFixed(a, 2))
 	switch r.Kind {
 	case "buy", "sell":
@@ -107,15 +107,44 @@ func (r statementRow) stockInput() (*StockInput, error) {
 		if e.Quantity != 0 || e.Fee != 0 || amount <= 0 || r.Kind == "tax" && e.Price != 0 {
 			return nil, ErrOperation
 		}
-		if e.Price != 0 {
-			e.Note += " · 券商显示价格 " + r.Price
-			e.Price = 0
-		}
+		// A broker's displayed price on a dividend is not its per-share payout.
+		// The original row, including that price, goes into the creation audit.
+		e.Price = 0
 		e.Amount = amount
 	default:
 		return nil, ErrOperation
 	}
 	return e, nil
+}
+
+// Called after validating the row and resolving the security's identity.
+func (r statementRow) readableNote(name string, quantity Quantity) string {
+	name = strings.ReplaceAll(name, "Ｂ", "B")
+	var action string
+	switch r.Kind {
+	case "dividend":
+		return name + "分红到账"
+	case "tax":
+		return name + "扣缴红利税"
+	case "sell":
+		action = "卖出"
+	case "subscribe":
+		action = "申购"
+	case "buy":
+		action = "买入"
+	}
+	unit := "股"
+	if listedFundName(r.Instrument.Market, r.Instrument.Code) != "" {
+		unit = "份"
+	}
+	whole, fraction, _ := strings.Cut(quantity.String(), ".")
+	for n := len(whole) - 3; n > 0; n -= 3 {
+		whole = whole[:n] + "," + whole[n:]
+	}
+	if fraction = strings.TrimRight(fraction, "0"); fraction != "" {
+		whole += "." + fraction
+	}
+	return action + name + " " + whole + " " + unit
 }
 
 func (s MCPService) createBrokerAccount(ctx context.Context, in brokerAccountInput) (brokerAccountResult, error) {
@@ -241,10 +270,11 @@ func (s MCPService) createBrokerAccount(ctx context.Context, in brokerAccountInp
 				securities[r.Instrument] = security
 			}
 			e.InstrumentID = security.ID
+			e.Note = r.readableNote(security.Name, e.Quantity)
 			if security.Currency == account.Currency {
 				e.FX = 100000000
 			}
-			cmd := StockCommand{Action: "create", ExpectedVersion: version, ID: "broker-row-" + receiptDigest(id+"/"+r.SourceRef), Entry: e}
+			cmd := StockCommand{Action: "create", ExpectedVersion: version, ID: "broker-row-" + receiptDigest(id+"/"+r.SourceRef), Entry: e, statementProof: &rows[n]}
 			if !seen {
 				cmd.Security = &security
 			}

@@ -9,6 +9,7 @@ import (
 )
 
 const mcpReceiptKind = "mcp_stock_command"
+const setNoteAction = "set_note"
 
 type MCPWriteFields struct {
 	RequestID       string `json:"request_id"`
@@ -79,6 +80,7 @@ type MCPEditInput struct {
 	Action      string          `json:"action"`
 	Reason      string          `json:"reason"`
 	Replacement *MCPReplacement `json:"replacement,omitempty"`
+	Note        *string         `json:"note,omitempty"`
 }
 
 type MCPCashInput struct {
@@ -321,10 +323,23 @@ func normalizeMCPWrite(tool string, input any) (mcpStockIntent, error) {
 			return in, mcpInvalid("entry_id", "reason")
 		}
 		in.Write, in.EntryID, in.Action, in.Reason = v.MCPWriteFields, v.EntryID, v.Action, strings.TrimSpace(v.Reason)
-		if v.Action == "replace" && v.Replacement != nil {
+		switch v.Action {
+		case setNoteAction:
+			if v.Note == nil || !mcpText(*v.Note, 2000, false) || v.Replacement != nil {
+				return in, mcpInvalid("note", "replacement")
+			}
+			in.Value.Note = strings.TrimSpace(*v.Note)
+		case "replace":
+			if v.Replacement == nil || v.Note != nil {
+				return in, mcpInvalid("replacement")
+			}
 			in.Value = *v.Replacement
-		} else if v.Action != "void" || v.Replacement != nil {
-			return in, mcpInvalid("action", "replacement")
+		case "void":
+			if v.Note != nil || v.Replacement != nil {
+				return in, mcpInvalid("action")
+			}
+		default:
+			return in, mcpInvalid("action")
 		}
 	case MCPOpeningsInput:
 		if tool != "ledger_set_opening_positions" || len(v.Positions) == 0 || len(v.Positions) > maxStockOpenings {
@@ -383,7 +398,7 @@ func normalizeMCPWrite(tool string, input any) (mcpStockIntent, error) {
 		}
 		return in, nil
 	}
-	if in.Action == brokerChannelAction {
+	if in.Action == brokerChannelAction || in.Action == setNoteAction {
 		return in, nil
 	}
 	if in.Balances != nil {

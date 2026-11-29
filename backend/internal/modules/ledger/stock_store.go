@@ -35,6 +35,8 @@ type StockOpening struct {
 	Quantity   Quantity       `json:"quantity"`
 }
 type StockCommand struct {
+	entryNote       *string            // MCP-only metadata operation; never decode a replacement trade for it.
+	statementProof  *statementRow      // Original broker row for the creation audit, not the visible note.
 	BrokerChannel   string             `json:"broker_channel,omitempty"`
 	Action          string             `json:"action"`
 	ExpectedVersion string             `json:"expected_version"`
@@ -285,6 +287,10 @@ func (c StockClosed) valid() bool {
 }
 
 func putStockEntry(ctx context.Context, tx *sql.Tx, account, key, source, stamp string, next *StockEntry, previous *StockEntry) error {
+	return putStockEntryWithProof(ctx, tx, account, key, source, stamp, next, previous, nil)
+}
+
+func putStockEntryWithProof(ctx context.Context, tx *sql.Tx, account, key, source, stamp string, next, previous *StockEntry, proof *statementRow) error {
 	var before any
 	version := int64(1)
 	if previous != nil {
@@ -318,7 +324,7 @@ func putStockEntry(ctx context.Context, tx *sql.Tx, account, key, source, stamp 
 	if next.Voided {
 		action = "void"
 	}
-	audit, err := appendAudit(ctx, tx, key, action, "stock_entry", next.ID, account, version, stamp, source, before, next, nil)
+	audit, err := appendAudit(ctx, tx, key, action, "stock_entry", next.ID, account, version, stamp, source, before, next, proof)
 	if err != nil {
 		return err
 	}
@@ -544,6 +550,9 @@ func (s *Store) applyStockCommandTx(ctx context.Context, tx *sql.Tx, account, ke
 		if c.BrokerChannel != "" && c.Action != brokerChannelAction {
 			return ErrOperation
 		}
+		if (c.entryNote != nil) != (c.Action == setNoteAction) || c.statementProof != nil && c.Action != "create" {
+			return ErrOperation
+		}
 		switch c.Action {
 		case brokerChannelAction:
 			if c.ID != "" || c.Entry != nil || c.Cash != nil || c.Openings != nil || c.ReplaceOpening {
@@ -619,7 +628,7 @@ func (s *Store) applyStockCommandTx(ctx context.Context, tx *sql.Tx, account, ke
 			if len(st.journal.Openings) == oldLen {
 				return ErrNotFound
 			}
-		case "create", "replace", "void":
+		case "create", "replace", "void", setNoteAction:
 			if !validID(c.ID) || c.Cash != nil {
 				return ErrOperation
 			}
@@ -647,7 +656,12 @@ func (s *Store) applyStockCommandTx(ctx context.Context, tx *sql.Tx, account, ke
 					return ErrOperation
 				}
 			}
-			if c.Action == "void" {
+			if c.Action == setNoteAction {
+				if c.Entry != nil || c.Openings != nil || !mcpText(*c.entryNote, 2000, false) {
+					return ErrOperation
+				}
+				next.Note = *c.entryNote
+			} else if c.Action == "void" {
 				if c.Entry != nil {
 					return ErrOperation
 				}
@@ -774,7 +788,7 @@ func (s *Store) applyStockCommandTx(ctx context.Context, tx *sql.Tx, account, ke
 					next.Opening = true
 				}
 			}
-			if err := putStockEntry(ctx, tx, account, key, "human", stamp, &next, previous); err != nil {
+			if err := putStockEntryWithProof(ctx, tx, account, key, "human", stamp, &next, previous, c.statementProof); err != nil {
 				return err
 			}
 			if index < 0 {
@@ -785,18 +799,17 @@ func (s *Store) applyStockCommandTx(ctx context.Context, tx *sql.Tx, account, ke
 		default:
 			return ErrOperation
 		}
-		// Counting broker cash alone cannot create or replace a dividend entry.
-		if c.CashBalances == nil {
-			if c.Action != brokerChannelAction { // Labeling does not settle pending financial events.
-				if err := reconcileStockDividends(ctx, tx, &st, today, stamp, key); err != nil {
-					return err
-				}
+		metadataOnly := c.Action == brokerChannelAction || c.Action == setNoteAction
+		// Neither an annotation nor counting broker cash settles a pending dividend.
+		if !metadataOnly && c.CashBalances == nil {
+			if err := reconcileStockDividends(ctx, tx, &st, today, stamp, key); err != nil {
+				return err
 			}
 		}
 		if _, err := saveStockProjection(ctx, tx, &st, key, "human", today, stamp); err != nil {
 			return err
 		}
-		if c.Action == brokerChannelAction && change.Before.current.Snapshot != nil {
+		if metadataOnly && change.Before.current.Snapshot != nil {
 			a, b := change.Before.current.Snapshot, st.current.Snapshot
 			if a.Cash != b.Cash || !slices.Equal(a.CashBalances, b.CashBalances) || !slices.Equal(a.Positions, b.Positions) {
 				return ErrConflict

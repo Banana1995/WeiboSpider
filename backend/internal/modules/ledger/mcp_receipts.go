@@ -104,7 +104,11 @@ func readMCPReceipt(ctx context.Context, tx *sql.Tx, account, requestID, expecte
 		if out.Entry.UpdatedAt != out.RecordedAt {
 			return out, true, ErrCorrupt
 		}
-		if in.Action != "void" {
+		if in.Action == setNoteAction {
+			if out.Entry.Note != in.Value.Note || out.CashEffectReason != "note_only" || out.RelatedChanges.Count != 0 || len(out.PositionsChanged) != 0 || out.Cash.Delta != 0 || !slices.Equal(out.CashBalancesBefore, out.CashBalancesAfter) || !reflect.DeepEqual(out.CashAnchorBefore, out.CashAnchorAfter) {
+				return out, true, ErrCorrupt
+			}
+		} else if in.Action != "void" {
 			e, v := out.Entry, in.Value
 			if e.Kind != v.Kind || e.Date != v.Date || e.Date > out.BusinessDate || e.Note != v.Note {
 				return out, true, ErrCorrupt
@@ -145,7 +149,7 @@ func readMCPReceipt(ctx context.Context, tx *sql.Tx, account, requestID, expecte
 		}
 	}
 	if out.RelatedChanges.Count < len(out.RelatedChanges.EntryIDs) || len(out.RelatedChanges.EntryIDs) > 100 || out.RelatedChanges.Truncated != (out.RelatedChanges.Count > len(out.RelatedChanges.EntryIDs)) ||
-		!slices.Contains([]string{"no_anchor", "covered_by_anchor", "settled", "opening_completion", "balance_reset", "recalculated", "opening_basis", "channel_only"}, out.CashEffectReason) {
+		!slices.Contains([]string{"no_anchor", "covered_by_anchor", "settled", "opening_completion", "balance_reset", "recalculated", "opening_basis", "channel_only", "note_only"}, out.CashEffectReason) || (out.CashEffectReason == "note_only") != (in.Action == setNoteAction) {
 		return out, true, ErrCorrupt
 	}
 	var proof, stamp, action, metadata string
@@ -191,11 +195,13 @@ func validMCPIntent(in mcpStockIntent) bool {
 	case "ledger_record_closed":
 		return in.Closed != nil && in.Action == "create" && in.Closed.valid()
 	case "ledger_edit_entry":
-		var replacement *MCPReplacement
+		edit := MCPEditInput{MCPWriteFields: in.Write, EntryID: in.EntryID, Action: in.Action, Reason: in.Reason}
 		if in.Action == "replace" {
-			replacement = &v
+			edit.Replacement = &v
+		} else if in.Action == setNoteAction {
+			edit.Note = &v.Note
 		}
-		args = MCPEditInput{in.Write, in.EntryID, in.Action, in.Reason, replacement}
+		args = edit
 	default:
 		return false
 	}

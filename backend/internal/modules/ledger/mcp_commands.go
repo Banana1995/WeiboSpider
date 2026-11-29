@@ -102,7 +102,7 @@ func (s MCPService) Write(ctx context.Context, tool string, args any) (MCPStockW
 	if err != nil {
 		return MCPStockWriteResult{}, err
 	}
-	if committed && s.Dividends != nil {
+	if committed && s.Dividends != nil && in.Action != setNoteAction {
 		s.Dividends.Trigger()
 	}
 	return result, nil
@@ -202,6 +202,10 @@ func (s MCPService) prepareCommand(ctx context.Context, tx *sql.Tx, in mcpStockI
 		previous = &st.entries[n]
 		if previous.Voided {
 			return c, ErrVoided
+		}
+		if in.Action == setNoteAction {
+			c.entryNote = &in.Value.Note
+			return c, nil
 		}
 		i := st.instruments[previous.InstrumentID]
 		identity = &i
@@ -366,6 +370,16 @@ func mcpMutationResult(in mcpStockIntent, key string, command StockCommand, chan
 	}
 	out.RelatedChanges.Truncated = out.RelatedChanges.Count > len(out.RelatedChanges.EntryIDs)
 	switch {
+	case in.Action == setNoteAction:
+		original := old[in.EntryID]
+		if out.Entry == nil || out.RelatedChanges.Count != 0 || len(out.PositionsChanged) != 0 || out.Cash.Delta != 0 || !slices.Equal(out.CashBalancesBefore, out.CashBalancesAfter) || !reflect.DeepEqual(out.CashAnchorBefore, out.CashAnchorAfter) {
+			return out, ErrConflict
+		}
+		original.Note, original.UpdatedAt, original.Version = in.Value.Note, out.RecordedAt, out.Entry.Version
+		if !reflect.DeepEqual(original, *out.Entry) {
+			return out, ErrConflict
+		}
+		out.CashEffectReason = "note_only"
 	case in.Action == brokerChannelAction:
 		if out.Entry != nil || len(out.PositionsChanged) != 0 || out.Cash.Delta != 0 || !slices.Equal(out.CashBalancesBefore, out.CashBalancesAfter) {
 			return out, ErrConflict

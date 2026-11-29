@@ -122,7 +122,7 @@ func registerLedgerTools(server *mcp.Server, s MCPService, logger *slog.Logger) 
 		func(ctx context.Context, in MCPClosedInput) (MCPStockWriteResult, error) {
 			return s.Write(ctx, "ledger_record_closed", in)
 		})
-	addLedgerTool(server, logger, "ledger_edit_entry", "按准确entry_id完整更正或作废流水，保留原因和历史。事实不明确时必须调用question补问，拒绝响应给出具体问句。replace必须提供完整replacement；void不提供replacement。自动分红日期保留除息日。历史回放失败全量回滚。",
+	addLedgerTool(server, logger, "ledger_edit_entry", "按准确entry_id更正流水并保留历史。只改备注用set_note并提供note，原金额、申购及结算证据保留。完整更正用replace并提供replacement；作废用void。金融事实不明确须用question补问。自动分红日期保留除息日。历史回放失败全量回滚。",
 		mcpWriteSchema("ledger_edit_entry"), false, false, func(ctx context.Context, in MCPEditInput) (MCPStockWriteResult, error) {
 			return s.Write(ctx, "ledger_edit_entry", in)
 		})

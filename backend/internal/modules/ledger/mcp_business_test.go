@@ -115,6 +115,15 @@ func TestMCPAutomaticDividendConflictCorrectionAndSuppression(t *testing.T) {
 	book := readBook(t, s.Store)
 	require.Len(t, book.Entries, 2)
 	div := book.Entries[1]
+	note := "示例证券分红到账"
+	annotation, err := s.Write(t.Context(), "ledger_edit_entry", MCPEditInput{MCPWriteFields: MCPWriteFields{RequestID: "dividend-note", AccountID: "a", ExpectedVersion: book.Version}, EntryID: div.ID, Action: setNoteAction, Note: &note, Reason: "说明分红来源"})
+	require.NoError(t, err)
+	require.False(t, annotation.Entry.Override)
+	require.Equal(t, div.Event, annotation.Entry.Event)
+	require.NoError(t, worker.Tick(t.Context()))
+	book = readBook(t, s.Store)
+	require.Equal(t, annotation.VersionAfter, book.Version)
+	require.Equal(t, note, book.Entries[1].Note)
 	// Correcting entitlement quantities also changes the automatic dividend in
 	// this transaction; the receipt must include that collateral cash movement.
 	eligible := MCPEditInput{MCPWriteFields: MCPWriteFields{RequestID: "eligible-fix", AccountID: "a", ExpectedVersion: book.Version}, EntryID: book.Entries[0].ID, Action: "replace", Reason: "核对权益日持股", Replacement: &MCPReplacement{Kind: "buy", Date: "2026-09-01", Quantity: "200", Price: "10", Fee: "0", Currency: CNY}}
@@ -124,6 +133,7 @@ func TestMCPAutomaticDividendConflictCorrectionAndSuppression(t *testing.T) {
 	require.Equal(t, []string{div.ID}, changed.RelatedChanges.EntryIDs)
 	require.Equal(t, Money(140000), changed.Cash.After)
 	book = readBook(t, s.Store)
+	require.Equal(t, note, book.Entries[1].Note)
 	manual := MCPDividendInput{MCPWriteFields: MCPWriteFields{RequestID: "duplicate-div", AccountID: "a", ExpectedVersion: book.Version}, Instrument: MCPInstrumentSelector{"SH", "600036"}, Date: "2026-09-08", Amount: "150", Currency: CNY}
 	_, err = s.Write(t.Context(), "ledger_record_dividend", manual)
 	require.Equal(t, "dividend_conflict", mcpToolFailure(err).Code)

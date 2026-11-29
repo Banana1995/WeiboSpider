@@ -1,8 +1,10 @@
 package ledger
 
 import (
-	"github.com/stretchr/testify/require"
+	"encoding/json"
 	"testing"
+
+	"github.com/stretchr/testify/require"
 )
 
 func exampleStatement() brokerAccountInput {
@@ -27,8 +29,21 @@ func TestInitialStatementThroughMCP(t *testing.T) {
 	require.Nil(t, book.CashAnchor)
 	require.Len(t, book.Entries, 5)
 	require.Len(t, book.Positions, 2)
-	require.Contains(t, book.Entries[0].Note, "16:00:00")
-	require.Contains(t, book.Entries[0].Note, "9.44")
+	names := map[string]string{}
+	for _, p := range book.Positions {
+		names[p.Instrument.ID] = p.Instrument.Name
+	}
+	require.Equal(t, names[book.Entries[0].InstrumentID]+"分红到账", book.Entries[0].Note)
+	require.Equal(t, "申购"+names[book.Entries[4].InstrumentID]+" 50 份", book.Entries[4].Note)
+	require.Equal(t, "买入"+names[book.Entries[1].InstrumentID]+" 100 股", book.Entries[1].Note)
+	for _, r := range in.Statement.Rows {
+		var proof string
+		id := "broker-row-" + receiptDigest(result.AccountID+"/"+r.SourceRef)
+		require.NoError(t, s.Store.db.QueryRowContext(t.Context(), `SELECT metadata_json FROM audit_log WHERE account_id=? AND entity_type='stock_entry' AND entity_id=? AND version=1`, result.AccountID, id).Scan(&proof))
+		var original statementRow
+		require.NoError(t, json.Unmarshal([]byte(proof), &original))
+		require.Equal(t, r, original)
+	}
 	require.Zero(t, book.Entries[0].Price)
 	require.Zero(t, book.Entries[0].FX)
 	require.True(t, book.Entries[4].Subscription)

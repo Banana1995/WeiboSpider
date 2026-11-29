@@ -367,6 +367,7 @@ func reconcileStockDividends(ctx context.Context, tx *sql.Tx, st *stockState, to
 				next.Version = previous.Version
 				next.CreatedAt = previous.CreatedAt
 				next.UpdatedAt = previous.UpdatedAt
+				next.Note = previous.Note // Refresh payouts, not the user's annotation.
 				if previous.SettlementFX != nil && previous.SettlementFX.RequestedDate == event.PayDate {
 					next.FX = previous.FX
 					next.SettlementFX = previous.SettlementFX

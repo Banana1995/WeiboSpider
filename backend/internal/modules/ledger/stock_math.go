@@ -32,6 +32,7 @@ type StockEntry struct {
 	Closed       *StockClosed   `json:"closed,omitempty"`
 	Override     bool           `json:"override,omitempty"`
 	Opening      bool           `json:"opening,omitempty"`
+	Subscription bool           `json:"subscription,omitempty"` // LOF buy at the broker's rounded NAV and actual debit.
 	SettlementFX *FXQuote       `json:"settlement_fx,omitempty"`
 	Cycle        string         `json:"cycle,omitempty"`
 	CreatedAt    string         `json:"created_at"`
@@ -84,10 +85,11 @@ type OpeningPosition struct {
 }
 
 type StockJournal struct {
-	Version      string            `json:"version"`
-	Openings     []OpeningPosition `json:"openings"`
-	Cash         *CashAnchor       `json:"cash,omitempty"`
-	CashBalances []CashObservation `json:"cash_balances,omitempty"`
+	Version          string            `json:"version"`
+	Openings         []OpeningPosition `json:"openings"`
+	Cash             *CashAnchor       `json:"cash,omitempty"`
+	CashBalances     []CashObservation `json:"cash_balances,omitempty"`
+	StatementThrough string            `json:"statement_through,omitempty"` // Paid dividends through this date came from a complete broker statement.
 }
 
 // ChannelQuantity splits a holding by the broker account it is held in.

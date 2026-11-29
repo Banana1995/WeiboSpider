@@ -39,6 +39,7 @@ export interface StockEntry {
   voided: boolean;
   override?: boolean;
   opening?: boolean;
+  subscription?: boolean;
   event?: DividendEvent;
   cycle?: string;
   settlement_fx?: FXQuote;
@@ -47,7 +48,7 @@ export interface StockEntry {
   updated_at: string;
 }
 export interface ClosedFlow {
-  kind: "buy" | "sell" | "dividend" | "tax";
+  kind: "buy" | "sell" | "dividend" | "tax" | "subscribe";
   date: string;
   price: string;
   quantity: string;
@@ -172,7 +173,7 @@ function validClosed(c: unknown): c is ClosedRecord {
     r.flows.every(
       (f) =>
         f &&
-        ["buy", "sell", "dividend", "tax"].includes(f.kind) &&
+        ["buy", "sell", "dividend", "tax", "subscribe"].includes(f.kind) &&
         validDay(f.date) &&
         number(f.price, 6) &&
         number(f.quantity, 6) &&

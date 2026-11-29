@@ -153,25 +153,31 @@ func (s *Store) CreateReportedAccount(ctx context.Context, key string, input Rep
 		return nil, ErrOperation
 	}
 	return s.accountReceipt(ctx, key, "reported_account", reportedAccountIntent{"reported-account", input}, func(tx *sql.Tx) (any, int64, error) {
-		var exists bool
-		if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM accounts WHERE id=?)
-			OR EXISTS(SELECT 1 FROM audit_log WHERE entity_type='account_delete' AND account_id=?)`, input.ID, input.ID).Scan(&exists); err != nil {
-			return nil, 0, err
-		}
-		if exists {
-			return nil, 0, ErrConflict
-		}
-		_, stamp, err := s.cutoff()
-		if err != nil {
-			return nil, 0, err
-		}
-		if _, err := tx.ExecContext(ctx, `INSERT INTO accounts(id,name,currency,opening_date,opening_cash_minor,version) VALUES(?,?,?,?,0,1)`, input.ID, input.Name, input.Currency, input.OpeningDate); err != nil {
-			return nil, 0, constraintError(err)
-		}
-		result := accountJSON{ID: input.ID, Name: input.Name, Currency: input.Currency, OpeningDate: input.OpeningDate, Version: "1"}
-		auditID, err := appendAudit(ctx, tx, key, "create", "account", input.ID, input.ID, 1, stamp, "human", nil, result, nil)
-		return result, auditID, err
+		return s.createReportedAccountTx(ctx, tx, key, input)
 	})
+}
+
+// Shared by the web form and atomic initial broker statements. The caller owns
+// the transaction and receipt; neither path infers a starting balance.
+func (s *Store) createReportedAccountTx(ctx context.Context, tx *sql.Tx, key string, input ReportedAccountInput) (any, int64, error) {
+	var exists bool
+	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM accounts WHERE id=?)
+			OR EXISTS(SELECT 1 FROM audit_log WHERE entity_type='account_delete' AND account_id=?)`, input.ID, input.ID).Scan(&exists); err != nil {
+		return nil, 0, err
+	}
+	if exists {
+		return nil, 0, ErrConflict
+	}
+	_, stamp, err := s.cutoff()
+	if err != nil {
+		return nil, 0, err
+	}
+	if _, err := tx.ExecContext(ctx, `INSERT INTO accounts(id,name,currency,opening_date,opening_cash_minor,version) VALUES(?,?,?,?,0,1)`, input.ID, input.Name, input.Currency, input.OpeningDate); err != nil {
+		return nil, 0, constraintError(err)
+	}
+	result := accountJSON{ID: input.ID, Name: input.Name, Currency: input.Currency, OpeningDate: input.OpeningDate, Version: "1"}
+	auditID, err := appendAudit(ctx, tx, key, "create", "account", input.ID, input.ID, 1, stamp, "human", nil, result, nil)
+	return result, auditID, err
 }
 
 func scanAccountRecord(row interface{ Scan(...any) error }) (AccountRecord, error) {

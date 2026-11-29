@@ -4,7 +4,7 @@
 
 ## 启用和连接
 
-传输：**remote Streamable HTTP**，服务名 `investment-ledger`，版本 1.5.0，共十五个工具。
+传输：**remote Streamable HTTP**，服务名 `investment-ledger`。可用工具以服务端 `tools/list` 为准。
 
 - 本地入口：`http://127.0.0.1:5051/api/platform/ledger/mcp`。
 - 公网入口：`https://gaomanyi.site/api/platform/ledger/mcp`（旧 `5052` 仅绑定回环，不再是公网入口）。
@@ -329,3 +329,8 @@ request_id 是业务身份，不是每次调用随机生成的 ID。有券商成
 - 008 迁移扩展回执类型，历史回执保留。迁移后用 `LEDGER_MCP_ENABLED=false` 关闭功能时仍需运行了解 008 的兼容程序。
 - 生产验证使用初始化、工具列表和读工具。写入协议验证在合成数据库完成。
 - 当前仓库的共同部署和 SQLite 备份／恢复规则见[运维说明](../deploy-prep.md)。
+### 券商完整历史建账
+
+先用 `ledger_list_accounts` 核对没有同名投资账户。`ledger_create_account` 要求确认账户名称、本位币、开始日期及稳定的 `request_id`；参数细节可查 `ledger_get_write_contract`。省略 `statement` 只建空账。提供 `statement` 时填完整历史的截止日和最多 100 行按日期排列的原始明细，每笔用独立的 `source_ref`，同日同价的真实多笔不合并。新账、流水、持仓及回执一次提交；重试沿用原请求号和原参数。同名账本不追加、不覆盖。
+
+金额和数量使用十进制字符串。普通买卖用券商发生额校验数量、价格与费用；目录内 LOF 的 `subscribe` 同时保留券商显示净值与实际扣款。分红使用到账日期和金额，完整历史截止日之后的公告分红仍按既有规则处理。开户不推算现金余额、出入金或历史汇率。使用 `ledger_get_stock_book` 并设置 `include_entries` 验证全部明细。

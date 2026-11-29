@@ -90,6 +90,10 @@ func (s MCPService) SearchInstruments(ctx context.Context, q MCPInstrumentQuery)
 	if !validInstrumentSearchQuery(q.Query) || q.Market != "" && q.Market != "SH" && q.Market != "SZ" && q.Market != "HK" {
 		return out, mcpInvalid("query", "market")
 	}
+	if f, ok := findListedFund(q.Query, q.Market); ok {
+		out.Source, out.Items = "listed_fund_catalog", []InstrumentSearchItem{f}
+		return out, nil
+	}
 	// Exact code queries can use existing immutable identities while offline.
 	market, code, codeErr := instrumentSearchCode(q.Query)
 	if codeErr == nil {

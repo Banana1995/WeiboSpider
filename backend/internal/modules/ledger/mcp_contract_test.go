@@ -40,7 +40,11 @@ func TestMCPContractMatchesPublishedSchemaAndIsReadOnly(t *testing.T) {
 		require.NoError(t, err)
 		require.JSONEq(t, string(advertised), string(discovered))
 		require.Equal(t, "Asia/Shanghai", contract.Timezone)
-		require.Contains(t, contract.UnresolvedContext, "account_id")
+		if tool.Name == brokerAccountTool {
+			require.NotContains(t, contract.UnresolvedContext, "account_id", "a new book has no existing ID")
+		} else {
+			require.Contains(t, contract.UnresolvedContext, "account_id")
+		}
 		for _, example := range contract.Examples {
 			require.NoError(t, mcpResolveSchema(tool.InputSchema).Validate(example))
 		}

@@ -123,6 +123,10 @@ func (p *PublicDividends) FetchDividends(ctx context.Context, i Instrument) (Div
 	if _, code := quoteSymbol(i); code != "" {
 		return c, ErrUnsupported
 	}
+	if listedFundName(i.Market, i.Code) != "" {
+		c.Message = "场内基金分红以券商实际到账流水为准。"
+		return c, nil
+	}
 	if i.Market == "HK" {
 		var response struct {
 			Success bool `json:"success"`
@@ -275,7 +279,7 @@ func reconcileStockDividends(ctx context.Context, tx *sql.Tx, st *stockState, to
 			return err
 		}
 		for _, event := range cache.Events {
-			if event.ExDate > today {
+			if event.ExDate > today || st.journal.StatementThrough != "" && event.PayDate <= st.journal.StatementThrough {
 				continue
 			}
 			cutoff := event.RecordDate

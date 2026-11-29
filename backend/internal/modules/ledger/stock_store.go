@@ -27,6 +27,7 @@ type StockInput struct {
 	FX           Rate         `json:"fx"`
 	Note         string       `json:"note"`
 	Closed       *StockClosed `json:"closed,omitempty"`
+	Subscription bool         `json:"subscription,omitempty"`
 }
 type StockOpening struct {
 	Instrument instrumentJSON `json:"instrument"`
@@ -113,6 +114,9 @@ func readStockState(ctx context.Context, tx *sql.Tx, id string) (stockState, err
 			}
 		}
 	}
+	if st.journal.StatementThrough != "" && !validDate(st.journal.StatementThrough) {
+		return st, ErrCorrupt
+	}
 	rows, err := tx.QueryContext(ctx, `SELECT e.id,e.sequence,e.version,e.payload,coalesce(a.after_json,'') FROM stock_entries e LEFT JOIN audit_log a ON a.id=e.audit_id AND a.entity_type='stock_entry' AND a.account_id=e.account_id AND a.entity_id=e.id AND a.version=e.version WHERE e.account_id=? ORDER BY e.sequence LIMIT ?`, id, maxStockEntries+1)
 	if err != nil {
 		return st, err
@@ -173,6 +177,9 @@ func validStockEntry(e StockEntry) bool {
 	}
 	if e.Event != nil && (e.Kind != "dividend" || !e.Event.valid() || e.Date != e.Event.ExDate || !validID(e.Cycle)) {
 		return false
+	}
+	if e.Subscription {
+		return e.Kind == "buy" && validSubscription(e.Quantity, e.Price, e.Fee, e.Amount)
 	}
 	if e.Kind == "closed" {
 		return e.Closed != nil && e.Closed.valid() && e.Event == nil && e.Quantity == 0 && e.Price == 0 && e.Fee == 0 && e.Amount == 0
@@ -630,6 +637,14 @@ func (s *Store) applyStockCommandTx(ctx context.Context, tx *sql.Tx, account, ke
 				next.FX = in.FX
 				next.Note = strings.TrimSpace(in.Note)
 				next.Closed = in.Closed
+				if previous != nil && previous.Subscription && !in.Subscription {
+					// Never turn a rounded NAV and actual debit into an ordinary computed buy on edit.
+					return ErrOperation
+				}
+				next.Subscription = in.Subscription
+				if in.Subscription && (in.Kind != "buy" || !isSubscriptionFund(i.Market, i.Code) || !validSubscription(in.Quantity, in.Price, in.Fee, in.Amount)) {
+					return ErrOperation
+				}
 				if in.Kind == "dividend" {
 					if in.Amount <= 0 || in.Fee != 0 || in.Price != 0 || in.Quantity != 0 && (previous == nil || !previous.Override) {
 						return ErrOperation
@@ -652,6 +667,8 @@ func (s *Store) applyStockCommandTx(ctx context.Context, tx *sql.Tx, account, ke
 						return ErrOperation
 					}
 					next.Amount = 0
+				} else if in.Subscription {
+					next.Amount = in.Amount
 				} else {
 					if in.Kind != "buy" && in.Kind != "sell" || in.Quantity <= 0 || in.Price <= 0 || in.Amount != 0 {
 						return ErrOperation
@@ -755,7 +772,11 @@ type autoRound struct {
 }
 
 func (r *autoRound) flow(e StockEntry) {
-	r.flows = append(r.flows, StockClosedFlow{Kind: e.Kind, Date: e.Date, Price: e.Price, Quantity: e.Quantity, Fee: e.Fee, Amount: e.Amount, FX: e.FX, Note: e.Note})
+	kind := e.Kind
+	if e.Subscription {
+		kind = "subscribe"
+	}
+	r.flows = append(r.flows, StockClosedFlow{Kind: kind, Date: e.Date, Price: e.Price, Quantity: e.Quantity, Fee: e.Fee, Amount: e.Amount, FX: e.FX, Note: e.Note})
 	r.lastSeq = e.Sequence
 	if e.Channel != "" {
 		r.channels[e.Channel] = true

@@ -152,6 +152,9 @@ func stockSearchType(market, kind string) bool {
 
 func (p *TencentQuotes) Search(ctx context.Context, input string) (items []InstrumentSearchItem, err error) {
 	defer func() { err = instrumentSearchError(err) }()
+	if f, ok := findListedFund(input, ""); ok {
+		return []InstrumentSearchItem{f}, nil
+	}
 	if market, code, codeErr := instrumentSearchCode(input); codeErr == nil {
 		return p.searchCode(ctx, market, code)
 	}

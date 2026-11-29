@@ -28,6 +28,9 @@ func mcpFinancial(scale string, positive bool, description, label, unit, questio
 }
 
 func mcpWriteSchema(tool string) mcpSchema {
+	if tool == brokerAccountTool {
+		return brokerAccountSchema()
+	}
 	p := mcpWriteProperties()
 	required := []string{"request_id", "account_id", "expected_version"}
 	switch tool {
@@ -151,7 +154,7 @@ type MCPContractQuery struct {
 
 func mcpContractQuerySchema() mcpSchema {
 	return mcpObject(mcpSchema{
-		"tool_name":  mcpEnum("ledger_record_trade", "ledger_record_dividend", "ledger_edit_entry", "ledger_set_cash_balance", "ledger_set_opening_positions", "ledger_record_dividend_tax", "ledger_record_closed", flowCreateTool, flowEditTool),
+		"tool_name":  mcpEnum("ledger_record_trade", "ledger_record_dividend", "ledger_edit_entry", "ledger_set_cash_balance", "ledger_set_opening_positions", "ledger_record_dividend_tax", "ledger_record_closed", flowCreateTool, flowEditTool, brokerAccountTool),
 		"record_id":  mcpID("要更正的账户资金流水ID"),
 		"account_id": mcpID("可选准确账户ID，用于解释当前上下文；不提供则显示尚未确定的规则"),
 		"instrument": mcpInstrumentSchema(), "entry_id": mcpID("更正或作废的原流水ID"),
@@ -252,6 +255,8 @@ func (q MCPContractQuery) valid() bool {
 		return false
 	}
 	switch q.ToolName {
+	case brokerAccountTool:
+		return q == (MCPContractQuery{ToolName: brokerAccountTool})
 	case flowCreateTool, flowEditTool:
 		return q.Instrument == nil && q.EntryID == "" && q.Mode == "" && q.Action == "" && q.ReplacementKind == ""
 	case "ledger_record_trade":
@@ -283,6 +288,9 @@ func (s MCPService) WriteContract(ctx context.Context, q MCPContractQuery) (MCPW
 		return out, err
 	}
 	var st stockState
+	if q.ToolName == brokerAccountTool {
+		return out, nil
+	}
 	if q.ToolName == flowCreateTool || q.ToolName == flowEditTool {
 		if q.AccountID == "" {
 			out.UnresolvedContext = append(out.UnresolvedContext, "account_id")
@@ -479,6 +487,8 @@ func mcpContractExample(q MCPContractQuery) map[string]any {
 	in := map[string]any{"request_id": "message-demo-001", "account_id": "account-demo", "expected_version": "0"}
 	trade := map[string]any{"kind": "buy", "date": "2026-09-06", "quantity": "100", "price": "10", "fee": "0", "currency": "CNY"}
 	switch q.ToolName {
+	case brokerAccountTool:
+		return map[string]any{"request_id": "example-new-book-1", "name": "合成账本", "currency": "CNY", "opening_date": "2026-01-01"}
 	case flowCreateTool:
 		delete(in, "expected_version")
 		in["direction"], in["date"], in["amount"], in["currency"] = "out", "2026-09-06", "80.00", "CNY"

@@ -35,7 +35,7 @@ type QuotesProvider interface {
 	Fetch(context.Context, []Instrument) map[string]QuoteResult
 }
 
-// Stock-only whitelist: SH 600/601/603/605/688/689 CNY, 900 USD;
+// Listed stocks: SH 600/601/603/605/688/689 CNY, 900 USD;
 // SZ 000/001/002/003/300/301 CNY, 200 HKD; HK five digits HKD.
 // Funds and other markets are deliberately not inferred from a numeric code.
 func quoteSymbol(i Instrument) (string, string) {
@@ -46,6 +46,8 @@ func quoteSymbol(i Instrument) (string, string) {
 	}
 	var currency Currency
 	switch {
+	case listedFundName(i.Market, i.Code) != "":
+		currency = CNY
 	case i.Market == "HK" && len(i.Code) == 5:
 		currency = HKD
 	case (i.Market == "SH" || i.Market == "SZ") && len(i.Code) == 6:

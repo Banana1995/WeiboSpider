@@ -11,6 +11,7 @@ const record = computed(() => props.item.closed!);
 const currency = computed(() => record.value.currency ?? props.accountCurrency);
 const flowLabels: Record<string, string> = {
   buy: "买入",
+  subscribe: "申购",
   sell: "卖出",
   dividend: "股息入账",
   tax: "红利税",
@@ -20,11 +21,13 @@ const signed = (s: string | null) =>
     ? "—"
     : `${stockTone(s) === "stock-gain" ? "+" : ""}${holdingMoney(s)}`;
 const flowDetail = (flow: { kind: string; quantity: string; price: string }) =>
-  flow.kind === "buy" || flow.kind === "sell"
-    ? `${holdingNumber(flow.quantity)} 股 × ${holdingNumber(flow.price)}`
-    : flow.kind === "dividend"
-      ? `每股 ${holdingNumber(flow.price)}`
-      : "现金扣除";
+  flow.kind === "subscribe"
+    ? `${holdingNumber(flow.quantity)} 份 × ${holdingNumber(flow.price)}`
+    : flow.kind === "buy" || flow.kind === "sell"
+      ? `${holdingNumber(flow.quantity)} 股 × ${holdingNumber(flow.price)}`
+      : flow.kind === "dividend"
+        ? `每股 ${holdingNumber(flow.price)}`
+        : "现金扣除";
 </script>
 
 <template>
@@ -110,7 +113,7 @@ const flowDetail = (flow: { kind: string; quantity: string; price: string }) =>
             v-for="(flow, index) in record.flows"
             :key="index"
             class="stock-closed-flow"
-            :class="`stock-trade-${flow.kind}`"
+            :class="`stock-trade-${flow.kind === 'subscribe' ? 'buy' : flow.kind}`"
           >
             <span class="stock-trade-badge">{{ flowLabels[flow.kind] }}</span>
             <span class="stock-closed-date">{{ flow.date }}</span>

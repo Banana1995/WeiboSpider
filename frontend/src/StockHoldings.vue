@@ -823,7 +823,7 @@ defineExpose({ load });
               >
                 <div class="stock-trade-type">
                   <strong class="stock-trade-badge">{{
-                    stockLabels[e.kind]
+                    e.subscription ? "申购" : stockLabels[e.kind]
                   }}</strong>
                   <small>{{ e.date }}</small
                   ><small v-if="e.channel" class="stock-channel">{{
@@ -834,7 +834,8 @@ defineExpose({ load });
                 <div class="stock-trade-values">
                   <template v-if="e.kind !== 'dividend' && e.kind !== 'tax'"
                     ><strong
-                      >{{ holdingNumber(e.quantity) }} 股 ×
+                      >{{ holdingNumber(e.quantity) }}
+                      {{ e.subscription ? "份" : "股" }} ×
                       {{ holdingNumber(e.price) }}</strong
                     ><small
                       >手续费 {{ holdingNumber(e.fee, 2) }}</small
@@ -868,10 +869,13 @@ defineExpose({ load });
                     }}{{ holdingNumber(e.amount, 2) }}
                     <small>{{ detail.instrument.currency }}</small></strong
                   >
-                  <small v-if="e.kind === 'buy'">买入支出</small>
+                  <small v-if="e.kind === 'buy'">{{
+                    e.subscription ? "申购实扣" : "买入支出"
+                  }}</small>
                   <small v-else-if="e.kind === 'sell'">卖出净回款</small>
                   <div v-if="!e.voided" class="stock-row-actions">
                     <button
+                      v-if="!e.subscription"
                       class="lp-text-button"
                       :disabled="locked || read.loading || !!read.error"
                       @click="open(e.kind, detail, e)"

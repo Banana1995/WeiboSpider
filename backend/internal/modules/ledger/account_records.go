@@ -25,6 +25,7 @@ type AccountRecord struct {
 	AccountID string `json:"account_id"`
 	AccountEntry
 	Sequence        string               `json:"sequence,omitempty"`
+	Currency        Currency             `json:"currency,omitempty"`
 	Origin          string               `json:"origin"`
 	Original        *ImportedRow         `json:"original"`
 	Version         string               `json:"version"`
@@ -242,7 +243,8 @@ func (s *Store) WriteAccountRecord(ctx context.Context, key string, c AccountRec
 // Shared by the REST editor and MCP account cash flows. The caller owns the
 // transaction containing the mutation, revision audit and idempotency receipt.
 func (s *Store) applyAccountRecordTx(ctx context.Context, tx *sql.Tx, key string, c AccountRecordCommand, transport *mcpAuditMetadata) (any, int64, error) {
-	if _, err := scanAccountInfo(ctx, tx.QueryRowContext(ctx, accountInfoSelect+` WHERE id=?`, c.AccountID)); err != nil {
+	info, err := scanAccountInfo(ctx, tx.QueryRowContext(ctx, accountInfoSelect+` WHERE id=?`, c.AccountID))
+	if err != nil {
 		return nil, 0, err
 	}
 	current, err := scanAccountRecord(tx.QueryRowContext(ctx, accountRecordSelect+` WHERE account_id=? AND id=?`, c.AccountID, c.ID))
@@ -274,7 +276,7 @@ func (s *Store) applyAccountRecordTx(ctx context.Context, tx *sql.Tx, key string
 	next := current
 	version := int64(1)
 	if c.Action == CreateOperation {
-		next = AccountRecord{ID: c.ID, AccountID: c.AccountID, Origin: "manual", CreatedAt: stamp}
+		next = AccountRecord{ID: c.ID, AccountID: c.AccountID, Origin: "manual", CreatedAt: stamp, Currency: info.Currency}
 	} else {
 		version, err = positiveInteger(current.Version)
 		if err != nil || version == 9223372036854775807 {

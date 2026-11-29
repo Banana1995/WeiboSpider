@@ -34,6 +34,11 @@ func mcpWriteSchema(tool string) mcpSchema {
 	p := mcpWriteProperties()
 	required := []string{"request_id", "account_id", "expected_version"}
 	switch tool {
+	case currencyTool:
+		p["currency"] = mcpField(mcpEnum("CNY", "HKD", "USD"), "目标本位币", "ISO 4217", "user", "账户要切换到哪种本位币？")
+		p["expected_version"] = mcpField(mcpSchema{"type": "string", "pattern": "^[1-9][0-9]{0,18}$"}, "账户版本", "", "ledger", "读取账户资料里的version，不是持仓版本。")
+		p["reason"] = mcpField(mcpString("切换本位币的原因", 512), "变更原因", "", "user", "为什么切换本位币？")
+		return mcpObject(p, append(required, "currency", "reason")...)
 	case brokerChannelTool:
 		p["channel"] = mcpField(mcpString("该账户唯一券商渠道的完整名称", 128), "券商渠道", "", "user", "这个投资账户唯一的券商渠道叫什么？")
 		p["reason"] = mcpField(mcpString("用户确认调整渠道的原因", 512), "更正原因", "", "user", "为什么要统一该账户的渠道？")
@@ -158,7 +163,7 @@ type MCPContractQuery struct {
 
 func mcpContractQuerySchema() mcpSchema {
 	return mcpObject(mcpSchema{
-		"tool_name":  mcpEnum("ledger_record_trade", "ledger_record_dividend", "ledger_edit_entry", "ledger_set_cash_balance", "ledger_set_opening_positions", "ledger_record_dividend_tax", "ledger_record_closed", flowCreateTool, flowEditTool, brokerAccountTool, brokerChannelTool),
+		"tool_name":  mcpEnum("ledger_record_trade", "ledger_record_dividend", "ledger_edit_entry", "ledger_set_cash_balance", "ledger_set_opening_positions", "ledger_record_dividend_tax", "ledger_record_closed", flowCreateTool, flowEditTool, brokerAccountTool, brokerChannelTool, currencyTool),
 		"record_id":  mcpID("要更正的账户资金流水ID"),
 		"account_id": mcpID("可选准确账户ID，用于解释当前上下文；不提供则显示尚未确定的规则"),
 		"instrument": mcpInstrumentSchema(), "entry_id": mcpID("更正或作废的原流水ID"),
@@ -267,7 +272,7 @@ func (q MCPContractQuery) valid() bool {
 		return q.EntryID == "" && q.Action == "" && q.ReplacementKind == "" && (q.Mode == "" || q.Mode == "trade" || q.Mode == "complete_opening")
 	case "ledger_record_dividend", "ledger_record_dividend_tax", "ledger_record_closed":
 		return q.EntryID == "" && q.Mode == "" && q.Action == "" && q.ReplacementKind == ""
-	case "ledger_set_cash_balance", brokerChannelTool:
+	case "ledger_set_cash_balance", brokerChannelTool, currencyTool:
 		return q.Instrument == nil && q.EntryID == "" && q.Date == "" && q.Mode == "" && q.Action == "" && q.ReplacementKind == ""
 	case "ledger_set_opening_positions":
 		return q.Instrument == nil && q.EntryID == "" && q.Date == "" && q.Mode == "" && q.Action == "" && q.ReplacementKind == ""
@@ -401,8 +406,8 @@ func (s MCPService) WriteContract(ctx context.Context, q MCPContractQuery) (MCPW
 		out.ConditionalRequirements = append(out.ConditionalRequirements, MCPConditionalRequirement{"observed_date", "required", "首次提交必须为当前北京时间业务日；已提交重试先恢复原回执"})
 		return out, nil
 	}
-	if q.ToolName == brokerChannelTool {
-		if q.AccountID != "" {
+	if q.ToolName == brokerChannelTool || q.ToolName == currencyTool {
+		if q.ToolName == brokerChannelTool && q.AccountID != "" {
 			out.KnownContext["default_channel"] = st.journal.DefaultChannel
 		}
 		return out, nil
@@ -501,6 +506,8 @@ func mcpContractExample(q MCPContractQuery) map[string]any {
 		return map[string]any{"request_id": "example-new-book-1", "name": "合成账本", "currency": "CNY", "opening_date": "2026-01-01"}
 	case brokerChannelTool:
 		in["channel"], in["reason"] = "示例券商", "已确认只有一个券商渠道"
+	case currencyTool:
+		in["currency"], in["reason"], in["expected_version"] = "HKD", "统一到账户实际结算币种", "1"
 	case flowCreateTool:
 		delete(in, "expected_version")
 		in["direction"], in["date"], in["amount"], in["currency"] = "out", "2026-09-06", "80.00", "CNY"

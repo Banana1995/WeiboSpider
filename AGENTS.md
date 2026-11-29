@@ -31,7 +31,8 @@
 
 ## 投资账本 MCP（2026-11-06）
 
-- Go platform 内置十七个账本工具（服务版本 1.8.0），入口 `/api/platform/ledger/mcp`，官方 Go MCP SDK v1.8.0，无状态 Streamable HTTP/JSON。`LEDGER_MCP_ENABLED` 本地默认 false，开启要求 `LEDGER_ENABLED=true`；Compose 配置为 true，发布状态以实际部署为准。
+- Go platform 内置十八个账本工具（服务版本 1.9.0），入口 `/api/platform/ledger/mcp`，官方 Go MCP SDK v1.8.0，无状态 Streamable HTTP/JSON。`LEDGER_MCP_ENABLED` 本地默认 false，开启要求 `LEDGER_ENABLED=true`；Compose 配置为 true，发布状态以实际部署为准。
+- `ledger_change_currency` 切换账户本位币：每条账户记录按自己日期的历史汇率折算，成交价与结算汇率不改写；触发器和审计要求切换前后币种一致记录。
 - `ledger_create_account` 只创建投资账户，先核对同名、确认本位币和开始日期。可原子导入完整券商历史；截止日前的已付分红以原始流水为准。支持目录内 ETF/LOF，申购保留实际扣款和显示净值。同一请求断线后原样重试。
 - 账户转入/转出使用 `ledger_list_account_cash_flows`、`ledger_record_account_cash_flow`、`ledger_edit_account_cash_flow`。账户流水按单条记录版本更正，复用网页的账户记录事务，不影响持仓。Excel 断线后可在原账户普通重导，按原始来源行及出现次数比较。详见[导入设计及维护](docs/specs/ledger-excel-import-design.md)。
 - 写入必须校验完整金融事实，缺失、null、空串、错误精度及业务冲突拒绝整笔。费用未知不补零，日期未知不补今天。字段 Schema、`ledger_get_write_contract` 和错误提示共享定义；拒绝返回 `missing_fields`、`invalid_fields`、`requirements`、`questions`。`question_tool=question` 要求 AI 用客户端 question 工具向用户补问具体数据，明确后才重提；内部 ID/版本先通过读取工具获取。

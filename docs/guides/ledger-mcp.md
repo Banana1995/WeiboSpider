@@ -24,6 +24,10 @@ go run ./cmd/server
 
 客户端选择其“远程 MCP / Streamable HTTP”接入方式，填入对应 URL。具体客户端的私有配置格式应按该客户端文档使用。
 
+## 切换账户本位币
+
+`ledger_change_currency`（`account_id`、`request_id`、`currency`、账户 `expected_version`、`reason`）只改账户本位币。每条转入、转出和总资产按**它自己日期**的历史汇率折算，记录里保存折算后的币种；证券成交价、数量与结算汇率不动。缺少任一记录日期的汇率时整批拒绝。网页入口在「管理账户 → 账户资料 → 记账币种 → 切换」。
+
 ## 账户资金流水
 
 用户确认整个投资账户只有一个券商渠道时，可用 `ledger_set_broker_channel`（`account_id`、持仓 `expected_version`、`request_id`、`channel`、`reason`）补记未标注的有效证券流水和期初股数。已有其他券商时拒绝整批操作；买卖、申购实际扣款和分红沿用原流水。`ledger_get_stock_book.default_channel` 返回设置后的默认渠道，以后新增证券流水省略渠道时使用它。

@@ -74,6 +74,7 @@ func mcpInstrumentSchema() mcpSchema {
 }
 
 func registerLedgerTools(server *mcp.Server, s MCPService, logger *slog.Logger) {
+	addLedgerTool(server, logger, currencyTool, "把账户本位币切换到另一种币种。只重述账户级金额：每条账户记录按它自己日期的历史汇率折算，证券成交价、数量与结算汇率不改写。先读取账户当前版本；同一账户已是该币种时拒绝。", mcpWriteSchema(currencyTool), false, true, s.ChangeCurrency)
 	addLedgerTool(server, logger, brokerChannelTool, "用户确认本投资账户只有一个券商渠道时，原子补记有效证券流水和期初股数中缺失的渠道，设为以后未填券商渠道的默认值。用账户当前持仓版本；如已有其他券商则拒绝，不会合并。", mcpWriteSchema(brokerChannelTool), false, false, func(ctx context.Context, in MCPBrokerChannelInput) (MCPStockWriteResult, error) {
 		return s.Write(ctx, brokerChannelTool, in)
 	})

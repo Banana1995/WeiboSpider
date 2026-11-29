@@ -93,7 +93,7 @@ func openWorkspace(ctx context.Context, cfg Config, logger *slog.Logger, persona
 		application.stockMarketWorker = ledger.NewStockMarketWorker(ledgerStore, quotes, fx, logger)
 		ledger.Handler{Store: ledgerStore, Logger: logger, FX: fx, Quotes: quotes, InstrumentSearch: quotes, Benchmark: benchmark, BenchmarkStatus: benchmark, Weekly: application.ledgerWorker, Dividends: application.dividendWorker}.Register(ledgerMux)
 		if cfg.LedgerMCPEnabled {
-			ledgerMux.Handle(ledger.MCPPath, ledger.NewMCPHandler(ledger.MCPService{Store: ledgerStore, Instruments: quotes, Dividends: application.dividendWorker}, logger))
+			ledgerMux.Handle(ledger.MCPPath, ledger.NewMCPHandler(ledger.MCPService{Store: ledgerStore, Instruments: quotes, Dividends: application.dividendWorker, FX: fx}, logger))
 		}
 		ledgerMux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 			httpapi.Fail(w, http.StatusNotFound, "not_found", "route not found")

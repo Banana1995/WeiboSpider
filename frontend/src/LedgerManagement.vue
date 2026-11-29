@@ -12,6 +12,7 @@ import {
   PendingWrite,
   request,
   type Account,
+  type Currency,
   type Instrument,
 } from "./ledger";
 import { validPortfolio, type Portfolio } from "./ledgerPortfolios";
@@ -136,6 +137,55 @@ async function saveName(account: Account) {
     nameError.value = errorText(failure(e));
   } finally {
     savingName.value = false;
+  }
+}
+const currencyDraft = ref<Currency | "">("");
+const currencyError = ref("");
+const savingCurrency = ref(false);
+function startCurrency(account: Account) {
+  currencyDraft.value = account.currency;
+  currencyError.value = "";
+}
+async function saveCurrency(account: Account) {
+  const next = currencyDraft.value;
+  if (
+    !next ||
+    next === account.currency ||
+    locked.value ||
+    savingCurrency.value
+  )
+    return;
+  savingCurrency.value = true;
+  currencyError.value = "";
+  try {
+    const updated = await request<Account>(
+      `/accounts/${encodeURIComponent(account.id)}`,
+      {
+        method: "PATCH",
+        headers: {
+          "Content-Type": "application/json",
+          "Idempotency-Key": newID(),
+        },
+        body: JSON.stringify({
+          currency: next,
+          expected_version: account.version,
+          reason: `用户切换账户本位币至 ${next}`,
+        }),
+      },
+    );
+    if (
+      !updated ||
+      updated.id !== account.id ||
+      updated.currency !== next ||
+      updated.version !== (BigInt(account.version) + 1n).toString()
+    )
+      throw new LedgerError("invalid_response");
+    currencyDraft.value = "";
+    emit("updated");
+  } catch (e) {
+    currencyError.value = errorText(failure(e));
+  } finally {
+    savingCurrency.value = false;
   }
 }
 function openImport() {
@@ -321,7 +371,59 @@ watch(
                 </div>
                 <div>
                   <dt>记账币种</dt>
-                  <dd>{{ item.currency }}</dd>
+                  <dd class="lp-account-currency">
+                    <template
+                      v-if="currencyDraft !== '' && detailId === item.id"
+                    >
+                      <select
+                        v-model="currencyDraft"
+                        :disabled="locked || savingCurrency"
+                      >
+                        <option>CNY</option>
+                        <option>HKD</option>
+                        <option>USD</option>
+                      </select>
+                      <button
+                        class="lp-text-button"
+                        type="button"
+                        :disabled="
+                          locked ||
+                          savingCurrency ||
+                          currencyDraft === item.currency
+                        "
+                        @click="saveCurrency(item)"
+                      >
+                        确认切换
+                      </button>
+                      <button
+                        class="lp-text-button"
+                        type="button"
+                        :disabled="savingCurrency"
+                        @click="currencyDraft = ''"
+                      >
+                        取消
+                      </button>
+                      <small class="lp-field-hint">
+                        切换只改账户本位币：历史转入、转出和总资产按各自日期的汇率折算，成交价与结算汇率不变。
+                      </small>
+                    </template>
+                    <template v-else>
+                      <span>{{ item.currency }}</span>
+                      <button
+                        class="lp-text-button"
+                        :disabled="locked"
+                        @click="startCurrency(item)"
+                      >
+                        切换
+                      </button>
+                    </template>
+                    <small
+                      v-if="currencyError && detailId === item.id"
+                      class="lp-error"
+                      role="alert"
+                      >{{ currencyError }}</small
+                    >
+                  </dd>
                 </div>
                 <div>
                   <dt>开始记录</dt>

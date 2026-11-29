@@ -14,6 +14,7 @@ type MCPService struct {
 	Store       *Store
 	Instruments InstrumentSearchProvider
 	Dividends   *DividendWorker
+	FX          FXProvider
 }
 
 func (s MCPService) Write(ctx context.Context, tool string, args any) (MCPStockWriteResult, error) {

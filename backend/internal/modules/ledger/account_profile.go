@@ -64,10 +64,16 @@ func (s *Store) UpdateAccountName(ctx context.Context, key, id, name, expected s
 
 func (h Handler) accountName(w http.ResponseWriter, r *http.Request, key string) {
 	input, ok := body[struct {
-		Name            string `json:"name"`
-		ExpectedVersion string `json:"expected_version"`
+		Name            string   `json:"name"`
+		Currency        Currency `json:"currency"`
+		ExpectedVersion string   `json:"expected_version"`
+		Reason          string   `json:"reason"`
 	}](w, r)
 	if !ok {
+		return
+	}
+	if input.Currency != "" {
+		h.switchCurrency(w, r, key, r.PathValue("id"), input.Currency, input.ExpectedVersion, input.Reason)
 		return
 	}
 	result, err := h.Store.UpdateAccountName(r.Context(), key, r.PathValue("id"), input.Name, input.ExpectedVersion)

@@ -202,6 +202,31 @@ func validateAccountReceipt(ctx context.Context, tx *sql.Tx, intent any, payload
 			return ErrCorrupt
 		}
 		return nil
+	case accountCurrencyIntent:
+		var result accountJSON
+		if decodeReceipt(payload, &result) != nil || result.ID != c.AccountID || result.Currency != c.Currency {
+			return ErrCorrupt
+		}
+		expected, err := positiveInteger(c.ExpectedVersion)
+		if err != nil || result.Version != strconv.FormatInt(expected+1, 10) {
+			return ErrCorrupt
+		}
+		var action, raw, correlation string
+		var version int64
+		if err := tx.QueryRowContext(ctx, `SELECT action,after_json,correlation_id,version FROM audit_log
+			WHERE id=? AND entity_type='account' AND entity_id=? AND account_id=? AND source='human'`,
+			auditID, c.AccountID, c.AccountID).Scan(&action, &raw, &correlation, &version); err != nil {
+			return ErrCorrupt
+		}
+		var audited accountJSON
+		if action != "replace" || correlation != key || version != expected+1 || decodeReceipt(raw, &audited) != nil || !reflect.DeepEqual(audited, result) {
+			return ErrCorrupt
+		}
+		info, err := scanAccountInfo(ctx, tx.QueryRowContext(ctx, accountInfoSelect+` WHERE id=?`, c.AccountID))
+		if err != nil || info.Currency != c.Currency || info.Version < expected+1 {
+			return ErrCorrupt
+		}
+		return nil
 	case reportedAccountIntent:
 		var result accountJSON
 		if err := decodeReceipt(payload, &result); err != nil {

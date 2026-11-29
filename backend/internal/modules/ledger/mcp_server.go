@@ -35,7 +35,7 @@ const ledgerMCPInstructions = `这是投资账户的记账服务，记录已发�
 当前支持 SH/SZ/HK 股票白名单和目录内的场内基金，账户支持 USD 不代表支持美股。`
 
 func NewMCPHandler(service MCPService, logger *slog.Logger) http.Handler {
-	server := mcp.NewServer(&mcp.Implementation{Name: "investment-ledger", Version: "1.13.0"}, &mcp.ServerOptions{
+	server := mcp.NewServer(&mcp.Implementation{Name: "investment-ledger", Version: "1.14.0"}, &mcp.ServerOptions{
 		Instructions: ledgerMCPInstructions, Capabilities: &mcp.ServerCapabilities{Tools: &mcp.ToolCapabilities{}},
 	})
 	registerLedgerTools(server, service, logger)

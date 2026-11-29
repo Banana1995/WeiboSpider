@@ -91,8 +91,11 @@ func (i mcpFlowIntent) check() error {
 		if _, err := positiveInteger(in.ExpectedVersion); err != nil {
 			return mcpInvalid("expected_version")
 		}
-		if in.Action != "" && in.Action != "replace" && in.Action != "void" {
+		if in.Action != "" && in.Action != "replace" && in.Action != "void" && in.Action != setNoteAction {
 			return mcpInvalid("action")
+		}
+		if in.Action == setNoteAction && (in.Note == nil || in.PostFlowAssets != nil || in.Date != "" || in.Amount != "" || in.Direction != "" || in.Channel != nil || in.Currency != "") {
+			return mcpInvalid("note", "post_flow_assets", "date", "amount", "direction")
 		}
 		if in.Action == "void" {
 			if in.Date != "" || in.Amount != "" || in.Note != nil || in.Channel != nil {
@@ -129,6 +132,10 @@ func (i mcpFlowIntent) command(key string, previous *AccountRecord) (AccountReco
 			return c, nil
 		}
 		entry = previous.AccountEntry
+		if in.Action == setNoteAction {
+			c.Entry = &entry
+			return c.withNote(*in.Note)
+		}
 		if p := in.PostFlowAssets; p != nil {
 			if entry.TotalAssets != nil {
 				return c, mcpIssue("conflict", "这笔流水已有总资产，请先核对原记录", "reload_state", "post_flow_assets")
@@ -163,6 +170,18 @@ func (i mcpFlowIntent) command(key string, previous *AccountRecord) (AccountReco
 		return c, ErrOperation
 	}
 	c.Entry = &entry
+	return c, nil
+}
+
+// Notes are user-facing labels, not financial facts. Changing only the label
+// must not resubmit the amount, direction or attached valuation.
+func (c AccountRecordCommand) withNote(note string) (AccountRecordCommand, error) {
+	if c.Entry == nil || !mcpText(note, 16384, false) {
+		return c, ErrOperation
+	}
+	e := *c.Entry
+	e.Note = note
+	c.Entry = &e
 	return c, nil
 }
 

@@ -50,8 +50,25 @@ func TestMCPPostFlowAssetsAttachToOriginalSequenceAndNativeCurrency(t *testing.T
 	require.Zero(t, *observation.Latest.TotalAssets)
 	require.Equal(t, u, mcpCall[MCPFlowWriteResult](t, c, flowEditTool, edit))
 	require.Equal(t, u, *mcpCall[MCPReceiptResult](t, c, "ledger_get_write_result", MCPReceiptQuery{"a", edit.RequestID}).AccountFlow)
+	// A label edit must not need, repeat, or alter the observed amount.
+	label := "买入示例证券 100 股"
+	noteEdit := MCPFlowInput{AccountID: "a", RequestID: "label-only", RecordID: a.ID, ExpectedVersion: u.Record.Version, Action: setNoteAction, Reason: "补交易说明", Note: &label}
+	unchanged := mcpCall[MCPFlowWriteResult](t, c, flowEditTool, noteEdit)
+	require.Equal(t, label, unchanged.Record.Note)
+	require.Equal(t, *u.Record.Flow, *unchanged.Record.Flow)
+	require.Equal(t, *u.Record.TotalAssets, *unchanged.Record.TotalAssets)
+	require.Equal(t, u.Record.Date, unchanged.Record.Date)
+	require.Equal(t, u.Record.Currency, unchanged.Record.Currency)
+	invalidLabel := noteEdit
+	invalidLabel.Note = nil
+	mcpReject(t, c, flowEditTool, invalidLabel)
+	invalidLabel = noteEdit
+	invalidLabel.PostFlowAssets = &MCPPostFlowAssets{"1.00", HKD, "positions_only"}
+	mcpReject(t, c, flowEditTool, invalidLabel)
+	require.Equal(t, unchanged, mcpCall[MCPFlowWriteResult](t, c, flowEditTool, noteEdit))
+	require.Equal(t, unchanged, *mcpCall[MCPReceiptResult](t, c, "ledger_get_write_result", MCPReceiptQuery{"a", noteEdit.RequestID}).AccountFlow)
 	edit.ExpectedVersion, edit.RequestID = u.Record.Version, "overwrite"
-	require.Equal(t, "conflict", mcpReject(t, c, flowEditTool, edit).Error.Code)
+	require.Equal(t, "version_conflict", mcpReject(t, c, flowEditTool, edit).Error.Code)
 	after, err := s.StockBook(ctx, MCPBookQuery{AccountID: "a"})
 	require.NoError(t, err)
 	require.Equal(t, book, after)

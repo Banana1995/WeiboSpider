@@ -117,34 +117,47 @@ func (r statementRow) stockInput() (*StockInput, error) {
 	return e, nil
 }
 
-// Called after validating the row and resolving the security's identity.
-func (r statementRow) readableNote(name string, quantity Quantity) string {
-	name = strings.ReplaceAll(name, "Ｂ", "B")
-	var action string
-	switch r.Kind {
-	case "dividend":
-		return name + "分红到账"
-	case "tax":
-		return name + "扣缴红利税"
-	case "sell":
-		action = "卖出"
-	case "subscribe":
-		action = "申购"
-	case "buy":
-		action = "买入"
+// fmtUnits renders an exact fixed-point value without insignificant zeros.
+func fmtUnits(value string) string {
+	whole, fraction, _ := strings.Cut(value, ".")
+	if whole == "" {
+		whole = "0"
 	}
-	unit := "股"
-	if listedFundName(r.Instrument.Market, r.Instrument.Code) != "" {
-		unit = "份"
-	}
-	whole, fraction, _ := strings.Cut(quantity.String(), ".")
 	for n := len(whole) - 3; n > 0; n -= 3 {
 		whole = whole[:n] + "," + whole[n:]
 	}
 	if fraction = strings.TrimRight(fraction, "0"); fraction != "" {
 		whole += "." + fraction
 	}
-	return action + name + " " + whole + " " + unit
+	return whole
+}
+
+// The record start already shows the date, so the note names the security and
+// the actual transaction: quantity, displayed unit price or cash amount.
+func (r statementRow) readableNote(name string, quantity Quantity) string {
+	name = strings.ReplaceAll(name, "Ｂ", "B")
+	amount, err := ParseMoney(r.Amount)
+	if err != nil {
+		return name
+	}
+	switch r.Kind {
+	case "dividend":
+		return name + "分红 " + fmtUnits(amount.String()) + " " + string(r.Currency)
+	case "tax":
+		return name + "红利税 " + fmtUnits(amount.String()) + " " + string(r.Currency)
+	}
+	action := map[string]string{"buy": "买入", "sell": "卖出", "subscribe": "申购"}[r.Kind]
+	unit := "股"
+	if listedFundName(r.Instrument.Market, r.Instrument.Code) != "" {
+		unit = "份"
+	}
+	// A subscription's displayed figure is NAV, but its real debit is the
+	// amount the broker took. Never present an unscaled figure as a unit price.
+	price, err := ParsePrice(r.Price)
+	if err != nil || r.Kind == "subscribe" || price <= 0 {
+		return action + name + " " + fmtUnits(quantity.String()) + " " + unit + "，实际扣款 " + fmtUnits(amount.String()) + " " + string(r.Currency)
+	}
+	return action + name + " " + fmtUnits(quantity.String()) + " " + unit + "，成交单价 " + fmtUnits(price.String()) + " " + string(r.Currency)
 }
 
 func (s MCPService) createBrokerAccount(ctx context.Context, in brokerAccountInput) (brokerAccountResult, error) {

@@ -33,9 +33,9 @@ func TestInitialStatementThroughMCP(t *testing.T) {
 	for _, p := range book.Positions {
 		names[p.Instrument.ID] = p.Instrument.Name
 	}
-	require.Equal(t, names[book.Entries[0].InstrumentID]+"分红到账", book.Entries[0].Note)
-	require.Equal(t, "申购"+names[book.Entries[4].InstrumentID]+" 50 份", book.Entries[4].Note)
-	require.Equal(t, "买入"+names[book.Entries[1].InstrumentID]+" 100 股", book.Entries[1].Note)
+	require.Equal(t, names[book.Entries[0].InstrumentID]+"分红 10.01 CNY", book.Entries[0].Note)
+	require.Equal(t, "申购"+names[book.Entries[4].InstrumentID]+" 50 份，实际扣款 107.16 CNY", book.Entries[4].Note)
+	require.Equal(t, "买入"+names[book.Entries[1].InstrumentID]+" 100 股，成交单价 10 CNY", book.Entries[1].Note)
 	for _, r := range in.Statement.Rows {
 		var proof string
 		id := "broker-row-" + receiptDigest(result.AccountID+"/"+r.SourceRef)

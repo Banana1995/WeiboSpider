@@ -46,7 +46,9 @@ import {
 } from "./ledgerBenchmark";
 
 const props = defineProps<{
-  account: Pick<Account, "id" | "name" | "currency">;
+  account: Pick<Account, "id" | "name" | "currency"> & {
+    opening_date?: string;
+  };
   portfolio?: Portfolio;
   refreshKey: number;
 }>();
@@ -536,8 +538,8 @@ watch([() => props.refreshKey, cacheEpoch], () => {
         <small v-else>{{
           summary.loading && !summary.data
             ? "正在读取"
-            : summary.data?.latest_asset_date
-              ? `以 ${summary.data.latest_asset_date} 明确资产加后续净转入计算`
+            : !portfolio && account.opening_date
+              ? `账本从 ${account.opening_date} 开始记账`
               : summary.error
                 ? "读取失败"
                 : "尚未记录总资产"

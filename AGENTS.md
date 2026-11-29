@@ -31,8 +31,8 @@
 
 ## 投资账本 MCP（2026-11-06）
 
-- Go platform 内置二十二个账本工具（服务版本 1.13.0），入口 `/api/platform/ledger/mcp`，官方 Go MCP SDK v1.8.0，无状态 Streamable HTTP/JSON。`LEDGER_MCP_ENABLED` 本地默认 false，开启要求 `LEDGER_ENABLED=true`；Compose 配置为 true，发布状态以实际部署为准。
-- `ledger_edit_account_cash_flow.post_flow_assets` 可在原流水的确切顺序上补一项总资产，须原值空白、版本相符，显式给出原记录币种、金额和估值范围。独立的周末观察值仍用 `ledger_record_asset_snapshot` 按日期查重后写入。
+- Go platform 内置二十二个账本工具（服务版本 1.14.0），入口 `/api/platform/ledger/mcp`，官方 Go MCP SDK v1.8.0，无状态 Streamable HTTP/JSON。`LEDGER_MCP_ENABLED` 本地默认 false，开启要求 `LEDGER_ENABLED=true`；Compose 配置为 true，发布状态以实际部署为准。
+- `ledger_edit_account_cash_flow` 的 `action:set_note` 只改该行备注，金额、日期、币种和已附估值保持原样；补总资产用 `post_flow_assets`，须原值空白、版本相符并显式给出原记录币种、金额和估值范围。独立的周末观察值仍用 `ledger_record_asset_snapshot` 按日期查重后写入。
 - 证券流水只改文字时，用 `ledger_edit_entry` 的 `action:set_note`、准确流水 ID、持仓版本和新 `note`。不重填金融字段。导入券商流水时，备注写证券名称和实际交易，凭证引用、时间、原单显示价格保存在创建审计中。
 - 历史总资产：先用 `ledger_get_asset_snapshot` 核对账户、日期和当天已记的观察值，再用 `ledger_record_asset_snapshot` 写用户确认金额，明确 `positions_only`（仅持仓市值）或 `positions_and_cash`（含现金）。有同日观察值则停止核对；成功后查当日记录或用原 `request_id` 查询回执。该操作无资金流，不改变券商现金余额。
 - `ledger_change_currency` 只改展示本位币。转入、转出、总资产保留原币金额；异币种的 `reporting` 单列该记录日期的参考汇率、实际报价日和折算金额。无可靠参考价整笔拒绝。结算凭证与券商原币现金不随展示币种改写。

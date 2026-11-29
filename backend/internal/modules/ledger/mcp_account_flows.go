@@ -14,19 +14,28 @@ const flowEditTool = "ledger_edit_account_cash_flow"
 const flowListTool = "ledger_list_account_cash_flows"
 
 type MCPFlowInput struct {
-	RequestID       string   `json:"request_id"`
-	AccountID       string   `json:"account_id"`
-	Currency        Currency `json:"currency,omitempty"`
-	SourceRef       string   `json:"source_ref,omitempty"`
-	RecordID        string   `json:"record_id,omitempty"`
-	ExpectedVersion string   `json:"expected_version,omitempty"`
-	Reason          string   `json:"reason,omitempty"`
-	Action          string   `json:"action,omitempty"`
-	Date            string   `json:"date,omitempty"`
-	Direction       string   `json:"direction,omitempty"`
-	Amount          string   `json:"amount,omitempty"`
-	Note            *string  `json:"note,omitempty"`
-	Channel         *string  `json:"channel,omitempty"`
+	RequestID       string             `json:"request_id"`
+	AccountID       string             `json:"account_id"`
+	Currency        Currency           `json:"currency,omitempty"`
+	SourceRef       string             `json:"source_ref,omitempty"`
+	RecordID        string             `json:"record_id,omitempty"`
+	ExpectedVersion string             `json:"expected_version,omitempty"`
+	Reason          string             `json:"reason,omitempty"`
+	Action          string             `json:"action,omitempty"`
+	Date            string             `json:"date,omitempty"`
+	Direction       string             `json:"direction,omitempty"`
+	Amount          string             `json:"amount,omitempty"`
+	Note            *string            `json:"note,omitempty"`
+	Channel         *string            `json:"channel,omitempty"`
+	PostFlowAssets  *MCPPostFlowAssets `json:"post_flow_assets,omitempty"`
+}
+
+// A valuation attached to the exact point in the account's existing timeline.
+// Its unit must match the original record, not necessarily today's reporting currency.
+type MCPPostFlowAssets struct {
+	Amount   string   `json:"amount"`
+	Currency Currency `json:"currency"`
+	Scope    string   `json:"scope"`
 }
 
 func (in MCPFlowInput) mcpWriteIdentity() MCPWriteFields {
@@ -51,6 +60,12 @@ func (i mcpFlowIntent) check() error {
 	}
 	if in.Channel != nil && *in.Channel != "" && !validChannelName(*in.Channel) {
 		return mcpInvalid("channel")
+	}
+	if p := in.PostFlowAssets; p != nil {
+		amount, err := ParseMoney(p.Amount)
+		if i.Tool != flowEditTool || in.Action == "void" || in.Currency != "" || in.Date != "" || in.Amount != "" || in.Direction != "" || in.Note != nil || in.Channel != nil || err != nil || amount < 0 || !p.Currency.valid() || (p.Scope != "positions_only" && p.Scope != "positions_and_cash") {
+			return mcpInvalid("post_flow_assets")
+		}
 	}
 	if in.Amount != "" || in.Direction != "" {
 		n, err := ParseMoney(in.Amount)
@@ -83,7 +98,7 @@ func (i mcpFlowIntent) check() error {
 			if in.Date != "" || in.Amount != "" || in.Note != nil || in.Channel != nil {
 				return mcpInvalid("date", "amount", "note", "channel")
 			}
-		} else if in.Date == "" && in.Amount == "" && in.Note == nil && in.Channel == nil {
+		} else if in.Date == "" && in.Amount == "" && in.Note == nil && in.Channel == nil && in.PostFlowAssets == nil {
 			return mcpInvalid("date", "amount", "note", "channel")
 		}
 	default:
@@ -114,6 +129,16 @@ func (i mcpFlowIntent) command(key string, previous *AccountRecord) (AccountReco
 			return c, nil
 		}
 		entry = previous.AccountEntry
+		if p := in.PostFlowAssets; p != nil {
+			if entry.TotalAssets != nil {
+				return c, mcpIssue("conflict", "这笔流水已有总资产，请先核对原记录", "reload_state", "post_flow_assets")
+			}
+			amount, err := ParseMoney(p.Amount)
+			if err != nil || amount < 0 {
+				return c, mcpInvalid("post_flow_assets.amount")
+			}
+			entry.TotalAssets = &amount
+		}
 	}
 	if in.Date != "" {
 		entry.Date = in.Date
@@ -189,6 +214,9 @@ func (s MCPService) writeFlow(ctx context.Context, tool string, in MCPFlowInput)
 				if in.Currency != "" && in.Currency != native && (in.Action == "void" || in.Amount == "" || r.TotalAssets != nil) {
 					return nil, 0, mcpInvalid("currency", "amount")
 				}
+				if p := in.PostFlowAssets; p != nil && p.Currency != native {
+					return nil, 0, mcpIssue("currency_mismatch", "流水后的总资产须以该条原记录币种表达", "reload_state", "post_flow_assets.currency")
+				}
 				prev = &r
 			}
 		}
@@ -235,7 +263,7 @@ func validateMCPFlowReceipt(ctx context.Context, tx *sql.Tx, i mcpFlowIntent, ra
 			return err
 		}
 	}
-	if i.Input.Currency != "" && denom != i.Input.Currency {
+	if i.Input.Currency != "" && denom != i.Input.Currency || i.Input.PostFlowAssets != nil && denom != i.Input.PostFlowAssets.Currency {
 		return ErrCorrupt
 	}
 	var stamp recordAuditMetadata

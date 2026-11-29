@@ -1,10 +1,61 @@
 package ledger
 
 import (
+	"context"
 	"testing"
 
 	"github.com/stretchr/testify/require"
 )
+
+func TestMCPPostFlowAssetsAttachToOriginalSequenceAndNativeCurrency(t *testing.T) {
+	s, _ := mcpFixture(t)
+	s.FX = valuationFX(func(_ context.Context, r FXRequest) (FXQuote, error) {
+		return FXQuote{Base: r.Base, Quote: r.Quote, Date: r.Date, RequestedDate: r.Date, Mode: "historical", Rate: 90000000, Source: "fixture", FetchedAt: "2026-09-06T00:00:00Z"}, nil
+	})
+	c, _ := mcpClient(t, s)
+	ctx := t.Context()
+	book, err := s.StockBook(ctx, MCPBookQuery{AccountID: "a"})
+	require.NoError(t, err)
+	create := MCPFlowInput{AccountID: "a", RequestID: "first-original", Currency: HKD, Date: "2026-09-05", Direction: "out", Amount: "20.21"}
+	a := mcpCall[MCPFlowWriteResult](t, c, flowCreateTool, create).Record
+	create.RequestID, create.Currency = "second-original", CNY
+	b := mcpCall[MCPFlowWriteResult](t, c, flowCreateTool, create).Record
+	edit := MCPFlowInput{AccountID: "a", RequestID: "first-value", RecordID: a.ID, ExpectedVersion: a.Version, Reason: "历史收盘估值", PostFlowAssets: &MCPPostFlowAssets{Amount: "222.22", Currency: HKD, Scope: "positions_only"}}
+	bad := edit
+	wrongUnit := *edit.PostFlowAssets
+	wrongUnit.Currency = CNY
+	bad.PostFlowAssets = &wrongUnit
+	require.Equal(t, "currency_mismatch", mcpReject(t, c, flowEditTool, bad).Error.Code)
+	bad = edit
+	bad.Action = "void"
+	mcpReject(t, c, flowEditTool, bad)
+	bad.Action, bad.Amount, bad.Direction = "replace", "1", "in"
+	mcpReject(t, c, flowEditTool, bad)
+	u := mcpCall[MCPFlowWriteResult](t, c, flowEditTool, edit)
+	require.Equal(t, a.ID, u.Record.ID)
+	require.Equal(t, a.Flow, u.Record.Flow)
+	require.Equal(t, a.Sequence, u.Record.Sequence)
+	require.Equal(t, a.Note, u.Record.Note)
+	require.Equal(t, HKD, u.Record.Currency)
+	require.Equal(t, Money(22222), *u.Record.TotalAssets)
+	p := mcpCall[MCPFlowPage](t, c, flowListTool, MCPFlowQuery{AccountID: "a", RecordID: a.ID})
+	require.Equal(t, Money(20000), *p.Items[0].Reporting.TotalAssets)
+	require.Equal(t, Money(-1819), *p.Items[0].Reporting.Flow)
+	second := edit
+	second.RequestID, second.RecordID, second.ExpectedVersion, second.PostFlowAssets = "second-value", b.ID, b.Version, &MCPPostFlowAssets{"0.00", CNY, "positions_only"}
+	mcpCall[MCPFlowWriteResult](t, c, flowEditTool, second)
+	observation := mcpCall[MCPAssetDay](t, c, assetReadTool, MCPAssetQuery{"a", create.Date})
+	require.Equal(t, 2, observation.Count)
+	require.Equal(t, b.ID, observation.Latest.ID)
+	require.Zero(t, *observation.Latest.TotalAssets)
+	require.Equal(t, u, mcpCall[MCPFlowWriteResult](t, c, flowEditTool, edit))
+	require.Equal(t, u, *mcpCall[MCPReceiptResult](t, c, "ledger_get_write_result", MCPReceiptQuery{"a", edit.RequestID}).AccountFlow)
+	edit.ExpectedVersion, edit.RequestID = u.Record.Version, "overwrite"
+	require.Equal(t, "conflict", mcpReject(t, c, flowEditTool, edit).Error.Code)
+	after, err := s.StockBook(ctx, MCPBookQuery{AccountID: "a"})
+	require.NoError(t, err)
+	require.Equal(t, book, after)
+}
 
 func TestMCPAccountFlowLifecycleThroughSDK(t *testing.T) {
 	s, _ := mcpFixture(t)

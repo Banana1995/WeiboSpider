@@ -69,11 +69,20 @@ func mcpWriteSchema(tool string) mcpSchema {
 			return mcpObject(p, "request_id", "account_id", "date", "direction", "amount")
 		}
 		p["record_id"] = mcpField(mcpID("目标账户资金流水ID"), "账户流水ID", "", "ledger", "用ledger_list_account_cash_flows定位准确记录。")
+		p["post_flow_assets"] = mcpField(mcpObject(mcpSchema{
+			"amount":   mcpFinancial("2", false, "该笔流水完成后的全部资产估值，可为零", "流水后总资产", "原记录币种", "按已确认的估值范围，这笔流水后的资产是多少？"),
+			"currency": mcpField(mcpEnum("CNY", "HKD", "USD"), "估值币种", "ISO 4217", "ledger", "从原账户流水读取币种；与本位币不同时按当日参考汇率换算。"),
+			"scope":    mcpField(mcpEnum("positions_only", "positions_and_cash"), "估值范围", "", "user", "估值仅含持仓，还是也包含现金？"),
+		}, "amount", "currency", "scope"), "流水后总资产", "", "user", "只补这笔流水原本空白的总资产；原币资金流、渠道、日期和备注保持原值。")
 		p["action"] = mcpField(mcpEnum("replace", "void"), "操作", "", "user", "保留并修改用replace；作废这笔流水用void。")
 		p["expected_version"] = mcpField(mcpSchema{"type": "string", "pattern": "^[1-9][0-9]{0,18}$"}, "流水版本", "", "ledger", "读取该笔账户流水的version。不要使用持仓版本。")
 		p["reason"] = mcpField(mcpSchema{"type": "string", "minLength": 1, "maxLength": 512, "x-ledger-nonblank": true}, "更正原因", "", "user", "为什么需要更正这笔转账？")
 		schema := mcpObject(p, "request_id", "account_id", "record_id", "expected_version", "reason")
 		schema["dependentRequired"] = map[string][]string{"amount": {"direction"}, "direction": {"amount"}}
+		schema["dependentSchemas"] = mcpSchema{"post_flow_assets": mcpSchema{
+			"properties": mcpSchema{"action": mcpSchema{"const": "replace"}},
+			"not":        mcpSchema{"anyOf": []any{mcpSchema{"required": []string{"date"}}, mcpSchema{"required": []string{"amount"}}, mcpSchema{"required": []string{"direction"}}, mcpSchema{"required": []string{"currency"}}, mcpSchema{"required": []string{"channel"}}, mcpSchema{"required": []string{"note"}}}},
+		}}
 		return schema
 	case "ledger_record_trade":
 		mcpMerge(p, mcpValueProperties(false))
@@ -351,6 +360,7 @@ func (s MCPService) WriteContract(ctx context.Context, q MCPContractQuery) (MCPW
 				out.UnresolvedContext = append(out.UnresolvedContext, "record_id")
 			}
 			out.ConditionalRequirements = append(out.ConditionalRequirements, MCPConditionalRequirement{"amount", "conditional", "修改金额或方向时两者都必须提供；其余字段省略时保持原值"})
+			out.ConditionalRequirements = append(out.ConditionalRequirements, MCPConditionalRequirement{"post_flow_assets", "conditional", "仅补空白的流水后总资产；提供amount、原记录currency及scope，不与资金流或备注编辑混用"})
 		}
 		return out, nil
 	}

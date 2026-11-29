@@ -164,39 +164,39 @@
   flex-wrap: wrap;
   align-items: baseline;
   gap: 4px 12px;
-  margin: 0 0 4px;
+  margin: 0;
   color: var(--lp-muted);
   font-size: 12px;
 }
-.ledger-page .lp-channel-row {
+.ledger-page .lp-channel-entry {
   display: flex;
-  flex-wrap: wrap;
+  flex-direction: column;
+  gap: 4px;
+  padding-top: 10px;
+}
+.ledger-page .lp-channel-entry + .lp-channel-entry {
+  margin-top: 10px;
+  border-top: 1px solid var(--lp-rule);
+}
+.ledger-page .lp-channel-entry-head {
+  display: flex;
   align-items: center;
-  gap: 8px;
-  margin: 8px 0;
+  justify-content: space-between;
+  gap: 12px;
 }
-.ledger-page .lp-channel-name {
-  flex: 0 1 30%;
-  min-width: 96px;
-  color: var(--lp-text);
+.ledger-page .lp-channel-entry-head .lp-channel-name {
   font-size: 13px;
+  font-weight: 600;
+  color: var(--lp-text);
 }
-.ledger-page .lp-channel-name input {
+.ledger-page .lp-channel-entry-head .lp-channel-name input {
   width: 100%;
+  font-weight: 400;
 }
-.ledger-page .lp-channel-amount {
-  flex: 1 1 140px;
-  min-width: 0;
-}
-.ledger-page .lp-channel-amount input {
+.ledger-page .lp-channel-entry label > input {
   width: 100%;
-  text-align: right;
+  font-size: 14px;
   font-variant-numeric: tabular-nums;
-}
-.ledger-page .lp-channel-row > small {
-  color: var(--lp-muted);
-  font-size: 12px;
-  white-space: nowrap;
 }
 .ledger-page .lp-chip-group button.lp-chip-add {
   display: inline-flex;
@@ -210,11 +210,18 @@
   line-height: 1;
 }
 .ledger-page .lp-channel-total {
-  padding-top: 8px;
+  display: flex;
+  align-items: baseline;
+  justify-content: flex-end;
+  gap: 6px;
+  margin: 12px 0 0;
+  padding-top: 10px;
   border-top: 1px solid var(--lp-rule);
+  color: var(--lp-muted);
+  font-size: 13px;
 }
 .ledger-page .lp-channel-total output {
-  margin: 0 4px;
+  color: var(--lp-text);
   font-size: 18px;
   font-weight: 600;
   font-variant-numeric: tabular-nums;

@@ -53,46 +53,52 @@ function reuse() {
         填入上次金额
       </button>
     </p>
-    <div v-for="(item, i) in modelValue" :key="i" class="lp-channel-row">
-      <label v-if="custom(item.name)" class="lp-channel-name">
-        <span class="sr-only">渠道名称 {{ i + 1 }}</span>
-        <input
-          :value="item.name"
-          :aria-label="`渠道名称 ${i + 1}`"
-          placeholder="渠道名称"
-          maxlength="128"
-          required
-          @input="update(i, 'name', $event)"
-        />
-      </label>
-      <span v-else class="lp-channel-name">{{ item.name }}</span>
-      <label class="lp-channel-amount">
-        <span class="sr-only">{{ item.name || `渠道 ${i + 1}` }}资产金额</span>
+    <div
+      v-for="(item, i) in modelValue"
+      :key="i"
+      class="lp-channel-entry lp-channel-row"
+    >
+      <div class="lp-channel-entry-head">
+        <label v-if="custom(item.name)" class="lp-channel-name">
+          <span class="sr-only">渠道名称 {{ i + 1 }}</span>
+          <input
+            :value="item.name"
+            :aria-label="`渠道名称 ${i + 1}`"
+            placeholder="渠道名称"
+            maxlength="128"
+            required
+            @input="update(i, 'name', $event)"
+          />
+        </label>
+        <span v-else class="lp-channel-name">{{ item.name }}</span>
+        <button
+          type="button"
+          class="lp-text-button"
+          :aria-label="`移除渠道 ${item.name || i + 1}`"
+          @click="
+            emit(
+              'update:modelValue',
+              modelValue.filter((_, n) => n !== i),
+            )
+          "
+        >
+          移除
+        </button>
+      </div>
+      <label>
+        金额 <small>{{ currency }}</small>
         <input
           :value="item.amount"
           :aria-label="`${item.name || `渠道 ${i + 1}`}资产金额`"
           inputmode="decimal"
-          placeholder="填写当前金额"
+          placeholder="0.00"
           required
           @input="update(i, 'amount', $event)"
         />
+        <small v-if="previous.has(item.name)" class="lp-field-hint"
+          >上次：{{ money(previous.get(item.name)) }}</small
+        >
       </label>
-      <small v-if="previous.has(item.name)"
-        >上次：{{ money(previous.get(item.name)) }}</small
-      >
-      <button
-        type="button"
-        class="lp-text-button"
-        :aria-label="`移除渠道 ${item.name || i + 1}`"
-        @click="
-          emit(
-            'update:modelValue',
-            modelValue.filter((_, n) => n !== i),
-          )
-        "
-      >
-        移除
-      </button>
     </div>
     <p class="lp-channel-total">
       合计资产 <output aria-live="polite">{{ money(total) }}</output>

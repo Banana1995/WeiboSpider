@@ -129,14 +129,6 @@ const flowDetail = (flow: { kind: string; quantity: string; price: string }) =>
         </template>
       </section>
 
-      <div class="stock-closed-foot">
-        <p class="stock-closed-note">
-          来自券商历史已清仓页面，仅做历史归因，不进入当前持仓、当前轮成本或账户资金流。
-        </p>
-        <p v-if="record.source" class="stock-closed-source">
-          <span>来源</span>{{ record.source }}
-        </p>
-      </div>
       <details class="stock-method stock-closed-method">
         <summary>金额与统计口径</summary>
         <p>

@@ -1022,24 +1022,6 @@
 .stock-closed-figures small {
   font-size: 0.75rem;
 }
-.stock-closed-source {
-  display: flex;
-  align-items: baseline;
-  gap: 8px;
-  margin: 0;
-  color: var(--lp-muted);
-  font-size: 0.75rem;
-  overflow-wrap: anywhere;
-}
-.stock-closed-source > span {
-  flex-shrink: 0;
-  padding: 1px 7px;
-  border-radius: 4px;
-  background: var(--lp-table-heading);
-  color: var(--lp-emphasis);
-  font-size: 0.6875rem;
-  font-weight: 600;
-}
 .stock-closed-flows {
   border: 1px solid var(--lp-rule);
   border-radius: 8px;
@@ -1130,32 +1112,6 @@
   font-size: 0.9375rem;
   font-weight: 600;
   overflow-wrap: anywhere;
-}
-.stock-closed-foot {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  padding: 12px 14px;
-  border-radius: 6px;
-  background: var(--lp-background);
-}
-.stock-closed-note {
-  display: flex;
-  align-items: flex-start;
-  gap: 8px;
-  margin: 0;
-  color: var(--lp-muted);
-  font-size: 0.75rem;
-  line-height: 1.65;
-}
-.stock-closed-note::before {
-  content: "";
-  flex-shrink: 0;
-  width: 6px;
-  height: 6px;
-  margin-top: 6px;
-  border-radius: 50%;
-  background: var(--lp-primary);
 }
 .ledger-page .stock-closed-method {
   margin-top: 0;

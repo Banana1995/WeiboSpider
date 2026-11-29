@@ -2,9 +2,9 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { flushPromises, mount, type VueWrapper } from "@vue/test-utils";
 import AccountRecords from "./AccountRecords.vue";
-import type { Account, Page } from "./ledger";
+import type { Account } from "./ledger";
 import type { AccountRecord } from "./accountRecords";
-import { money, recordPage } from "./ledgerView";
+import { money, recordPage, type AccountRecordPage } from "./ledgerView";
 import {
   createLedgerWorkspace,
   ledgerWorkspaceKey,
@@ -38,7 +38,7 @@ const sample = (overrides: Partial<AccountRecord> = {}): AccountRecord => ({
 });
 let wrapper: VueWrapper;
 let calls: { path: string; method: string }[];
-let responsePage: Page<AccountRecord>;
+let responsePage: AccountRecordPage;
 let failed: boolean;
 const workspace = () => createLedgerWorkspace(() => {});
 beforeEach(() => {
@@ -212,10 +212,19 @@ it("clears old rows on failed refresh instead of showing stale financial facts",
 });
 it("uses server cursors unchanged and returns through cursor history", async () => {
   const cursor = "2020-01-02:9007199254740993";
-  responsePage = { items: [sample()], next_cursor: cursor };
+  const firstTen = Array.from({ length: 10 }, (_, i) =>
+    sample({
+      id: `manual-${i}`,
+      sequence: (9007199254740993n + BigInt(9 - i)).toString(),
+    }),
+  );
+  responsePage = { items: firstTen, next_cursor: cursor, total_count: 11 };
   await start();
+  const label = () => wrapper.get(".lp-page-info").text().replace(/\s+/g, " ");
+  expect(label()).toBe("共 11 条 · 第 1 / 2 页");
   responsePage = {
     items: [sample({ id: "manual-earlier", sequence: "9007199254740992" })],
+    total_count: 11,
   };
   await wrapper
     .findAll("button")
@@ -225,7 +234,12 @@ it("uses server cursors unchanged and returns through cursor history", async () 
   expect(
     new URL(calls.at(-1)!.path, "http://localhost").searchParams.get("cursor"),
   ).toBe(cursor);
-  responsePage = { items: [sample()], next_cursor: cursor };
+  expect(label()).toBe("共 11 条 · 第 2 / 2 页");
+  expect(
+    wrapper.findAll("button").find((b) => b.text() === "下一页")!.element
+      .disabled,
+  ).toBe(true);
+  responsePage = { items: firstTen, next_cursor: cursor, total_count: 11 };
   await wrapper
     .findAll("button")
     .find((b) => b.text() === "上一页")!
@@ -234,6 +248,11 @@ it("uses server cursors unchanged and returns through cursor history", async () 
   expect(
     new URL(calls.at(-1)!.path, "http://localhost").searchParams.has("cursor"),
   ).toBe(false);
+  expect(label()).toBe("共 11 条 · 第 1 / 2 页");
+  responsePage = { items: [], total_count: 0 };
+  await wrapper.get("form").trigger("submit");
+  await flushPromises();
+  expect(label()).toBe("共 0 条 · 0 页");
 });
 it("rejects cross-account, out-of-filter and misordered pages without coercing IDs", () => {
   expect(() =>

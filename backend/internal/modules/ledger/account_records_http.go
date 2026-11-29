@@ -78,6 +78,12 @@ func (h Handler) writeAccountRecord(w http.ResponseWriter, r *http.Request, acti
 	}
 	httpapi.Write(w, status, result)
 }
+
+type accountRecordPage struct {
+	listJSON[AccountRecord]
+	TotalCount int `json:"total_count"`
+}
+
 func (h Handler) accountRecords(w http.ResponseWriter, r *http.Request) {
 	if !method(w, r, "GET", "HEAD", "POST") {
 		return
@@ -108,11 +114,14 @@ func (h Handler) accountRecords(w http.ResponseWriter, r *http.Request) {
 		args = append(args, to)
 	}
 	if status == "active" {
-		where += ` AND COALESCE(json_extract(payload,'$.voided'),0)=0`
+		where += ` AND voided=0`
 	}
 	if status == "voided" {
-		where += ` AND json_extract(payload,'$.voided')=1`
+		where += ` AND voided=1`
 	}
+	// Count the full filter, not just rows remaining after the cursor. Both
+	// queries run in the same read transaction.
+	filter, filterArgs := where, args
 	if cursor := values.Get("cursor"); cursor != "" {
 		date, sequence, ok := strings.Cut(cursor, ":")
 		n, e := positiveInteger(sequence)
@@ -120,21 +129,29 @@ func (h Handler) accountRecords(w http.ResponseWriter, r *http.Request) {
 			h.fail(w, r, ErrQuery)
 			return
 		}
-		where += ` AND (business_date<? OR (business_date=? AND CAST(stable_sequence AS INTEGER)<?))`
-		args = append(args, date, date, n)
+		where += ` AND (business_date,sequence)<(?,?)`
+		args = append(args, date, n)
 	}
-	result := listJSON[AccountRecord]{Items: []AccountRecord{}}
+	result := accountRecordPage{listJSON: listJSON[AccountRecord]{Items: []AccountRecord{}}}
 	err = h.Store.db.WithTx(r.Context(), func(tx *sql.Tx) error {
 		info, err := scanAccountInfo(r.Context(), tx.QueryRowContext(r.Context(), accountInfoSelect+` WHERE id=?`, id))
 		if err != nil {
 			return err
 		}
-		rows, err := tx.QueryContext(r.Context(), accountRecordSelect+where+` ORDER BY business_date DESC,CAST(stable_sequence AS INTEGER) DESC LIMIT ?`, append(args, limit)...)
+		if err := tx.QueryRowContext(r.Context(), `SELECT count(*) FROM account_records`+filter, filterArgs...).Scan(&result.TotalCount); err != nil {
+			return err
+		}
+		rows, err := tx.QueryContext(r.Context(), accountRecordSelect+where+` ORDER BY business_date DESC,sequence DESC LIMIT ?`, append(args, limit+1)...)
 		if err != nil {
 			return err
 		}
 		defer rows.Close()
 		for rows.Next() {
+			if len(result.Items) == limit {
+				last := result.Items[limit-1]
+				result.NextCursor = last.Date + ":" + last.Sequence
+				break
+			}
 			record, err := scanAccountRecord(rows)
 			if err != nil {
 				return err
@@ -150,10 +167,6 @@ func (h Handler) accountRecords(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		h.fail(w, r, err)
 		return
-	}
-	if len(result.Items) == limit {
-		last := result.Items[len(result.Items)-1]
-		result.NextCursor = last.Date + ":" + last.Sequence
 	}
 	httpapi.Write(w, 200, result)
 }

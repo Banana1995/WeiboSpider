@@ -12,6 +12,7 @@ import {
 } from "./ledgerReturns";
 import {
   money,
+  singleValuationEvidence,
   todayShanghai,
   validDay,
   type AnalysisBasis,
@@ -122,6 +123,11 @@ const rangeError = computed(() => {
     : "";
 });
 const result = computed(() => basis.data?.returns);
+const singleValuation = computed(() =>
+  !props.portfolio && range.value === "all" && basis.data
+    ? singleValuationEvidence(basis.data)
+    : null,
+);
 const rate = computed(() =>
   view.value === "personal" ? result.value?.modified_dietz : result.value?.twr,
 );
@@ -544,8 +550,12 @@ watch([() => props.refreshKey, cacheEpoch], () => {
         <strong
           :class="{ 'lp-negative': result?.profit.value?.startsWith('-') }"
           >{{ metricText(result?.profit, true) }}</strong
-        ><small>{{ effectiveRange }}</small>
-        <small v-if="result && result.period_days > 0" data-test="period-days"
+        ><small>{{
+          singleValuation
+            ? `唯一估值日 ${singleValuation.date}`
+            : effectiveRange
+        }}</small>
+        <small v-if="result && result.days > 0" data-test="period-days"
           >统计时长 {{ result.period_days }} 天</small
         >
       </div>
@@ -763,8 +773,25 @@ watch([() => props.refreshKey, cacheEpoch], () => {
       v-else-if="!rangeError && !basis.error"
       class="lp-empty lp-chart-empty"
     >
-      <h3>这个区间还画不出曲线</h3>
-      <p>
+      <template v-if="singleValuation">
+        <h3>只有一个估值日，还画不出收益曲线</h3>
+        <p>
+          截至 {{ singleValuation.date }}，共
+          {{ singleValuation.flowCount }} 笔资金流水，累计净投入
+          {{ money(singleValuation.net) }} {{ account.currency }}。
+        </p>
+        <p>
+          当日总资产 {{ money(singleValuation.assets) }}
+          {{ account.currency }}，与净投入的差额为
+          {{ money(singleValuation.difference) }}
+          {{ account.currency }}。在期初资产核实前，这个差额不能当作收益。
+        </p>
+        <p>
+          补一条更早的、统计范围相同的总资产记录，就能计算两次估值之间的收益。要看中途涨跌，还需要中间日期的估值。
+        </p>
+      </template>
+      <h3 v-else>这个区间还画不出曲线</h3>
+      <p v-if="!singleValuation">
         {{
           result?.profit.reason === "missing_opening"
             ? range === "all"

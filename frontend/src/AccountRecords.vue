@@ -1,17 +1,28 @@
 <script setup lang="ts">
 import LedgerDate from "./LedgerDate.vue";
 import LedgerDisclosure from "./LedgerDisclosure.vue";
-import { nextTick, onBeforeUnmount, reactive, ref, watch } from "vue";
-import { errorText, query, request, type Account, type Page } from "./ledger";
-import type { AccountRecord } from "./accountRecords";
-import { money, recordKind, recordPage, validDay } from "./ledgerView";
+import { computed, nextTick, onBeforeUnmount, reactive, ref, watch } from "vue";
+import { errorText, query, request, type Account } from "./ledger";
+import {
+  money,
+  recordKind,
+  recordPage,
+  validDay,
+  type AccountRecordPage,
+} from "./ledgerView";
 import { useLedgerRead } from "./useLedgerRead";
 import { useLedgerWorkspace } from "./useLedgerWorkspace";
 
 const props = defineProps<{ account: Account; refreshKey: number }>();
 const emit = defineEmits<{ edit: [id: string]; detail: [id: string] }>();
 const { navigationLocked: locked } = useLedgerWorkspace();
-const rows = reactive(useLedgerRead<Page<AccountRecord>>());
+const pageSize = 10;
+const rows = reactive(useLedgerRead<AccountRecordPage>());
+const totalPages = computed(() =>
+  rows.data?.total_count === undefined
+    ? null
+    : Math.ceil(rows.data.total_count / pageSize),
+);
 const from = ref("");
 const to = ref("");
 const showVoided = ref(false);
@@ -43,8 +54,8 @@ function load(cursor = "", index = 0, keep = false) {
   void rows
     .load(async (signal) =>
       recordPage(
-        await request<Page<AccountRecord>>(
-          `/accounts/${encodeURIComponent(id)}/records${query({ ...filters, limit: "10", cursor })}`,
+        await request<AccountRecordPage>(
+          `/accounts/${encodeURIComponent(id)}/records${query({ ...filters, limit: String(pageSize), cursor })}`,
           { signal },
         ),
         id,
@@ -55,7 +66,17 @@ function load(cursor = "", index = 0, keep = false) {
       ),
     )
     .then(() => {
-      if (current === generation && keep && !rows.error) page.value = index;
+      if (current !== generation || rows.error) return;
+      if (
+        index > 0 &&
+        (!rows.data?.items.length ||
+          (totalPages.value !== null && index >= totalPages.value))
+      ) {
+        cursors.value = [""];
+        load();
+        return;
+      }
+      if (keep) page.value = index;
     });
 }
 function filter() {
@@ -123,12 +144,12 @@ async function locate(event: { id: string; date: string; accountId: string }) {
     for (let n = 0; n < 100; n++) {
       if (signal.aborted) throw new Error("定位已取消");
       const result = recordPage(
-        await request<Page<AccountRecord>>(
+        await request<AccountRecordPage>(
           `/accounts/${encodeURIComponent(id)}/records${query({
             from: event.date,
             to: event.date,
             status: "active",
-            limit: "10",
+            limit: String(pageSize),
             cursor,
           })}`,
           { signal },
@@ -353,7 +374,7 @@ onBeforeUnmount(() => {
       <h3>没有符合条件的记录</h3>
       <p>从上方“记一笔”开始，或调整记录日期、显示已作废记录。</p>
     </div>
-    <footer class="lp-table-footer">
+    <footer v-if="rows.data && !rows.error" class="lp-table-footer">
       <div class="lp-pagination">
         <button
           :disabled="locked || rows.loading || page === 0"
@@ -361,10 +382,15 @@ onBeforeUnmount(() => {
         >
           上一页
         </button>
-        <span class="lp-page-info"
-          >第 {{ page + 1 }} 页 · 本页
-          {{ rows.data?.items.length ?? 0 }} 笔</span
-        >
+        <span class="lp-page-info" aria-live="polite">
+          <template v-if="totalPages !== null"
+            >共 {{ rows.data.total_count }} 条 ·
+            <template v-if="totalPages > 0"
+              >第 {{ page + 1 }} / {{ totalPages }} 页</template
+            ><template v-else>0 页</template></template
+          >
+          <template v-else>第 {{ page + 1 }} 页 · 总数暂不可用</template>
+        </span>
         <button
           :disabled="
             locked || rows.loading || !!rows.error || !rows.data?.next_cursor

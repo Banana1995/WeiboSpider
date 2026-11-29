@@ -123,6 +123,21 @@ func TestAccountRecordsStrictValidationAndExactSummary(t *testing.T) {
 	page2 := httpObject(t, f.request(t, "GET", "/accounts/a/records?limit=2&cursor="+page1["next_cursor"].(string), "", "", 200).Body.String())
 	require.Len(t, httpItems(t, page1), 2)
 	require.Len(t, httpItems(t, page2), 2)
+	require.Equal(t, float64(4), page1["total_count"])
+	require.Equal(t, page1["total_count"], page2["total_count"])
+	require.NotContains(t, page2, "next_cursor", "an exactly full final page has no successor")
+	filtered := "/accounts/a/records?limit=2&from=2099-01-01&to=2099-01-01"
+	f.request(t, "DELETE", "/accounts/a/records/manual-0", "void-first", `{"expected_version":"1","reason":"fixture"}`, 200)
+	active := f.get(t, filtered+"&status=active")
+	require.Equal(t, float64(2), active["total_count"])
+	require.NotContains(t, active, "next_cursor")
+	all := f.get(t, filtered+"&status=all")
+	last := f.get(t, filtered+"&status=all&cursor="+all["next_cursor"].(string))
+	require.Equal(t, float64(3), last["total_count"])
+	require.Len(t, httpItems(t, last), 1)
+	require.NotContains(t, last, "next_cursor")
+	require.Equal(t, float64(1), f.get(t, filtered+"&status=voided")["total_count"])
+	require.Equal(t, float64(0), f.get(t, "/accounts/a/records?to=2000-01-01")["total_count"])
 }
 
 func TestAccountRecordsRollbackConcurrencyAndDurableReceipts(t *testing.T) {

@@ -542,6 +542,58 @@ it("keeps a same-day inclusive duration of one, but requires zero when the closi
   );
 });
 
+it("shows the recorded net investment and a distinct valuation difference, not a return, for a lone valuation", async () => {
+  const flow = basis.points[0]!,
+    close = basis.points[1]!;
+  Object.assign(flow, {
+    flow: "90071992547409.99",
+    assets: null,
+    status: "unavailable",
+    source_date: "",
+    source_id: "",
+    source_version: "",
+  });
+  Object.assign(flow.record!, {
+    kind: "cash_flow",
+    flow: flow.flow,
+    total_assets: null,
+  });
+  Object.assign(basis, {
+    points: [flow, close],
+    opening: null,
+    closing: close,
+    net_flow: flow.flow,
+  });
+  const r = basis.returns;
+  Object.assign(r, {
+    effective_from: close.date,
+    effective_to: close.date,
+    opening: close,
+    closing: close,
+    days: 0,
+    period_days: 1,
+    net_flow: "0.00",
+    flows: [],
+    warnings: [],
+    curve: [{ ...r.curve[0]!, date: close.date, record_id: close.record_id }],
+  });
+  for (const key of [
+    "profit",
+    "modified_dietz",
+    "xirr",
+    "twr",
+    "twr_annualized",
+  ] as const)
+    r[key] = metric("unavailable", "no_interval");
+  await overview();
+  const text = wrapper.get(".lp-chart-empty").text();
+  expect(text).toContain("只有一个估值日");
+  expect(text).toContain("1 笔资金流水，累计净投入 90,071,992,547,409.99 CNY");
+  expect(text).toContain("差额为 -0.96 CNY");
+  expect(wrapper.find('[data-test="period-days"]').exists()).toBe(false);
+  expect(wrapper.findComponent(returnChart).exists()).toBe(false);
+});
+
 it("passes numeric samples with exact values and provenance to the chart without fabricating points", async () => {
   const original = structuredClone(basis);
   await overview();

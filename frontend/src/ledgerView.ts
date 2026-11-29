@@ -80,8 +80,10 @@ export function validRecord(r: AccountRecord, accountID: string) {
     (!r.quote_audit_id || versionString(r.quote_audit_id))
   );
 }
+export type AccountRecordPage = Page<AccountRecord> & { total_count?: number };
+
 export function recordPage(
-  value: Page<AccountRecord>,
+  value: AccountRecordPage,
   id: string,
   from: string,
   to: string,
@@ -92,6 +94,9 @@ export function recordPage(
     !value ||
     !Array.isArray(value.items) ||
     value.items.length > 100 ||
+    (value.total_count !== undefined &&
+      (!Number.isSafeInteger(value.total_count) ||
+        value.total_count < value.items.length)) ||
     (value.next_cursor !== undefined && typeof value.next_cursor !== "string")
   )
     throw new LedgerError("invalid_response");
@@ -168,6 +173,37 @@ export interface AnalysisBasis {
   }[];
   returns: LedgerReturns;
 }
+// A single confirmed closing value supports a reconciliation but not a return.
+// Use net_flow from the requested account timeline: returns.net_flow only covers
+// the return interval, which here has zero elapsed days.
+export function singleValuationEvidence(b: AnalysisBasis) {
+  const r = b.returns,
+    close = r.closing;
+  if (
+    r.requested_from ||
+    r.profit.reason !== "no_interval" ||
+    !close ||
+    close.assets === null ||
+    r.effective_from !== r.effective_to ||
+    close.date !== r.effective_to ||
+    (close.status !== "reported" && close.status !== "observed")
+  )
+    return null;
+  const cents = (v: string) => {
+    const [whole, fraction = ""] = v.split(".");
+    return BigInt(whole + fraction.padEnd(2, "0"));
+  };
+  const diff = cents(close.assets) - cents(b.net_flow);
+  const digits = (diff < 0n ? -diff : diff).toString().padStart(3, "0");
+  return {
+    date: close.date,
+    assets: close.assets,
+    net: b.net_flow,
+    difference: `${diff < 0n ? "-" : ""}${digits.slice(0, -2)}.${digits.slice(-2)}`,
+    flowCount: b.points.filter((p) => p.flow !== null).length,
+  };
+}
+
 export function validateBasis(
   b: AnalysisBasis,
   account: Pick<Account, "id" | "currency">,

@@ -228,10 +228,8 @@ func (s *Store) WriteAccountRecord(ctx context.Context, key string, c AccountRec
 		if c.ExpectedVersion != "" || !strings.HasPrefix(c.ID, "manual-") {
 			return nil, ErrOperation
 		}
-	} else {
-		if _, err := positiveInteger(c.ExpectedVersion); err != nil || strings.TrimSpace(c.Reason) == "" {
-			return nil, ErrOperation
-		}
+	} else if _, err := positiveInteger(c.ExpectedVersion); err != nil {
+		return nil, ErrOperation
 	}
 	if c.Action == VoidOperation {
 		if c.Entry != nil {

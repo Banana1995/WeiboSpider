@@ -209,7 +209,7 @@ it("keeps imported channel snapshots when editing a mixed flow and asset record"
   withChannels();
   await start("edit");
   expect(wrapper.findAll(".lp-channel-row")).toHaveLength(2);
-  await wrapper.get('input[maxlength="160"]').setValue("补充渠道");
+  await wrapper.get("textarea").setValue("Updated note");
   await wrapper.get("form").trigger("submit");
   await flushPromises();
   expect(JSON.parse(writes()[0]![1].body).entry).toMatchObject({
@@ -286,26 +286,26 @@ it("closes an unsaved new record on cancel without writing or offering deletion"
   expect(writes()).toHaveLength(0);
   expect(wrapper.emitted("close")).toHaveLength(1);
 });
-it("requires a reason for edits and retains the version and exact large amounts", async () => {
+it("edits without a reason and retains the version and exact large amounts", async () => {
   await start("edit");
   await wrapper.get('input[inputmode="decimal"]').setValue("90071992547409.01");
-  await wrapper.get("form").trigger("submit");
-  expect(writes()).toHaveLength(0);
-  await wrapper.get('input[maxlength="160"]').setValue("Synthetic correction");
+  expect(wrapper.text()).not.toContain("修改原因");
   await wrapper.get("form").trigger("submit");
   await flushPromises();
-  expect(JSON.parse(writes()[0]![1].body)).toMatchObject({
+  expect(writes()).toHaveLength(1);
+  const payload = JSON.parse(writes()[0]![1].body);
+  expect(payload).not.toHaveProperty("reason");
+  expect(payload).toMatchObject({
     expected_version: "1",
     entry: { flow: "90071992547409.01" },
-    reason: "Synthetic correction",
   });
 });
-it("confirms a void in the same dialog with a reason and makes only one DELETE", async () => {
+it("confirms a void without a reason and makes only one DELETE", async () => {
   await start();
   await click("删除记录");
   expect(wrapper.findAll("dialog")).toHaveLength(1);
   expect(writes()).toHaveLength(0);
-  await wrapper.get('input[maxlength="160"]').setValue("Synthetic duplicate");
+  expect(wrapper.text()).not.toContain("删除原因");
   await wrapper.get("form").trigger("submit");
   await flushPromises();
   expect(writes()).toHaveLength(1);
@@ -318,33 +318,24 @@ it("confirms the saved amounts, preserves the edit draft on back and deletes onl
   );
   await start("edit");
   await wrapper.get('input[inputmode="decimal"]').setValue("66.00");
-  await wrapper.get('input[maxlength="160"]').setValue("Draft correction");
   await click("删除记录");
   expect(wrapper.text()).toContain("25.50 CNY");
   expect(wrapper.text()).toContain("130.75 CNY");
   expect(wrapper.text()).not.toContain("66.00");
-  await wrapper.get("form").trigger("submit");
   expect(writes()).toHaveLength(0);
   await click("返回编辑");
   expect(
     (wrapper.get('input[inputmode="decimal"]').element as HTMLInputElement)
       .value,
   ).toBe("66.00");
-  expect(
-    (wrapper.get('input[maxlength="160"]').element as HTMLInputElement).value,
-  ).toBe("Draft correction");
   await click("删除记录");
-  await wrapper.get('input[maxlength="160"]').setValue("Duplicate");
   await wrapper.get("form").trigger("submit");
   await flushPromises();
   expect(writes()).toHaveLength(1);
   const [url, init] = writes()[0]!;
   expect(url).toMatch(/\/accounts\/a\/records\/r$/);
   expect(init.method).toBe("DELETE");
-  expect(JSON.parse(init.body)).toEqual({
-    expected_version: "3",
-    reason: "Duplicate",
-  });
+  expect(JSON.parse(init.body)).toEqual({ expected_version: "3" });
   expect(wrapper.emitted("close")).toHaveLength(1);
 });
 it("does not offer edits or voids for a voided record", async () => {
@@ -359,7 +350,7 @@ it("does not offer edits or voids for a voided record", async () => {
 });
 it("retries a lost write using the same body and key while protecting the draft", async () => {
   await start("edit");
-  await wrapper.get('input[maxlength="160"]').setValue("Synthetic correction");
+  await wrapper.get("textarea").setValue("Updated note");
   fetcher.mockRejectedValueOnce(new TypeError("Synthetic lost receipt"));
   await wrapper.get("form").trigger("submit");
   await flushPromises();

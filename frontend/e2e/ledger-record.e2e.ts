@@ -88,10 +88,16 @@ test("select a date in the modal, then delete a combined account record and rest
     await list.locator("summary").click();
   const row = list.getByRole("row").filter({ hasText: "Combined fixture" });
   await row.getByRole("button", { name: "编辑", exact: true }).click();
+  await expect(dialog.getByLabel("修改原因")).toHaveCount(0);
+  await dialog.getByLabel(/转出金额/).fill("25.00");
+  await dialog.getByRole("button", { name: "保存修改" }).click();
+  await expect(dialog).toHaveCount(0);
+  expect(await basis()).toMatchObject({ net_flow: "975.00" });
+  await row.getByRole("button", { name: "编辑", exact: true }).click();
   await dialog.getByRole("button", { name: "删除记录", exact: true }).click();
-  await expect(dialog).toContainText("20.00 CNY");
+  await expect(dialog).toContainText("25.00 CNY");
   await expect(dialog).toContainText("950.00 CNY");
-  await dialog.getByLabel("删除原因").fill("Duplicate fixture");
+  await expect(dialog.getByLabel("删除原因")).toHaveCount(0);
   await dialog.getByRole("button", { name: "确认删除" }).click();
   await expect(dialog).toHaveCount(0);
   await expect(row).toHaveCount(0);

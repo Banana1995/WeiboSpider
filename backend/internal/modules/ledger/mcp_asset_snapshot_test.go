@@ -9,7 +9,7 @@ import (
 func TestAssetSnapshotIsAnObservationWithRecoverableReceipt(t *testing.T) {
 	s, _ := mcpFixture(t)
 	c, _ := mcpClient(t, s)
-	in := MCPAssetInput{AccountID: "a", RequestID: "observation", Date: "2026-09-05", Currency: CNY, Amount: "1234.56", Scope: "positions_only", SourceRef: "synthetic"}
+	in := MCPAssetInput{AccountID: "a", RequestID: "observation", Date: "2026-09-05", Currency: CNY, Amount: "1234.56", Scope: "positions_only", Note: "按2026-09-04收盘价计算", SourceRef: "synthetic"}
 	q := MCPAssetQuery{in.AccountID, in.Date}
 	before := mcpCall[MCPBook](t, c, "ledger_get_stock_book", MCPBookQuery{AccountID: "a"})
 	empty := mcpCall[MCPAssetDay](t, c, assetReadTool, q)
@@ -18,13 +18,24 @@ func TestAssetSnapshotIsAnObservationWithRecoverableReceipt(t *testing.T) {
 	saved := mcpCall[MCPAssetResult](t, c, assetWriteTool, in)
 	require.Equal(t, Money(123456), *saved.Record.TotalAssets)
 	require.Nil(t, saved.Record.Flow)
-	require.Contains(t, saved.Record.Note, "不含券商现金")
+	require.Equal(t, "按2026-09-04收盘价计算", saved.Record.Note)
+	require.Equal(t, "positions_only", saved.Scope)
 	require.Equal(t, saved, mcpCall[MCPAssetResult](t, c, assetWriteTool, in))
 	receipt := mcpCall[MCPReceiptResult](t, c, "ledger_get_write_result", MCPReceiptQuery{in.AccountID, in.RequestID})
 	require.Equal(t, saved, *receipt.AssetSnapshot)
 	require.True(t, receipt.Definitive)
 	require.Nil(t, receipt.AccountFlow)
 	require.Nil(t, receipt.Result)
+	updatedNote := "精简备注"
+	noteEdit := MCPFlowInput{AccountID: "a", RequestID: "asset-note", RecordID: saved.Record.ID, ExpectedVersion: saved.Record.Version, Action: setNoteAction, Reason: "精简估值备注", Note: &updatedNote}
+	renamed := mcpCall[MCPFlowWriteResult](t, c, flowEditTool, noteEdit)
+	require.Equal(t, updatedNote, renamed.Record.Note)
+	require.Equal(t, "asset", renamed.Record.Kind)
+	require.Equal(t, Money(123456), *renamed.Record.TotalAssets)
+	require.Nil(t, renamed.Record.Flow)
+	require.Equal(t, renamed, *mcpCall[MCPReceiptResult](t, c, "ledger_get_write_result", MCPReceiptQuery{"a", noteEdit.RequestID}).AccountFlow)
+	voidAttempt := MCPFlowInput{AccountID: "a", RequestID: "asset-void", RecordID: saved.Record.ID, ExpectedVersion: renamed.Record.Version, Action: "void", Reason: "should reject"}
+	require.Equal(t, "record_not_found", mcpReject(t, c, flowEditTool, voidAttempt).Error.Code)
 	in.RequestID = "another-request"
 	duplicate := mcpReject(t, c, assetWriteTool, in)
 	require.Equal(t, "asset_already_recorded", duplicate.Error.Code)
@@ -33,7 +44,7 @@ func TestAssetSnapshotIsAnObservationWithRecoverableReceipt(t *testing.T) {
 	mcpReject(t, c, assetWriteTool, in)
 	day := mcpCall[MCPAssetDay](t, c, assetReadTool, q)
 	require.Equal(t, 1, day.Count)
-	require.Equal(t, saved.Record, *day.Latest)
+	require.Equal(t, renamed.Record, *day.Latest)
 	flows := mcpCall[MCPFlowPage](t, c, flowListTool, MCPFlowQuery{AccountID: "a"})
 	require.Empty(t, flows.Items)
 	require.Equal(t, before, mcpCall[MCPBook](t, c, "ledger_get_stock_book", MCPBookQuery{AccountID: "a"}))

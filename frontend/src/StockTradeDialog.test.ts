@@ -52,7 +52,7 @@ function start(mode: "buy" | "cash" = "buy", existing = false) {
     global: { provide: { [ledgerWorkspaceKey as symbol]: workspace } },
   });
 }
-it("saves two native cash balances atomically and rejects duplicate channel/currency rows", async () => {
+it("opens cash mode directly by channel and currency, prefills a single known channel, and rejects duplicates", async () => {
   const fetcher = vi.fn(
     async () =>
       new Response(
@@ -65,22 +65,44 @@ it("saves two native cash balances atomically and rejects duplicate channel/curr
       ),
   );
   vi.stubGlobal("fetch", fetcher);
-  start("cash");
-  const click = async (label: string) =>
-    wrapper
-      .findAll("button")
-      .find((b) => b.text().includes(label))!
-      .trigger("click");
-  await click("按渠道和币种填写");
-  await click("添加渠道或币种");
-  for (const ch of wrapper.findAll('[name="cash-channel"]'))
-    await ch.setValue("示例券商");
+  const item = {
+    ...stockItem(),
+    channels: [{ channel: "示例券商", quantity: "100.000000" }],
+  };
+  wrapper = mount(StockTradeDialog, {
+    props: {
+      account,
+      book: {
+        ...emptyStockBook(),
+        version: "1",
+        items: [item],
+      },
+      mode: "cash",
+    },
+    global: { provide: { [ledgerWorkspaceKey as symbol]: workspace } },
+  });
+  expect(wrapper.find('[name="cash"]').exists()).toBe(false);
+  expect(
+    (wrapper.get('[name="cash-channel"]').element as HTMLInputElement).value,
+  ).toBe("示例券商");
+  expect(
+    (wrapper.get('[name="cash-currency"]').element as HTMLSelectElement).value,
+  ).toBe("CNY");
+  await wrapper
+    .findAll("button")
+    .find((b) => b.text().includes("添加渠道或币种"))!
+    .trigger("click");
+  const channels = wrapper.findAll('[name="cash-channel"]');
+  const currencies = wrapper.findAll('[name="cash-currency"]');
+  expect((channels[1]!.element as HTMLInputElement).value).toBe("示例券商");
+  expect((currencies[1]!.element as HTMLSelectElement).value).toBe("HKD");
+  await currencies[1]!.setValue("CNY");
   const amounts = wrapper.findAll('[name="cash-amount"]');
   await amounts[0]!.setValue("400.01");
   await amounts[1]!.setValue("0.00");
   await wrapper.get("form").trigger("submit");
   expect(fetcher).not.toHaveBeenCalled();
-  await wrapper.findAll('[name="cash-currency"]')[1]!.setValue("HKD");
+  await currencies[1]!.setValue("HKD");
   await wrapper.get("form").trigger("submit");
   await flushPromises();
   const body = JSON.parse(workspaceRequestBody(fetcher));
@@ -183,7 +205,8 @@ it("freezes one command and key after a lost receipt and unlocks after retry", a
   });
   vi.stubGlobal("fetch", fetcher);
   start("cash");
-  await wrapper.get('[name="cash"]').setValue("5000");
+  await wrapper.get('[name="cash-channel"]').setValue("示例券商");
+  await wrapper.get('[name="cash-amount"]').setValue("5000");
   await wrapper.get("form").trigger("submit");
   await flushPromises();
   expect(workspace.locked.value).toBe(true);
@@ -213,7 +236,8 @@ it("rejects a mismatched successful receipt instead of losing the pending comman
     ),
   );
   start("cash");
-  await wrapper.get('[name="cash"]').setValue("100");
+  await wrapper.get('[name="cash-channel"]').setValue("示例券商");
+  await wrapper.get('[name="cash-amount"]').setValue("100");
   await wrapper.get("form").trigger("submit");
   await flushPromises();
   expect(workspace.locked.value).toBe(true);

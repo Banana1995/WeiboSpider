@@ -533,7 +533,8 @@ it("sets stock cash on an imported account, locks navigation on uncertainty and 
   const panel = wrapper.get('[data-test="stock-book"]');
   expect(panel.text()).toContain("添加第一只股票");
   await panel.get(".stock-cash").trigger("click");
-  await wrapper.get('[name="cash"]').setValue("100.00");
+  await wrapper.get('[name="cash-channel"]').setValue("示例券商");
+  await wrapper.get('[name="cash-amount"]').setValue("100.00");
   await wrapper.get(".stock-trade-form").trigger("submit");
   await flushPromises();
   expect(

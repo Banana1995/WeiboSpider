@@ -32,6 +32,14 @@ type mcpAssetIntent struct {
 }
 
 func (i mcpAssetIntent) command(key string) (AccountRecordCommand, error) {
+	return i.buildCommand(key, false)
+}
+
+func (i mcpAssetIntent) legacyCommand(key string) (AccountRecordCommand, error) {
+	return i.buildCommand(key, true)
+}
+
+func (i mcpAssetIntent) buildCommand(key string, includeScopePrefix bool) (AccountRecordCommand, error) {
 	in := i.Input
 	var c AccountRecordCommand
 	if i.Tool != assetWriteTool || !validID(in.AccountID) || !validID(in.RequestID) || !validDate(in.Date) || (in.Currency != "" && !in.Currency.valid()) || !mcpText(in.Note, 2000, false) || !mcpText(in.SourceRef, 256, false) {
@@ -41,17 +49,21 @@ func (i mcpAssetIntent) command(key string) (AccountRecordCommand, error) {
 	if err != nil || amount < 0 {
 		return c, mcpInvalid("amount")
 	}
-	var note string
+	var prefix string
 	switch in.Scope {
 	case "positions_only":
-		note = "股票池：仅持仓市值，不含券商现金"
+		prefix = "股票池：仅持仓市值，不含券商现金"
 	case "positions_and_cash":
-		note = "全账户：持仓市值及券商现金"
+		prefix = "全账户：持仓市值及券商现金"
 	default:
 		return c, mcpInvalid("scope")
 	}
-	if in.Note != "" {
-		note += "；" + in.Note
+	note := in.Note
+	if includeScopePrefix {
+		note = prefix
+		if in.Note != "" {
+			note += "；" + in.Note
+		}
 	}
 	return AccountRecordCommand{Action: CreateOperation, AccountID: in.AccountID, ID: "manual-" + receiptDigest(key), Currency: in.Currency, Entry: &AccountEntry{Kind: "asset", Date: in.Date, TotalAssets: &amount, Note: note}}, nil
 }
@@ -157,7 +169,10 @@ func validateMCPAssetReceipt(ctx context.Context, tx *sql.Tx, i mcpAssetIntent, 
 		return ErrCorrupt
 	}
 	if err = validateAccountReceipt(ctx, tx, c, raw, key, auditID); err != nil {
-		return err
+		legacy, lerr := i.legacyCommand(key)
+		if lerr != nil || validateAccountReceipt(ctx, tx, legacy, raw, key, auditID) != nil {
+			return err
+		}
 	}
 	out, err := i.result(key, raw)
 	if err != nil || (i.Input.Currency != "" && out.Record.Currency != i.Input.Currency) {

@@ -117,7 +117,7 @@ func (i mcpFlowIntent) command(key string, previous *AccountRecord) (AccountReco
 	c := AccountRecordCommand{Action: CreateOperation, AccountID: in.AccountID, ID: "manual-" + receiptDigest(key), Reason: in.Reason, Currency: in.Currency}
 	entry := AccountEntry{Kind: "cash_flow"}
 	if i.Tool == flowEditTool {
-		if previous == nil || previous.AccountID != in.AccountID || previous.ID != in.RecordID || previous.Kind != "cash_flow" {
+		if previous == nil || previous.AccountID != in.AccountID || previous.ID != in.RecordID || (previous.Kind != "cash_flow" && !(in.Action == setNoteAction && previous.Kind == "asset")) {
 			return c, mcpIssue("record_not_found", "没有匹配的账户资金流水", "select_existing", "record_id")
 		}
 		if previous.Version != in.ExpectedVersion {

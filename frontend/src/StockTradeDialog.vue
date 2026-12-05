@@ -4,7 +4,6 @@ import { computed, ref } from "vue";
 import LedgerDialog from "./LedgerDialog.vue";
 import LedgerSecurityDialog from "./LedgerSecurityDialog.vue";
 import {
-  decimal,
   errorText,
   failure,
   newID,
@@ -75,43 +74,65 @@ const quantity = ref(
 );
 const price = ref(props.entry?.price ?? "");
 const fee = ref(props.entry?.fee ?? "0");
-const amount = ref(
-  props.mode === "cash"
-    ? props.book.settlement_currency &&
-      props.book.settlement_currency !== props.account.currency
-      ? ""
-      : props.book.cash
-    : (props.entry?.amount ?? ""),
-);
+const amount = ref(props.entry?.amount ?? "");
 type DraftCash = CashBalance & { key: number; savedAmount?: string };
 let nextCashKey = 0;
-const cashRows = ref<DraftCash[]>(
-  (props.book.settlement_currency ? [] : (props.book.cash_balances ?? [])).map(
-    (r) => ({
-      ...r,
-      key: nextCashKey++,
-      savedAmount: r.amount,
-    }),
-  ),
-);
-const splitCash = ref(cashRows.value.length > 0);
-const channelNames = computed(() =>
-  [
+function collectChannels(b: StockBook) {
+  return [
     ...new Set(
       [
-        ...basis.value.items.flatMap((i) => i.channels.map((c) => c.channel)),
-        ...basis.value.entries.map((e) => e.channel),
-        ...(basis.value.cash_balances ?? []).map((c) => c.channel),
+        ...b.items.flatMap((i) => i.channels.map((c) => c.channel)),
+        ...b.entries.map((e) => e.channel),
+        ...(b.cash_balances ?? []).map((c) => c.channel),
       ].filter((s): s is string => !!s),
     ),
-  ].sort(),
-);
+  ].sort();
+}
+const channelNames = computed(() => collectChannels(basis.value));
+function initialCashRows(): DraftCash[] {
+  const existing = (
+    props.book.settlement_currency ? [] : (props.book.cash_balances ?? [])
+  ).map((r) => ({
+    ...r,
+    key: nextCashKey++,
+    savedAmount: r.amount,
+  }));
+  if (props.mode !== "cash" || existing.length > 0) return existing;
+  const known = collectChannels(props.book);
+  const prefillAmount =
+    !props.book.settlement_currency &&
+    props.book.cash_date &&
+    props.book.cash &&
+    props.book.cash !== "0.00"
+      ? props.book.cash
+      : "";
+  return [
+    {
+      key: nextCashKey++,
+      channel: known.length === 1 ? known[0]! : "",
+      currency: props.account.currency,
+      amount: prefillAmount,
+    },
+  ];
+}
+const cashRows = ref<DraftCash[]>(initialCashRows());
 function addCashRow() {
-  splitCash.value = true;
+  const lastChannel =
+    cashRows.value.at(-1)?.channel.trim() ||
+    (channelNames.value.length === 1 ? channelNames.value[0]! : "");
+  const used = new Set(
+    lastChannel
+      ? cashRows.value
+          .filter((r) => r.channel.trim() === lastChannel)
+          .map((r) => r.currency)
+      : [],
+  );
+  const nextCurrency =
+    cashCurrencies.find((c) => !used.has(c)) ?? props.account.currency;
   cashRows.value.push({
     key: nextCashKey++,
-    channel: "",
-    currency: props.account.currency,
+    channel: lastChannel,
+    currency: nextCurrency,
     amount: "",
   });
 }
@@ -147,7 +168,6 @@ const initial = JSON.stringify([
   fx.value,
   note.value,
   channel.value,
-  splitCash.value,
   cashRows.value,
 ]);
 const dirty = computed(
@@ -164,7 +184,6 @@ const dirty = computed(
       fx.value,
       note.value,
       channel.value,
-      splitCash.value,
       cashRows.value,
     ]),
 );
@@ -257,7 +276,6 @@ async function reloadBasis() {
     basis.value = b;
     if (props.mode === "cash" && b.cash_balances?.length) {
       const drafts = changedCash();
-      splitCash.value = true;
       cashRows.value = b.cash_balances.map((r) => {
         const draft = drafts.find(
           (d) => d.channel.trim() === r.channel && d.currency === r.currency,
@@ -321,30 +339,22 @@ function save() {
     id,
   };
   if (action === "cash") {
-    if (splitCash.value) {
-      const row = (r: DraftCash) => ({
-        channel: r.channel.trim(),
-        currency: r.currency,
-        amount: r.amount,
-      });
-      if (
-        !cashRows.value.length ||
-        !validCashBalances(cashRows.value.map(row))
-      ) {
-        validation.value =
-          "每行请填写渠道、币种和非负现金余额（最多两位小数）；同一渠道和币种只能填一行。";
-        return;
-      }
-      const changed = changedCash();
-      if (!changed.length) {
-        emit("close");
-        return;
-      }
-      payload.cash_balances = changed.map(row);
-    } else if (!decimal(amount.value, 2) || amount.value.startsWith("-")) {
-      validation.value = "请填写非负现金余额，最多两位小数。";
+    const row = (r: DraftCash) => ({
+      channel: r.channel.trim(),
+      currency: r.currency,
+      amount: r.amount,
+    });
+    if (!cashRows.value.length || !validCashBalances(cashRows.value.map(row))) {
+      validation.value =
+        "每行请填写渠道、币种和非负现金余额（最多两位小数）；同一渠道和币种只能填一行。";
       return;
-    } else payload.cash = amount.value;
+    }
+    const changed = changedCash();
+    if (!changed.length) {
+      emit("close");
+      return;
+    }
+    payload.cash_balances = changed.map(row);
   } else if (action !== "void" && action !== "clear_opening") {
     const i = security.value;
     if (
@@ -430,70 +440,60 @@ function save() {
           </p>
         </template>
         <template v-else-if="mode === 'cash'">
-          <template v-if="splitCash">
-            <p class="lp-field-hint">
-              按券商显示的币种填写现金余额，金额不需换算。{{
-                book.cash_balances?.length
-                  ? "只更新改动的行。"
-                  : "首次分渠道填写时，请列全当前余额。"
-              }}
-            </p>
-            <div v-for="(r, n) in cashRows" :key="r.key" class="stock-cash-row">
-              <label
-                >券商渠道<input
-                  v-model="r.channel"
-                  name="cash-channel"
-                  list="stock-known-channels"
-                  maxlength="128"
-                  :readonly="r.savedAmount !== undefined"
-                  required
-              /></label>
-              <label
-                >币种<select
-                  v-model="r.currency"
-                  name="cash-currency"
-                  :disabled="r.savedAmount !== undefined"
-                >
-                  <option v-for="ccy in cashCurrencies" :key="ccy" :value="ccy">
-                    {{ currencyName[ccy] }} {{ ccy }}
-                  </option>
-                </select></label
-              >
-              <label
-                >现金余额<input
-                  v-model="r.amount"
-                  name="cash-amount"
-                  inputmode="decimal"
-                  required
-              /></label>
-              <button
-                v-if="r.savedAmount === undefined"
-                type="button"
-                :aria-label="`移除第 ${n + 1} 行`"
-                @click="cashRows.splice(n, 1)"
-              >
-                移除
-              </button>
-            </div>
-            <button
-              type="button"
-              :disabled="cashRows.length >= 96"
-              @click="addCashRow"
-            >
-              ＋ 添加渠道或币种
-            </button>
-          </template>
-          <template v-else>
+          <p class="lp-field-hint">
+            按券商显示的币种填写现金余额，金额不需换算。{{
+              book.cash_balances?.length
+                ? "只更新改动的行。"
+                : "首次填写时，请列全当前余额。"
+            }}
+          </p>
+          <div v-for="(r, n) in cashRows" :key="r.key" class="stock-cash-row">
             <label
-              >当前现金余额（{{ account.currency }}）<input
-                v-model="amount"
-                name="cash"
-                inputmode="decimal"
+              >券商渠道<input
+                v-model="r.channel"
+                name="cash-channel"
+                list="stock-known-channels"
+                maxlength="128"
+                placeholder="例如 华泰 / 国金"
+                :readonly="r.savedAmount !== undefined"
                 required
-                autofocus
             /></label>
-            <button type="button" @click="addCashRow">按渠道和币种填写</button>
-          </template>
+            <label
+              >币种<select
+                v-model="r.currency"
+                name="cash-currency"
+                :disabled="r.savedAmount !== undefined"
+              >
+                <option v-for="ccy in cashCurrencies" :key="ccy" :value="ccy">
+                  {{ currencyName[ccy] }} {{ ccy }}
+                </option>
+              </select></label
+            >
+            <label
+              >现金余额<input
+                v-model="r.amount"
+                name="cash-amount"
+                inputmode="decimal"
+                placeholder="0.00"
+                :autofocus="n === 0"
+                required
+            /></label>
+            <button
+              v-if="r.savedAmount === undefined && cashRows.length > 1"
+              type="button"
+              :aria-label="`移除第 ${n + 1} 行`"
+              @click="cashRows.splice(n, 1)"
+            >
+              移除
+            </button>
+          </div>
+          <button
+            type="button"
+            :disabled="cashRows.length >= 96"
+            @click="addCashRow"
+          >
+            ＋ 添加渠道或币种
+          </button>
           <p class="lp-field-hint">
             更新现金余额不产生转入或转出。已包含在余额里的历史成交不会重复扣款。
           </p>

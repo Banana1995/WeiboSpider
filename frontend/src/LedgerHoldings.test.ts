@@ -109,12 +109,12 @@ it("catches up on returning to a hidden page and leaves an open cash edit alone"
   await flushPromises();
   expect(fetcher).toHaveBeenCalledTimes(2);
   await wrapper.get(".stock-cash").trigger("click");
-  await wrapper.get('[name="cash"]').setValue("87.65");
+  await wrapper.get('[name="cash-amount"]').setValue("87.65");
   await vi.advanceTimersByTimeAsync(20 * 60_000);
   expect(fetcher).toHaveBeenCalledTimes(2);
-  expect((wrapper.get('[name="cash"]').element as HTMLInputElement).value).toBe(
-    "87.65",
-  );
+  expect(
+    (wrapper.get('[name="cash-amount"]').element as HTMLInputElement).value,
+  ).toBe("87.65");
 });
 it("opens each stock with its costs and profits, preserving a visibly stale list after a failed refresh", async () => {
   let failed = false;

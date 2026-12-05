@@ -43,9 +43,9 @@ const selectedClosed = ref("");
 type StockFilter = "open" | "all" | "closed";
 const filter = ref<StockFilter>("open");
 const filterOptions: { key: StockFilter; label: string }[] = [
+  { key: "all", label: "全部" },
   { key: "open", label: "当前持仓" },
   { key: "closed", label: "已清仓" },
-  { key: "all", label: "全部" },
 ];
 const filterCount = (key: StockFilter) =>
   key === "open"

@@ -772,3 +772,144 @@ it("shows the channel composition bar only when multiple channels are completely
     wrapper.findAll(".stock-channel-share").map((el) => el.text()),
   ).toEqual(["60.0%", "40.0%"]);
 });
+
+it("sorts holdings by lifetime profit and closed positions by profit, quantity, and holding days", async () => {
+  const high: StockItem = {
+    ...domestic(),
+    instrument: {
+      ...domestic().instrument,
+      id: "high",
+      code: "600001",
+      name: "高盈股",
+    },
+    metrics: {
+      ...domestic().metrics,
+      total_profit: "500.00",
+      total_rate: "10.00",
+    },
+  };
+  const low: StockItem = {
+    ...domestic(),
+    instrument: {
+      ...domestic().instrument,
+      id: "low",
+      code: "600002",
+      name: "低盈股",
+    },
+    metrics: {
+      ...domestic().metrics,
+      total_profit: "-100.00",
+      total_rate: "-5.00",
+    },
+  };
+  const unknown: StockItem = {
+    ...domestic(),
+    instrument: {
+      ...domestic().instrument,
+      id: "unk",
+      code: "600003",
+      name: "暂缺股",
+    },
+    metrics: { ...domestic().metrics, total_profit: null, total_rate: null },
+  };
+  const makeClosed = (
+    id: string,
+    name: string,
+    code: string,
+    qty: string,
+    opened_on: string,
+    closed_on: string,
+    profit: string,
+  ): ClosedItem => ({
+    id: `c-${id}`,
+    version: "1",
+    sequence: id,
+    instrument_id: `ci-${id}`,
+    instrument: { id: `ci-${id}`, market: "SH", code, name, currency: "CNY" },
+    channel: "甲",
+    kind: "closed",
+    date: closed_on,
+    quantity: qty,
+    price: "0.000000",
+    fee: "0.00",
+    amount: "0.00",
+    fx: "0.00000000",
+    note: "",
+    voided: false,
+    created_at: "2026-10-01T00:00:00Z",
+    updated_at: "2026-10-01T00:00:00Z",
+    closed: {
+      opened_on,
+      closed_on,
+      quantity: qty,
+      income: "1000.00",
+      expense: "1000.00",
+      fees: "5.00",
+      profit,
+      profit_rate: "10.00",
+      flows: [],
+    },
+  });
+  await start({
+    ...book([low, unknown, high]),
+    closed: [
+      makeClosed(
+        "1",
+        "短持多赚",
+        "600101",
+        "100.000000",
+        "2026-09-01",
+        "2026-09-11",
+        "900.00",
+      ),
+      makeClosed(
+        "2",
+        "长持少赚",
+        "600102",
+        "500.000000",
+        "2025-01-01",
+        "2026-09-01",
+        "100.00",
+      ),
+    ],
+  });
+  expect(
+    wrapper
+      .findAll(".stock-filter button")
+      .map((b) => b.text().replace(/\d+$/, "")),
+  ).toEqual(["全部", "当前持仓", "已清仓"]);
+
+  const totalSort = wrapper
+    .findAll(".stock-list .stock-sort")
+    .find((b) => b.text().startsWith("累计盈亏"))!;
+  await totalSort.trigger("click");
+  expect(
+    wrapper.findAll(".stock-row .stock-identity strong").map((el) => el.text()),
+  ).toEqual(["高盈股", "低盈股", "暂缺股"]);
+  await totalSort.trigger("click");
+  expect(
+    wrapper.findAll(".stock-row .stock-identity strong").map((el) => el.text()),
+  ).toEqual(["低盈股", "高盈股", "暂缺股"]);
+
+  await wrapper
+    .findAll(".stock-filter button")
+    .find((b) => b.text().startsWith("已清仓"))!
+    .trigger("click");
+  const closedNames = () =>
+    wrapper
+      .findAll(".stock-closed-row .stock-identity strong")
+      .map((el) => el.text());
+  const closedSortBtn = (prefix: string) =>
+    wrapper
+      .findAll(".stock-closed-list .stock-sort")
+      .find((b) => b.text().startsWith(prefix))!;
+
+  await closedSortBtn("清仓数量").trigger("click");
+  expect(closedNames()).toEqual(["长持少赚", "短持多赚"]);
+  await closedSortBtn("持有区间").trigger("click");
+  expect(closedNames()).toEqual(["长持少赚", "短持多赚"]);
+  await closedSortBtn("已实现盈亏").trigger("click");
+  expect(closedNames()).toEqual(["短持多赚", "长持少赚"]);
+  await closedSortBtn("已实现盈亏").trigger("click");
+  expect(closedNames()).toEqual(["长持少赚", "短持多赚"]);
+});

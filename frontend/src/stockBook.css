@@ -672,6 +672,10 @@
   }
   .stock-sort-mobile {
     display: flex;
+    flex-wrap: wrap;
+  }
+  .stock-closed-list .stock-sort-mobile {
+    margin-bottom: 10px;
   }
   .ledger-page .stock-sort-mobile button {
     padding: 4px 9px;

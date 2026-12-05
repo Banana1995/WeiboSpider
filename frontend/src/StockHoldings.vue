@@ -58,15 +58,24 @@ const showVoided = ref(false);
 const detail = computed(() =>
   read.data?.items.find((row) => row.instrument.id === selected.value),
 );
-type SortKey = "value" | "weight" | "profit";
+type SortKey = "value" | "weight" | "profit" | "total_profit";
 const sortOptions: { key: SortKey; label: string }[] = [
   { key: "value", label: "市值" },
   { key: "weight", label: "持仓比例" },
   { key: "profit", label: "持仓盈亏" },
+  { key: "total_profit", label: "累计盈亏" },
 ];
 // Positions open sorted by their share of the account, largest first.
 const sortKey = ref<SortKey | "">("weight");
 const sortDir = ref<1 | -1>(-1);
+type ClosedSortKey = "quantity" | "holding_days" | "profit";
+const closedSortOptions: { key: ClosedSortKey; label: string }[] = [
+  { key: "quantity", label: "清仓数量" },
+  { key: "holding_days", label: "持有区间" },
+  { key: "profit", label: "已实现盈亏" },
+];
+const closedSortKey = ref<ClosedSortKey | "">("");
+const closedSortDir = ref<1 | -1>(-1);
 const accountCurrencyName = computed(
   () => ({ CNY: "人民币", HKD: "港币", USD: "美元" })[props.account.currency],
 );
@@ -91,7 +100,9 @@ const rows = computed(() => {
         ? row.account_market_value
         : key === "weight"
           ? row.weight
-          : row.metrics.profit,
+          : key === "profit"
+            ? row.metrics.profit
+            : row.metrics.total_profit,
     );
   return [...list].sort((a, b) => {
     const left = amount(a);
@@ -104,6 +115,26 @@ const rows = computed(() => {
   });
 });
 const closedGroups = computed(() => groupClosed(read.data?.closed ?? []));
+const sortedClosedGroups = computed(() => {
+  const list = closedGroups.value;
+  const key = closedSortKey.value;
+  if (!key) return list;
+  const value = (row: (typeof list)[number]) =>
+    key === "quantity"
+      ? magnitude(row.quantity)
+      : key === "holding_days"
+        ? BigInt(row.holdingDays)
+        : magnitude(row.profit);
+  return [...list].sort((a, b) => {
+    const left = value(a);
+    const right = value(b);
+    if (left === null && right === null) return 0;
+    if (left === null) return 1;
+    if (right === null) return -1;
+    if (left === right) return 0;
+    return (left < right ? -1 : 1) * closedSortDir.value;
+  });
+});
 const closedDetail = computed(() =>
   closedGroups.value.find(
     (group) => group.instrument.id === selectedClosed.value,
@@ -145,6 +176,16 @@ function sort(key: SortKey) {
 }
 const sortMark = (key: SortKey) =>
   sortKey.value === key ? (sortDir.value === -1 ? " ↓" : " ↑") : "";
+function sortClosed(key: ClosedSortKey) {
+  if (closedSortKey.value === key)
+    closedSortDir.value = closedSortDir.value === -1 ? 1 : -1;
+  else {
+    closedSortKey.value = key;
+    closedSortDir.value = -1;
+  }
+}
+const closedSortMark = (key: ClosedSortKey) =>
+  closedSortKey.value === key ? (closedSortDir.value === -1 ? " ↓" : " ↑") : "";
 type TradeEntry = StockEntry & {
   kind: "buy" | "sell" | "dividend" | "tax";
 };
@@ -438,7 +479,12 @@ defineExpose({ load });
               >
             </button>
           </div>
-          <div class="stock-sort-mobile" role="group" aria-label="持仓排序">
+          <div
+            v-if="showPositions && rows.length"
+            class="stock-sort-mobile"
+            role="group"
+            aria-label="持仓排序"
+          >
             <span>排序</span>
             <button
               v-for="option in sortOptions"
@@ -486,7 +532,14 @@ defineExpose({ load });
             >
               持仓盈亏 / 盈亏率{{ sortMark("profit") }}
             </button>
-            <span>累计盈亏 / 累计收益率</span>
+            <button
+              type="button"
+              class="stock-sort"
+              :aria-pressed="sortKey === 'total_profit'"
+              @click="sort('total_profit')"
+            >
+              累计盈亏 / 累计收益率{{ sortMark("total_profit") }}
+            </button>
             <span />
           </div>
           <button
@@ -569,15 +622,57 @@ defineExpose({ load });
           <h3 v-if="filter === 'all'" class="stock-section-head">
             已清仓<small>{{ closedGroups.length }} 只</small>
           </h3>
+          <div
+            v-if="closedGroups.length"
+            class="stock-sort-mobile"
+            role="group"
+            aria-label="已清仓排序"
+          >
+            <span>排序</span>
+            <button
+              v-for="option in closedSortOptions"
+              :key="option.key"
+              type="button"
+              :aria-pressed="closedSortKey === option.key"
+              @click="sortClosed(option.key)"
+            >
+              {{ option.label }}{{ closedSortMark(option.key) }}
+            </button>
+          </div>
           <p v-if="!closedGroups.length" class="lp-empty">
             还没有录入历史已清仓记录。
           </p>
-          <div v-else class="stock-list-labels" aria-hidden="true">
-            <span>股票</span><span>清仓数量</span><span>持有区间</span
-            ><span>渠道</span><span>已实现盈亏 / 收益率</span><span />
+          <div v-else class="stock-list-labels">
+            <span>股票</span>
+            <button
+              type="button"
+              class="stock-sort"
+              :aria-pressed="closedSortKey === 'quantity'"
+              @click="sortClosed('quantity')"
+            >
+              清仓数量{{ closedSortMark("quantity") }}
+            </button>
+            <button
+              type="button"
+              class="stock-sort"
+              :aria-pressed="closedSortKey === 'holding_days'"
+              @click="sortClosed('holding_days')"
+            >
+              持有区间{{ closedSortMark("holding_days") }}
+            </button>
+            <span>渠道</span>
+            <button
+              type="button"
+              class="stock-sort"
+              :aria-pressed="closedSortKey === 'profit'"
+              @click="sortClosed('profit')"
+            >
+              已实现盈亏 / 收益率{{ closedSortMark("profit") }}
+            </button>
+            <span />
           </div>
           <button
-            v-for="row in closedGroups"
+            v-for="row in sortedClosedGroups"
             :key="row.instrument.id"
             type="button"
             class="stock-grid-line stock-grid-row stock-closed-row"

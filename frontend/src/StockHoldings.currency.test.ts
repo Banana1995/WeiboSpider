@@ -198,6 +198,7 @@ it("drills into only the selected broker's shares, native values and cost in a s
   });
   await wrapper.get(".stock-toggle").trigger("click");
   const summary = wrapper.get(".stock-channel-summary");
+  expect(summary.find(".stock-channel-bar").exists()).toBe(false);
   const [a, b] = summary.findAll<HTMLButtonElement>(".stock-channel-row");
   expect(a!.text()).toContain("704.00");
   expect(a!.text()).toContain("-8.50");
@@ -542,7 +543,8 @@ it("lists recorded closed rounds under 已清仓 without mixing them into curren
   expect(wrapper.findAll(".stock-closed-row")).toHaveLength(0);
   const closedButton = wrapper
     .findAll(".stock-filter button")
-    .find((b) => b.text() === "已清仓")!;
+    .find((b) => b.text().startsWith("已清仓"))!;
+  expect(closedButton.text()).toContain("1");
   await closedButton.trigger("click");
   expect(wrapper.findAll(".stock-closed-row")).toHaveLength(1);
   expect(wrapper.get(".stock-closed-row").text()).toContain("+2,813.71");
@@ -700,7 +702,7 @@ it("merges the closed rounds of one stock into a single row and lists every roun
   await start({ ...book([]), closed: [second, first] });
   await wrapper
     .findAll(".stock-filter button")
-    .find((b) => b.text() === "已清仓")!
+    .find((b) => b.text().startsWith("已清仓"))!
     .trigger("click");
   const rows = wrapper.findAll(".stock-closed-row");
   expect(rows).toHaveLength(1);
@@ -724,4 +726,49 @@ it("merges the closed rounds of one stock into a single row and lists every roun
   expect(dialog.text()).toContain("卖出");
   expect(dialog.text()).toContain("买入");
   expect(dialog.findAll(".stock-closed-flows")).toHaveLength(2);
+});
+
+it("shows the channel composition bar only when multiple channels are completely valued", async () => {
+  const cn = domestic();
+  const single = {
+    channel: "甲",
+    cash_value: "100.00",
+    positions_value: "1100.00",
+    total_assets: "1200.00",
+    profit: "100.00",
+    holdings: [],
+  };
+  await start({
+    ...book([cn]),
+    cash: "100.00",
+    positions_value: "1100.00",
+    total_assets: "1200.00",
+    channel_summaries: [single],
+  });
+  expect(wrapper.find(".stock-channel-bar").exists()).toBe(false);
+  expect(wrapper.find(".stock-channel-share").exists()).toBe(false);
+
+  await wrapper.setProps({ refreshKey: 1 });
+  await start({
+    ...book([cn]),
+    cash: "400.00",
+    positions_value: "1600.00",
+    total_assets: "2000.00",
+    channel_summaries: [
+      { ...single, total_assets: "1200.00" },
+      {
+        channel: "乙",
+        cash_value: "300.00",
+        positions_value: "500.00",
+        total_assets: "800.00",
+        profit: "50.00",
+        holdings: [],
+      },
+    ],
+  });
+  expect(wrapper.find(".stock-channel-bar").exists()).toBe(true);
+  expect(wrapper.findAll(".stock-channel-segment")).toHaveLength(2);
+  expect(
+    wrapper.findAll(".stock-channel-share").map((el) => el.text()),
+  ).toEqual(["60.0%", "40.0%"]);
 });

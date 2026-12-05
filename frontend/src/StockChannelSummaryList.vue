@@ -32,8 +32,7 @@ const detail = computed(() =>
 watch(detail, (row) => {
   if (!row) selectedChannel.value = null;
 });
-const columns = [
-  { key: "total_assets", label: "总资产" },
+const facts = [
   { key: "positions_value", label: "持仓市值" },
   { key: "cash_value", label: "现金余额" },
   { key: "profit", label: "持仓盈亏" },
@@ -43,42 +42,119 @@ const columns = [
 }[];
 const signed = (v: string | null) =>
   `${stockTone(v) === "stock-gain" ? "+" : ""}${holdingMoney(v)}`;
+// One tonal family per channel; the cash part of a segment is a lighter tint
+// of the same hue so each broker reads as one block in the composition bar.
+const palette = [
+  "#1766b6",
+  "#3d9a8b",
+  "#c08a2e",
+  "#7a5bb5",
+  "#c0564b",
+  "#4f7f9f",
+];
+const tone = (index: number) => palette[index % palette.length]!;
+// Display-only shares; amounts themselves stay exact decimal strings.
+const amount = (v: string | null) => (v === null ? null : Number(v));
+const composition = computed(() => {
+  const total = amount(props.book.total_assets);
+  if (!total || total <= 0) return null;
+  const parts = rows.value.map((row, index) => ({
+    channel: row.channel,
+    name: row.name,
+    color: tone(index),
+    positions: amount(row.positions_value),
+    cash: amount(row.cash_value),
+    positionsValue: row.positions_value,
+    cashValue: row.cash_value,
+  }));
+  if (parts.some((p) => p.positions === null || p.cash === null)) return null;
+  return parts.map((p) => ({
+    ...p,
+    share: ((p.positions! + p.cash!) / total) * 100,
+    positionsShare: (p.positions! / total) * 100,
+    cashShare: (p.cash! / total) * 100,
+  }));
+});
+const visibleComposition = computed(
+  () => composition.value?.filter((p) => p.share > 0) ?? [],
+);
+const share = (channel: string) => {
+  if (rows.value.length <= 1) return "";
+  const part = composition.value?.find((p) => p.channel === channel);
+  return part ? `${part.share.toFixed(1)}%` : "";
+};
 </script>
 
 <template>
   <section class="stock-channel-summary" :aria-labelledby="`${id}-heading`">
-    <header class="stock-channel-heading">
+    <header class="stock-section-head stock-channel-heading">
       <h3 :id="`${id}-heading`">渠道汇总</h3>
-      <small>金额折合 {{ book.currency }}</small>
+      <small>{{ rows.length }} 个券商渠道，金额折合 {{ book.currency }}</small>
     </header>
-    <div class="stock-list-labels" aria-hidden="true">
-      <span>券商渠道</span>
-      <span v-for="column in columns" :key="column.key">{{ column.label }}</span
-      ><span />
-    </div>
-    <button
-      v-for="row in rows"
-      :key="row.channel"
-      type="button"
-      class="stock-grid-line stock-grid-row stock-channel-row"
-      aria-haspopup="dialog"
-      :disabled="locked"
-      @click="selectedChannel = row.channel"
+    <div
+      v-if="visibleComposition.length && rows.length > 1"
+      class="stock-channel-bar"
+      aria-hidden="true"
     >
-      <span class="stock-identity"
-        ><strong>{{ row.name }}</strong
-        ><small>{{
-          row.holdings.length ? `${row.holdings.length} 只持仓` : "仅现金"
-        }}</small></span
+      <span
+        v-for="part in visibleComposition"
+        :key="part.channel"
+        class="stock-channel-segment"
+        :style="{ '--seg': part.color, flexGrow: part.share }"
+        :title="`${part.name} ${part.share.toFixed(1)}%（持仓 ${holdingMoney(part.positionsValue)} / 现金 ${holdingMoney(part.cashValue)}）`"
+        ><i
+          v-if="part.positionsShare > 0"
+          class="stock-channel-segment-positions"
+          :style="{ flexGrow: part.positionsShare }" /><i
+          v-if="part.cashShare > 0"
+          class="stock-channel-segment-cash"
+          :style="{ flexGrow: part.cashShare }"
+      /></span>
+    </div>
+    <div class="stock-channel-tiles">
+      <button
+        v-for="(row, index) in rows"
+        :key="row.channel"
+        type="button"
+        class="stock-channel-row"
+        :style="{ '--seg': tone(index) }"
+        aria-haspopup="dialog"
+        :disabled="locked"
+        @click="selectedChannel = row.channel"
       >
-      <span v-for="col in columns" :key="col.key">
-        <small class="stock-channel-field">{{ col.label }}</small>
-        <strong :class="col.key === 'profit' ? stockTone(row.profit) : ''">{{
-          col.key === "profit" ? signed(row.profit) : holdingMoney(row[col.key])
-        }}</strong>
-      </span>
-      <span class="stock-chevron" aria-hidden="true">›</span>
-    </button>
+        <span class="stock-channel-name"
+          ><strong>{{ row.name }}</strong
+          ><small>{{
+            row.holdings.length ? `${row.holdings.length} 只持仓` : "仅现金"
+          }}</small
+          ><span class="stock-channel-meta"
+            ><span v-if="share(row.channel)" class="stock-channel-share">{{
+              share(row.channel)
+            }}</span
+            ><span class="stock-channel-chevron" aria-hidden="true"
+              >›</span
+            ></span
+          ></span
+        >
+        <span class="stock-channel-total"
+          ><small>总资产</small
+          ><strong>{{ holdingMoney(row.total_assets) }}</strong></span
+        >
+        <span class="stock-channel-facts">
+          <span v-for="fact in facts" :key="fact.key"
+            ><small>{{ fact.label }}</small
+            ><strong
+              :class="fact.key === 'profit' ? stockTone(row.profit) : ''"
+              >{{
+                fact.key === "profit"
+                  ? signed(row.profit)
+                  : holdingMoney(row[fact.key])
+              }}</strong
+            ></span
+          >
+        </span>
+      </button>
+    </div>
   </section>
 
   <LedgerDialog

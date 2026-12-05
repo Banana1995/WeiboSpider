@@ -44,9 +44,15 @@ type StockFilter = "open" | "all" | "closed";
 const filter = ref<StockFilter>("open");
 const filterOptions: { key: StockFilter; label: string }[] = [
   { key: "open", label: "当前持仓" },
-  { key: "all", label: "全部" },
   { key: "closed", label: "已清仓" },
+  { key: "all", label: "全部" },
 ];
+const filterCount = (key: StockFilter) =>
+  key === "open"
+    ? (read.data?.items.filter((row) => /[1-9]/.test(row.quantity)).length ?? 0)
+    : key === "closed"
+      ? closedGroups.value.length
+      : null;
 const limit = ref(30);
 const showVoided = ref(false);
 const detail = computed(() =>
@@ -424,7 +430,12 @@ defineExpose({ load });
               :aria-pressed="filter === option.key"
               @click="filter = option.key"
             >
-              {{ option.label }}
+              {{ option.label
+              }}<small
+                v-if="filterCount(option.key) !== null"
+                class="stock-filter-count"
+                >{{ filterCount(option.key) }}</small
+              >
             </button>
           </div>
           <div class="stock-sort-mobile" role="group" aria-label="持仓排序">
@@ -555,15 +566,21 @@ defineExpose({ load });
           class="stock-closed-list"
           aria-label="已清仓记录"
         >
-          <h3>已清仓</h3>
+          <h3 v-if="filter === 'all'" class="stock-section-head">
+            已清仓<small>{{ closedGroups.length }} 只</small>
+          </h3>
           <p v-if="!closedGroups.length" class="lp-empty">
             还没有录入历史已清仓记录。
           </p>
+          <div v-else class="stock-list-labels" aria-hidden="true">
+            <span>股票</span><span>清仓数量</span><span>持有区间</span
+            ><span>渠道</span><span>已实现盈亏 / 收益率</span><span />
+          </div>
           <button
             v-for="row in closedGroups"
             :key="row.instrument.id"
             type="button"
-            class="stock-closed-row"
+            class="stock-grid-line stock-grid-row stock-closed-row"
             :aria-label="`查看${row.instrument.name}已清仓记录`"
             @click="selectedClosed = row.instrument.id"
           >
@@ -572,14 +589,20 @@ defineExpose({ load });
               ><small
                 ><span class="stock-market">{{ row.instrument.market }}</span>
                 {{ row.instrument.code }}
-                <span class="stock-closed-badge">已清仓</span>
                 <span v-if="row.newStock" class="stock-new-badge"
                   >新股</span
                 ></small
               ></span
             >
             <span
-              ><strong>{{ holdingNumber(row.quantity) }} 股</strong
+              ><small class="stock-column-label">清仓数量</small
+              ><strong>{{ holdingNumber(row.quantity) }} 股</strong></span
+            >
+            <span
+              ><small class="stock-column-label">持有区间</small
+              ><strong>{{
+                row.rounds.length > 1 ? "多轮累计" : `${row.holdingDays} 天`
+              }}</strong
               ><small
                 >{{ row.openedOn }} ~ {{ row.closedOn
                 }}<template v-if="row.rounds.length > 1">
@@ -588,10 +611,11 @@ defineExpose({ load });
               ></span
             >
             <span
-              ><strong>{{ row.channelLabel }}</strong
-              ><small>渠道</small></span
+              ><small class="stock-column-label">渠道</small
+              ><strong>{{ row.channelLabel }}</strong></span
             >
             <span :class="stockTone(row.profit)"
+              ><small class="stock-column-label">已实现盈亏</small
               ><strong>{{ signed(row.profit) }}</strong
               ><small :class="stockTone(row.profit)">{{
                 percent(row.profitRate)

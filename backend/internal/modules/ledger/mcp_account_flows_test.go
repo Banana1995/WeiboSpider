@@ -42,7 +42,7 @@ func TestMCPPostFlowAssetsAttachToOriginalSequenceAndNativeCurrency(t *testing.T
 	require.Equal(t, Money(20000), *p.Items[0].Reporting.TotalAssets)
 	require.Equal(t, Money(-1819), *p.Items[0].Reporting.Flow)
 	second := edit
-	second.RequestID, second.RecordID, second.ExpectedVersion, second.PostFlowAssets = "second-value", b.ID, b.Version, &MCPPostFlowAssets{"0.00", CNY, "positions_only"}
+	second.RequestID, second.RecordID, second.ExpectedVersion, second.PostFlowAssets = "second-value", b.ID, b.Version, &MCPPostFlowAssets{Amount: "0.00", Currency: CNY, Scope: "positions_only"}
 	mcpCall[MCPFlowWriteResult](t, c, flowEditTool, second)
 	observation := mcpCall[MCPAssetDay](t, c, assetReadTool, MCPAssetQuery{"a", create.Date})
 	require.Equal(t, 2, observation.Count)
@@ -63,7 +63,7 @@ func TestMCPPostFlowAssetsAttachToOriginalSequenceAndNativeCurrency(t *testing.T
 	invalidLabel.Note = nil
 	mcpReject(t, c, flowEditTool, invalidLabel)
 	invalidLabel = noteEdit
-	invalidLabel.PostFlowAssets = &MCPPostFlowAssets{"1.00", HKD, "positions_only"}
+	invalidLabel.PostFlowAssets = &MCPPostFlowAssets{Amount: "1.00", Currency: HKD, Scope: "positions_only"}
 	mcpReject(t, c, flowEditTool, invalidLabel)
 	require.Equal(t, unchanged, mcpCall[MCPFlowWriteResult](t, c, flowEditTool, noteEdit))
 	require.Equal(t, unchanged, *mcpCall[MCPReceiptResult](t, c, "ledger_get_write_result", MCPReceiptQuery{"a", noteEdit.RequestID}).AccountFlow)
@@ -72,6 +72,59 @@ func TestMCPPostFlowAssetsAttachToOriginalSequenceAndNativeCurrency(t *testing.T
 	after, err := s.StockBook(ctx, MCPBookQuery{AccountID: "a"})
 	require.NoError(t, err)
 	require.Equal(t, book, after)
+}
+
+func TestMCPCorrectExistingPostFlowAssets(t *testing.T) {
+	s, _ := mcpFixture(t)
+	s.FX = valuationFX(func(_ context.Context, r FXRequest) (FXQuote, error) {
+		return FXQuote{Base: r.Base, Quote: r.Quote, Date: r.Date, RequestedDate: r.Date, Mode: "historical", Rate: 90000000, Source: "fixture", FetchedAt: "2026-09-06T00:00:00Z"}, nil
+	})
+	c, _ := mcpClient(t, s)
+	channel, note, zero, wrong := "示例渠道", "保留原转入说明", "0.00", "100.00"
+	create := MCPFlowInput{AccountID: "a", RequestID: "original-flow", Date: "2026-09-05", Currency: HKD, Direction: "in", Amount: "15.20", Channel: &channel, Note: &note}
+	original := mcpCall[MCPFlowWriteResult](t, c, flowCreateTool, create).Record
+	correct := MCPFlowInput{AccountID: "a", RequestID: "correct-value", RecordID: original.ID, ExpectedVersion: original.Version, Reason: "核对历史市值", Action: "replace", PostFlowAssets: &MCPPostFlowAssets{Amount: "134.56", Currency: HKD, Scope: "positions_and_cash", ExpectedAmount: &zero}}
+	// A blank is not a zero valuation. A failed comparison does not consume the request.
+	require.Equal(t, "conflict", mcpReject(t, c, flowEditTool, correct).Error.Code)
+	fill := correct
+	fill.RequestID, fill.Action, fill.PostFlowAssets = "fill-zero", "", &MCPPostFlowAssets{Amount: zero, Currency: HKD, Scope: "positions_and_cash"}
+	filled := mcpCall[MCPFlowWriteResult](t, c, flowEditTool, fill)
+	correct.ExpectedVersion = filled.Record.Version
+	check := func(mutate func(*MCPFlowInput), code string) {
+		t.Helper()
+		v, p := correct, *correct.PostFlowAssets
+		v.PostFlowAssets = &p
+		mutate(&v)
+		require.Equal(t, code, mcpReject(t, c, flowEditTool, v).Error.Code)
+	}
+	check(func(v *MCPFlowInput) { v.PostFlowAssets.ExpectedAmount = nil }, "conflict")
+	check(func(v *MCPFlowInput) { v.PostFlowAssets.ExpectedAmount = &wrong }, "conflict")
+	check(func(v *MCPFlowInput) { v.ExpectedVersion = original.Version }, "version_conflict")
+	check(func(v *MCPFlowInput) { v.PostFlowAssets.Currency = CNY }, "currency_mismatch")
+	check(func(v *MCPFlowInput) { v.Action = "" }, "invalid_input")
+	check(func(v *MCPFlowInput) { v.Note = &note }, "invalid_input")
+	withBreakdown := filled.Record
+	withBreakdown.ChannelAssets = []ChannelAsset{{Name: channel, Amount: filled.Record.TotalAssets}}
+	_, err := (mcpFlowIntent{flowEditTool, correct}).command("synthetic-key", &withBreakdown)
+	require.Equal(t, "conflict", mcpToolFailure(err).Code)
+
+	contract := mcpCall[MCPWriteContract](t, c, "ledger_get_write_contract", MCPContractQuery{ToolName: flowEditTool, Action: "replace", AccountID: "a", RecordID: original.ID})
+	require.Equal(t, correct.ExpectedVersion, contract.KnownContext["expected_version"])
+	require.Equal(t, "conditional", contractRequirement(t, contract, "post_flow_assets.expected_amount").Status)
+	result := mcpCall[MCPFlowWriteResult](t, c, flowEditTool, correct)
+	expected := filled.Record
+	value := Money(13456)
+	expected.TotalAssets, expected.Version, expected.UpdatedAt = &value, "3", result.Record.UpdatedAt
+	require.Equal(t, expected, result.Record)
+	require.Equal(t, result, mcpCall[MCPFlowWriteResult](t, c, flowEditTool, correct))
+	require.Equal(t, result, *mcpCall[MCPReceiptResult](t, c, "ledger_get_write_result", MCPReceiptQuery{"a", correct.RequestID}).AccountFlow)
+	require.Equal(t, filled, *mcpCall[MCPReceiptResult](t, c, "ledger_get_write_result", MCPReceiptQuery{"a", fill.RequestID}).AccountFlow)
+	d := mcpCall[MCPAssetDay](t, c, assetReadTool, MCPAssetQuery{"a", create.Date})
+	require.Equal(t, 1, d.Count)
+	require.Equal(t, original.ID, d.Latest.ID)
+	page := mcpCall[MCPFlowPage](t, c, flowListTool, MCPFlowQuery{AccountID: "a", RecordID: original.ID})
+	require.Equal(t, Money(12110), *page.Items[0].Reporting.TotalAssets)
+	require.Equal(t, Money(1368), *page.Items[0].Reporting.Flow)
 }
 
 func TestMCPAccountFlowLifecycleThroughSDK(t *testing.T) {

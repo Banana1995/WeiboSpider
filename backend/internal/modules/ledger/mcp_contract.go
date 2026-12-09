@@ -69,11 +69,14 @@ func mcpWriteSchema(tool string) mcpSchema {
 			return mcpObject(p, "request_id", "account_id", "date", "direction", "amount")
 		}
 		p["record_id"] = mcpField(mcpID("目标账户资金流水ID"), "账户流水ID", "", "ledger", "用ledger_list_account_cash_flows定位准确记录。")
+		oldAssets := mcpFinancial("2", false, "更正已有总资产时必须匹配原记录的金额；首次补空值时省略", "原总资产", "原记录币种", "从原流水读取 total_assets；已记录的零也须明确传零。")
+		oldAssets["x-ledger-source"] = "ledger"
 		p["post_flow_assets"] = mcpField(mcpObject(mcpSchema{
-			"amount":   mcpFinancial("2", false, "该笔流水完成后的全部资产估值，可为零", "流水后总资产", "原记录币种", "按已确认的估值范围，这笔流水后的资产是多少？"),
-			"currency": mcpField(mcpEnum("CNY", "HKD", "USD"), "估值币种", "ISO 4217", "ledger", "从原账户流水读取币种；与本位币不同时按当日参考汇率换算。"),
-			"scope":    mcpField(mcpEnum("positions_only", "positions_and_cash"), "估值范围", "", "user", "估值仅含持仓，还是也包含现金？"),
-		}, "amount", "currency", "scope"), "流水后总资产", "", "user", "只补这笔流水原本空白的总资产；原币资金流、渠道、日期和备注保持原值。")
+			"expected_amount": oldAssets,
+			"amount":          mcpFinancial("2", false, "该笔流水完成后的全部资产估值，可为零", "流水后总资产", "原记录币种", "按已确认的估值范围，这笔流水后的资产是多少？"),
+			"currency":        mcpField(mcpEnum("CNY", "HKD", "USD"), "估值币种", "ISO 4217", "ledger", "从原账户流水读取币种；与本位币不同时按当日参考汇率换算。"),
+			"scope":           mcpField(mcpEnum("positions_only", "positions_and_cash"), "估值范围", "", "user", "估值仅含持仓，还是也包含现金？"),
+		}, "amount", "currency", "scope"), "流水后总资产", "", "user", "首次补空值省略 expected_amount；更正已有估值用 action:replace，并提供刚读到的原总资产 expected_amount。只改估值。")
 		p["action"] = mcpField(mcpEnum("replace", "void", setNoteAction), "操作", "", "user", "只改备注用set_note；保留并修改金额或日期用replace；作废用void。")
 		p["expected_version"] = mcpField(mcpSchema{"type": "string", "pattern": "^[1-9][0-9]{0,18}$"}, "流水版本", "", "ledger", "读取该笔账户流水的version。不要使用持仓版本。")
 		p["reason"] = mcpField(mcpSchema{"type": "string", "minLength": 1, "maxLength": 512, "x-ledger-nonblank": true}, "更正原因", "", "user", "为什么需要更正这笔转账？")
@@ -82,6 +85,8 @@ func mcpWriteSchema(tool string) mcpSchema {
 		schema["dependentSchemas"] = mcpSchema{
 			"post_flow_assets": mcpSchema{
 				"properties": mcpSchema{"action": mcpSchema{"const": "replace"}},
+				"if":         mcpSchema{"properties": mcpSchema{"post_flow_assets": mcpSchema{"required": []string{"expected_amount"}}}},
+				"then":       mcpSchema{"required": []string{"action"}},
 				"not":        mcpSchema{"anyOf": []any{mcpSchema{"required": []string{"date"}}, mcpSchema{"required": []string{"amount"}}, mcpSchema{"required": []string{"direction"}}, mcpSchema{"required": []string{"currency"}}, mcpSchema{"required": []string{"channel"}}, mcpSchema{"required": []string{"note"}}}},
 			},
 		}
@@ -294,7 +299,9 @@ func (q MCPContractQuery) valid() bool {
 	switch q.ToolName {
 	case brokerAccountTool:
 		return q == (MCPContractQuery{ToolName: brokerAccountTool})
-	case flowCreateTool, flowEditTool, assetWriteTool:
+	case flowEditTool:
+		return q.Instrument == nil && q.EntryID == "" && q.Mode == "" && q.ReplacementKind == "" && slices.Contains([]string{"", "replace", "void", setNoteAction}, q.Action)
+	case flowCreateTool, assetWriteTool:
 		return q.Instrument == nil && q.EntryID == "" && q.Mode == "" && q.Action == "" && q.ReplacementKind == ""
 	case "ledger_record_trade":
 		return q.EntryID == "" && q.Action == "" && q.ReplacementKind == "" && (q.Mode == "" || q.Mode == "trade" || q.Mode == "complete_opening")
@@ -362,10 +369,16 @@ func (s MCPService) WriteContract(ctx context.Context, q MCPContractQuery) (MCPW
 				out.UnresolvedContext = append(out.UnresolvedContext, "record_id")
 			}
 			out.ConditionalRequirements = append(out.ConditionalRequirements, MCPConditionalRequirement{"amount", "conditional", "修改金额或方向时两者都必须提供；其余字段省略时保持原值"})
-			out.ConditionalRequirements = append(out.ConditionalRequirements, MCPConditionalRequirement{"post_flow_assets", "conditional", "仅补空白的流水后总资产；提供amount、原记录currency及scope，不与资金流或备注编辑混用"})
-			if q.Action == setNoteAction {
+			switch q.Action {
+			case setNoteAction:
 				out.ConditionalRequirements = append(out.ConditionalRequirements, MCPConditionalRequirement{"note", "required", "只改这行文字；金额、日期、币种和已附的估值保持原样"})
 				out.ConditionalRequirements = append(out.ConditionalRequirements, MCPConditionalRequirement{"post_flow_assets", "forbidden", "set_note只改备注，不能同时改估值"})
+			case "void":
+				out.ConditionalRequirements = append(out.ConditionalRequirements, MCPConditionalRequirement{"post_flow_assets", "forbidden", "作废时不能改估值"})
+			default:
+				out.ConditionalRequirements = append(out.ConditionalRequirements,
+					MCPConditionalRequirement{"post_flow_assets", "conditional", "独立修改本笔流水后总资产，提供amount、原记录currency及scope，不与资金流或备注编辑混用"},
+					MCPConditionalRequirement{"post_flow_assets.expected_amount", "conditional", "首次补空值时省略；更正已有估值须显式用replace并匹配原总资产及该行版本。有渠道资产明细的记录不能单改合计。"})
 			}
 		}
 		return out, nil
@@ -557,7 +570,16 @@ func mcpContractExample(q MCPContractQuery) map[string]any {
 		delete(in, "expected_version")
 		in["direction"], in["date"], in["amount"], in["currency"] = "out", "2026-09-06", "80.00", "CNY"
 	case flowEditTool:
-		in["expected_version"], in["record_id"], in["currency"], in["note"], in["reason"] = "1", "manual-example", "CNY", "已核对", "补充转账说明"
+		in["expected_version"], in["record_id"] = "1", "manual-example"
+		switch q.Action {
+		case "replace":
+			in["action"], in["reason"] = "replace", "按原估值日补正持仓市值"
+			in["post_flow_assets"] = mcpSchema{"expected_amount": "1000.00", "amount": "1050.00", "currency": "CNY", "scope": "positions_and_cash"}
+		case "void":
+			in["action"], in["reason"] = "void", "经核对为重复流水"
+		default:
+			in["action"], in["note"], in["reason"] = setNoteAction, "已核对", "补充转账说明"
+		}
 	case "ledger_record_trade":
 		for k, v := range trade {
 			in[k] = v

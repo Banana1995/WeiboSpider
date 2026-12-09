@@ -36,6 +36,8 @@ type MCPPostFlowAssets struct {
 	Amount   string   `json:"amount"`
 	Currency Currency `json:"currency"`
 	Scope    string   `json:"scope"`
+	// Omitted means fill a blank; zero is a real observation, not a blank.
+	ExpectedAmount *string `json:"expected_amount,omitempty"`
 }
 
 func (in MCPFlowInput) mcpWriteIdentity() MCPWriteFields {
@@ -65,6 +67,12 @@ func (i mcpFlowIntent) check() error {
 		amount, err := ParseMoney(p.Amount)
 		if i.Tool != flowEditTool || in.Action == "void" || in.Currency != "" || in.Date != "" || in.Amount != "" || in.Direction != "" || in.Note != nil || in.Channel != nil || err != nil || amount < 0 || !p.Currency.valid() || (p.Scope != "positions_only" && p.Scope != "positions_and_cash") {
 			return mcpInvalid("post_flow_assets")
+		}
+		if p.ExpectedAmount != nil {
+			old, err := ParseMoney(*p.ExpectedAmount)
+			if in.Action != "replace" || err != nil || old < 0 {
+				return mcpInvalid("action", "post_flow_assets.expected_amount")
+			}
 		}
 	}
 	if in.Amount != "" || in.Direction != "" {
@@ -137,8 +145,17 @@ func (i mcpFlowIntent) command(key string, previous *AccountRecord) (AccountReco
 			return c.withNote(*in.Note)
 		}
 		if p := in.PostFlowAssets; p != nil {
-			if entry.TotalAssets != nil {
+			if p.ExpectedAmount == nil && entry.TotalAssets != nil {
 				return c, mcpIssue("conflict", "这笔流水已有总资产，请先核对原记录", "reload_state", "post_flow_assets")
+			}
+			if p.ExpectedAmount != nil {
+				old, err := ParseMoney(*p.ExpectedAmount)
+				if err != nil || entry.TotalAssets == nil || *entry.TotalAssets != old {
+					return c, mcpIssue("conflict", "原总资产与预期金额不符，请重新读取该笔流水", "reload_state", "post_flow_assets.expected_amount")
+				}
+				if len(entry.ChannelAssets) != 0 {
+					return c, mcpIssue("conflict", "该笔总资产含渠道明细，须同时核对明细后再修改", "reload_state", "post_flow_assets")
+				}
 			}
 			amount, err := ParseMoney(p.Amount)
 			if err != nil || amount < 0 {

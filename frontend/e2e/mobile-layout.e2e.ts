@@ -166,31 +166,40 @@ test("ledger stays usable at phone width", async ({ page, request }) => {
     fullPage: false,
   });
 
-  // 安装包模式：只保留账本本身，持仓默认展开。
+  // 安装包模式：只保留账本本身，持仓默认展开，且排在收益曲线之前。
   await page.goto("/ledger?app=1");
   await expect(page.getByText("个人投资账本")).toHaveCount(0);
   await expect(page.getByText("微博管理")).toHaveCount(0);
   await expect(page.getByText("管理账户")).toHaveCount(0);
   await expect(page.getByText("账户组合")).toHaveCount(0);
   await expect(page.getByText("贵州茅台").first()).toBeVisible();
-  console.log(
-    "app body",
-    JSON.stringify(
-      await page.evaluate(() => {
-        const body = document.querySelector(".lp-app-body");
-        if (!body) return "missing";
-        return {
-          display: getComputedStyle(body).display,
-          children: [...body.children].map((c) => {
-            const el = c as HTMLElement;
-            return [el.className, getComputedStyle(el).order];
-          }),
-        };
-      }),
-    ),
-  );
+
+  const holdingsBox = await page.locator(".lp-holdings").first().boundingBox();
+  const incomeBox = await page.locator(".lp-income").first().boundingBox();
+  expect(holdingsBox).not.toBeNull();
+  expect(incomeBox).not.toBeNull();
+  expect(holdingsBox!.y).toBeLessThan(incomeBox!.y);
+
   await page.screenshot({
     path: "/tmp/ledger-mobile-app.png",
     fullPage: false,
   });
+
+  // 交易表单不预填手续费，避免把未知费用记成 0。
+  const add = page.getByRole("button", { name: /添加持仓/ }).first();
+  await add.scrollIntoViewIfNeeded();
+  await add.click();
+  const tradeDialog = page.getByRole("dialog");
+  await tradeDialog.getByPlaceholder("如 600519、茅台").fill("600519");
+  const result = tradeDialog
+    .locator("button")
+    .filter({ hasText: "贵州茅台" })
+    .first();
+  await expect(result).toBeVisible();
+  await result.click();
+  await expect(tradeDialog.locator('input[name="fee"]')).toHaveValue("");
+  await expect(tradeDialog.locator('input[name="fee"]')).toHaveAttribute(
+    "placeholder",
+    "无费用填 0",
+  );
 });

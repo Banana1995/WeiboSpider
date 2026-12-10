@@ -28,13 +28,14 @@ import {
 } from "./stockBook";
 import { useLedgerRead } from "./useLedgerRead";
 import { useLedgerWorkspace } from "./useLedgerWorkspace";
+import { appMode } from "./appMode";
 import "./stockBook.css";
 
 const props = defineProps<{ account: Account; refreshKey: number }>();
 const emit = defineEmits<{ changed: [] }>();
 const { locked } = useLedgerWorkspace();
 const read = reactive(useLedgerRead<StockBook>());
-const expanded = ref(false);
+const expanded = ref(appMode);
 const cashTotals = computed(() =>
   cashByCurrency(read.data?.cash_balances ?? []),
 );

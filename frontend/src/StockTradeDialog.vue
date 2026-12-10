@@ -21,6 +21,7 @@ import {
   type CashBalance,
 } from "./cashBalances";
 import { todayShanghai, validDay } from "./ledgerView";
+import { appMode } from "./appMode";
 import {
   positiveDecimal,
   stockLabels,
@@ -73,7 +74,8 @@ const quantity = ref(
     (props.mode === "opening" ? (props.item?.quantity ?? "") : ""),
 );
 const price = ref(props.entry?.price ?? "");
-const fee = ref(props.entry?.fee ?? "0");
+// 手机上不预填 0：未知费用不能按零记录，让用户自己确认。
+const fee = ref(props.entry?.fee ?? (appMode ? "" : "0"));
 const amount = ref(props.entry?.amount ?? "");
 type DraftCash = CashBalance & { key: number; savedAmount?: string };
 let nextCashKey = 0;
@@ -357,6 +359,10 @@ function save() {
     payload.cash_balances = changed.map(row);
   } else if (action !== "void" && action !== "clear_opening") {
     const i = security.value;
+    if (!amountOnly.value && appMode && fee.value.trim() === "") {
+      validation.value = "请填写手续费，没有费用请填 0。";
+      return;
+    }
     if (
       !i ||
       !validDay(date.value) ||
@@ -545,6 +551,7 @@ function save() {
                   v-model="fee"
                   name="fee"
                   inputmode="decimal"
+                  :placeholder="appMode ? '无费用填 0' : undefined"
                   required
               /></label>
             </div>

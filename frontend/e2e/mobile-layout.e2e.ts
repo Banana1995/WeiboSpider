@@ -165,4 +165,32 @@ test("ledger stays usable at phone width", async ({ page, request }) => {
     path: "../frontend/test-results/mobile-ledger-record.png",
     fullPage: false,
   });
+
+  // 安装包模式：只保留账本本身，持仓默认展开。
+  await page.goto("/ledger?app=1");
+  await expect(page.getByText("个人投资账本")).toHaveCount(0);
+  await expect(page.getByText("微博管理")).toHaveCount(0);
+  await expect(page.getByText("管理账户")).toHaveCount(0);
+  await expect(page.getByText("账户组合")).toHaveCount(0);
+  await expect(page.getByText("贵州茅台").first()).toBeVisible();
+  console.log(
+    "app body",
+    JSON.stringify(
+      await page.evaluate(() => {
+        const body = document.querySelector(".lp-app-body");
+        if (!body) return "missing";
+        return {
+          display: getComputedStyle(body).display,
+          children: [...body.children].map((c) => {
+            const el = c as HTMLElement;
+            return [el.className, getComputedStyle(el).order];
+          }),
+        };
+      }),
+    ),
+  );
+  await page.screenshot({
+    path: "/tmp/ledger-mobile-app.png",
+    fullPage: false,
+  });
 });

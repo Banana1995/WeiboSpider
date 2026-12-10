@@ -49,6 +49,17 @@ adb install -r mobile/android/app/build/outputs/apk/debug/app-debug.apk
 
 调试签名会随本机 `~/.android/debug.keystore` 重建而变化；覆盖安装时如果签名不一致，先卸载旧版。
 
+## App 精简模式
+
+页面检测到以下任一条件即进入精简布局，桌面网页不受影响：
+
+- URL 带 `?app=1`（安装包的启动地址）；
+- User-Agent 含 `LedgerApp`（Capacitor `appendUserAgent`）；
+- 之前带参访问过，标记存在 `localStorage`；访问 `?app=0` 可清除。
+
+精简后：隐藏页面横幅、模块导航、「管理账户」和组合切换；持仓默认展开；
+内容顺序改为「持仓 → 账户记录 → 收益曲线 → 年度对比」；交易表单不再预填手续费 0。
+
 ## 验证记录（2026-12-10）
 
 在 Android 36 模拟器（320×640dp，mdpi）上验证：

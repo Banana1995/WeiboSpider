@@ -2595,3 +2595,21 @@ html.lp-tab-grabbing * {
   gap: 6px;
   flex-wrap: wrap;
 }
+
+/* 安装包内先看持仓和记录，收益分析放到后面。 */
+.lp-app-body {
+  display: flex;
+  flex-direction: column;
+}
+.lp-app-body > .lp-holdings {
+  order: 1;
+}
+.lp-app-body > .lp-records {
+  order: 2;
+}
+.lp-app-body > .lp-income {
+  order: 3;
+}
+.lp-app-body > .lp-annual {
+  order: 4;
+}

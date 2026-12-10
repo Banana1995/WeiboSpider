@@ -3,11 +3,12 @@
   "appName": "投资账本",
   "webDir": "www",
   "server": {
-    "url": "https://gaomanyi.site/ledger",
+    "url": "https://gaomanyi.site/ledger?app=1",
     "androidScheme": "https",
     "errorPath": "index.html"
   },
   "android": {
-    "allowMixedContent": false
+    "allowMixedContent": false,
+    "appendUserAgent": "LedgerApp/1"
   }
 }

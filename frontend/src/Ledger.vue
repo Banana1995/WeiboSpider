@@ -36,6 +36,7 @@ import { useLedgerRead } from "./useLedgerRead";
 import { useLedgerPrefetch } from "./useLedgerPrefetch";
 import { applyTabOrder, loadTabOrder, saveTabOrder } from "./ledgerTabOrder";
 import { importResultText, type ImportReport } from "./ledgerImport";
+import { appMode } from "./appMode";
 import "./ledger.css";
 
 const emit = defineEmits<{ locked: [value: boolean] }>();
@@ -391,12 +392,16 @@ onBeforeUnmount(() => {
 
 <template>
   <div class="ledger-page">
-    <div class="lp-banner">
+    <div v-if="!appMode" class="lp-banner">
       <strong>个人投资账本</strong><span>当前登录账户的投资记录</span>
     </div>
-    <ModuleHeader current="ledger" :locked="navigationLocked" />
+    <ModuleHeader
+      current="ledger"
+      :locked="navigationLocked"
+      :compact="appMode"
+    />
     <main class="workspace-frame lp-main">
-      <div class="lp-account-heading">
+      <div v-if="!appMode" class="lp-account-heading">
         <h1>投资账本</h1>
         <div class="lp-actions">
           <button
@@ -408,7 +413,11 @@ onBeforeUnmount(() => {
           </button>
         </div>
       </div>
-      <div class="lp-segment lp-workspace-switch" aria-label="账本导航">
+      <div
+        v-if="!appMode"
+        class="lp-segment lp-workspace-switch"
+        aria-label="账本导航"
+      >
         <button
           :aria-pressed="workspaceView === 'accounts'"
           :disabled="navigationLocked"
@@ -493,6 +502,7 @@ onBeforeUnmount(() => {
         :id="`account-panel-${account.id}`"
         role="tabpanel"
         :aria-labelledby="`account-tab-${account.id}`"
+        :class="{ 'lp-app-body': appMode }"
       >
         <div class="lp-account-toolbar">
           <h2>{{ account.name }}</h2>

@@ -7,11 +7,16 @@ const modules = {
   tax: "税务计算",
   options: "期权",
 } as const;
-defineProps<{ current: keyof typeof modules; locked?: boolean }>();
+defineProps<{
+  current: keyof typeof modules;
+  locked?: boolean;
+  /** App 内只保留品牌和账号入口，隐藏其他模块导航。 */
+  compact?: boolean;
+}>();
 </script>
 
 <template>
-  <header class="module-header">
+  <header class="module-header" :class="{ 'module-header-compact': compact }">
     <div class="workspace-frame module-header-inner">
       <component
         :is="current === 'liquor' || current === 'tax' ? 'a' : 'div'"
@@ -25,16 +30,18 @@ defineProps<{ current: keyof typeof modules; locked?: boolean }>();
         <span class="module-name">{{ modules[current] }}</span>
       </component>
       <nav aria-label="模块导航">
-        <slot />
-        <a v-if="siteUser?.id === 'site-owner-v1'" href="/weibo/">微博管理</a>
-        <a
-          v-for="(label, key) in modules"
-          :key="key"
-          :href="`/${key}`"
-          :aria-current="current === key ? 'page' : undefined"
-          :aria-disabled="locked || undefined"
-          >{{ label }}</a
-        >
+        <template v-if="!compact">
+          <slot />
+          <a v-if="siteUser?.id === 'site-owner-v1'" href="/weibo/">微博管理</a>
+          <a
+            v-for="(label, key) in modules"
+            :key="key"
+            :href="`/${key}`"
+            :aria-current="current === key ? 'page' : undefined"
+            :aria-disabled="locked || undefined"
+            >{{ label }}</a
+          >
+        </template>
         <a
           v-if="siteUser"
           href="/account"
@@ -109,6 +116,20 @@ nav [aria-current] {
   }
   nav {
     column-gap: 18px;
+  }
+}
+/* App 内不需要模块导航，保持单行以让出首屏高度。 */
+.module-header-compact .module-header-inner {
+  padding-block: 10px;
+}
+@media (max-width: 720px) {
+  .module-header-compact .module-header-inner {
+    align-items: center;
+    flex-direction: row;
+    gap: 12px;
+  }
+  .module-header-compact nav {
+    margin-left: auto;
   }
 }
 </style>

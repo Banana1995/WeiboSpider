@@ -38,8 +38,9 @@ import { useLedgerPrefetch } from "./useLedgerPrefetch";
 import { applyTabOrder, loadTabOrder, saveTabOrder } from "./ledgerTabOrder";
 import { importResultText, type ImportReport } from "./ledgerImport";
 import { appMode } from "./appMode";
-import { privacyHidden, togglePrivacy } from "./appPrivacy";
+import { pushBackHandler } from "./appHistory";
 import { useAccountSwipe } from "./useAccountSwipe";
+import { usePullToRefresh } from "./usePullToRefresh";
 import "./ledger.css";
 import "./mobileApp.css";
 
@@ -71,9 +72,11 @@ const managementTab = ref("info");
 const refreshKey = ref(0);
 const records = ref<InstanceType<typeof AccountRecords>>();
 const holdingsRef = ref<InstanceType<typeof LedgerHoldings>>();
-const appTab = ref<"holdings" | "returns" | "records" | "profile">("holdings");
-const refreshing = ref(false);
+type AppTab = "portfolios" | "holdings" | "returns" | "records" | "profile";
+const appTab = ref<AppTab>("holdings");
 const mobileAccountStrip = ref<HTMLElement>();
+let releaseTabBack: (() => void) | null = null;
+let releaseDrillBack: (() => void) | null = null;
 const activeAccountIndex = computed(() =>
   orderedAccounts.value.findIndex((a) => a.id === selected.value),
 );
@@ -281,6 +284,19 @@ function selectAccountTab(id: string) {
 function viewPortfolioAccount(event: { id: string; portfolio: string }) {
   if (navigationLocked.value) return;
   returnPortfolio.value = event.portfolio;
+  if (appMode) {
+    selectAccount(event.id);
+    appTab.value = "holdings";
+    if (!releaseDrillBack) {
+      releaseDrillBack = pushBackHandler(() => {
+        releaseDrillBack = null;
+        returnPortfolio.value = "";
+        portfoliosOpened.value = true;
+        appTab.value = "portfolios";
+      });
+    }
+    return;
+  }
   selectAccount(event.id);
   selectWorkspace("accounts");
 }
@@ -361,8 +377,31 @@ function deleted() {
   refreshKey.value++;
   void loadAccounts(selected.value);
 }
+function clearTabBack() {
+  if (releaseTabBack) {
+    releaseTabBack();
+    releaseTabBack = null;
+  }
+}
+function clearDrillBack() {
+  returnPortfolio.value = "";
+  if (releaseDrillBack) {
+    releaseDrillBack();
+    releaseDrillBack = null;
+  }
+}
+function backToPortfolio() {
+  if (navigationLocked.value) return;
+  clearDrillBack();
+  portfoliosOpened.value = true;
+  selectAppTab("portfolios");
+}
 function selectAppAccount(id: string) {
   if (navigationLocked.value) return;
+  if (returnPortfolio.value) {
+    clearDrillBack();
+    if (appTab.value === "holdings") clearTabBack();
+  }
   selectAccount(id);
   void nextTick(() => {
     mobileAccountStrip.value
@@ -388,6 +427,7 @@ const accountSwipe = useAccountSwipe({
   canSwipe: () =>
     appMode &&
     appTab.value !== "profile" &&
+    appTab.value !== "portfolios" &&
     !navigationLocked.value &&
     workspace.dialogs.value === 0 &&
     orderedAccounts.value.length > 1,
@@ -397,28 +437,49 @@ const accountSwipe = useAccountSwipe({
     activeAccountIndex.value < orderedAccounts.value.length - 1,
   onStep: stepAppAccount,
 });
-function selectAppTab(tab: "holdings" | "returns" | "records" | "profile") {
-  if (navigationLocked.value) return;
-  appTab.value = tab;
-  if (tab === "records") {
-    void nextTick(() => records.value?.open());
-  }
-}
-function jumpToAccountFromProfile(id: string) {
-  selectAppAccount(id);
-  appTab.value = "holdings";
-}
 function handleAppRefresh() {
   if (navigationLocked.value) return;
-  refreshing.value = true;
   if (appTab.value === "holdings" && holdingsRef.value) {
     holdingsRef.value.refreshPrices();
   } else {
     refresh();
   }
-  window.setTimeout(() => {
-    refreshing.value = false;
-  }, 650);
+}
+const pullToRefresh = usePullToRefresh({
+  canPull: () =>
+    appMode &&
+    appTab.value !== "profile" &&
+    !navigationLocked.value &&
+    workspace.dialogs.value === 0,
+  onRefresh: handleAppRefresh,
+});
+function selectAppTab(tab: AppTab) {
+  if (navigationLocked.value) return;
+  if (tab === "portfolios") {
+    portfoliosOpened.value = true;
+    clearDrillBack();
+  } else if (tab === "holdings" || tab === "profile") {
+    clearDrillBack();
+  }
+  appTab.value = tab;
+  if (tab === "records") {
+    void nextTick(() => records.value?.open());
+  }
+  if (appMode) {
+    if (tab === "holdings") {
+      clearTabBack();
+    } else if (!releaseTabBack) {
+      releaseTabBack = pushBackHandler(() => {
+        releaseTabBack = null;
+        clearDrillBack();
+        appTab.value = "holdings";
+      });
+    }
+  }
+}
+function jumpToAccountFromProfile(id: string) {
+  selectAppAccount(id);
+  selectAppTab("holdings");
 }
 async function locate(event: { id: string; date: string; accountId: string }) {
   if (locked.value) return;
@@ -449,6 +510,9 @@ onMounted(() => {
 });
 onBeforeUnmount(() => {
   accountSwipe.cleanup();
+  pullToRefresh.cleanup();
+  releaseDrillBack = null;
+  releaseTabBack = null;
   workspace.accountCache.clear();
   workspace.benchmarkCache.clear();
   clearTimeout(noticeTimer);
@@ -463,14 +527,49 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div class="ledger-page" :class="{ 'm-app-shell': appMode }">
+  <div
+    class="ledger-page"
+    :class="{ 'm-app-shell': appMode }"
+    @touchstart.passive="pullToRefresh.onTouchStart"
+    @touchmove.passive="pullToRefresh.onTouchMove"
+    @touchend="pullToRefresh.onTouchEnd"
+    @touchcancel="pullToRefresh.onTouchCancel"
+  >
     <template v-if="appMode">
       <div class="m-ambient-bg" aria-hidden="true" />
-      <header v-if="appTab !== 'profile'" class="m-topbar">
+      <div
+        v-if="pullToRefresh.pullY.value > 0 || pullToRefresh.refreshing.value"
+        class="m-ptr-indicator"
+        :style="{
+          transform: `translate(-50%, ${Math.max(8, pullToRefresh.pullY.value - 24)}px)`,
+          opacity: pullToRefresh.refreshing.value
+            ? 1
+            : Math.min(1, pullToRefresh.pullY.value / 44),
+        }"
+        role="status"
+        aria-live="polite"
+      >
+        <span
+          class="m-ptr-spinner"
+          :class="{ 'is-spinning': pullToRefresh.refreshing.value }"
+          aria-hidden="true"
+        />
+        <span>{{
+          pullToRefresh.refreshing.value
+            ? "正在刷新…"
+            : pullToRefresh.pullY.value >= pullToRefresh.threshold
+              ? "松手刷新"
+              : "下拉刷新"
+        }}</span>
+      </div>
+      <header
+        v-if="appTab !== 'profile' && appTab !== 'portfolios'"
+        class="m-topbar"
+      >
         <div
           v-if="orderedAccounts.length"
           ref="mobileAccountStrip"
-          class="m-account-strip"
+          class="m-account-strip m-account-strip-full"
           role="tablist"
           aria-label="切换账户"
           data-test="app-account-strip"
@@ -490,81 +589,11 @@ onBeforeUnmount(() => {
           </button>
         </div>
         <span v-else class="m-brand-fallback">投资账本</span>
-        <div class="m-topbar-actions">
-          <button
-            type="button"
-            class="m-icon-btn"
-            :aria-label="privacyHidden ? '显示金额' : '隐藏金额'"
-            :aria-pressed="privacyHidden"
-            @click="togglePrivacy"
-          >
-            <svg
-              v-if="privacyHidden"
-              viewBox="0 0 24 24"
-              width="19"
-              height="19"
-              fill="none"
-              aria-hidden="true"
-            >
-              <path
-                d="M3 3l18 18M10.6 10.6a2 2 0 0 0 2.8 2.8M9.9 5.1A10.7 10.7 0 0 1 12 5c5 0 9 4.5 10 7a11.3 11.3 0 0 1-3.1 4.2M6.5 6.5A11.4 11.4 0 0 0 2 12c1 2.5 5 7 10 7 1.7 0 3.2-.5 4.6-1.3"
-                stroke="currentColor"
-                stroke-width="1.75"
-                stroke-linecap="round"
-                stroke-linejoin="round"
-              />
-            </svg>
-            <svg
-              v-else
-              viewBox="0 0 24 24"
-              width="19"
-              height="19"
-              fill="none"
-              aria-hidden="true"
-            >
-              <path
-                d="M2 12s3.8-7 10-7 10 7 10 7-3.8 7-10 7S2 12 2 12z"
-                stroke="currentColor"
-                stroke-width="1.75"
-                stroke-linecap="round"
-                stroke-linejoin="round"
-              />
-              <circle
-                cx="12"
-                cy="12"
-                r="3"
-                stroke="currentColor"
-                stroke-width="1.75"
-              />
-            </svg>
-          </button>
-          <button
-            type="button"
-            class="m-icon-btn"
-            :class="{ 'is-spinning': refreshing }"
-            aria-label="刷新数据"
-            :disabled="navigationLocked"
-            @click="handleAppRefresh"
-          >
-            <svg
-              viewBox="0 0 24 24"
-              width="18"
-              height="18"
-              fill="none"
-              aria-hidden="true"
-            >
-              <path
-                d="M20 12a8 8 0 1 1-2.3-5.6L20 9M20 4v5h-5"
-                stroke="currentColor"
-                stroke-width="1.75"
-                stroke-linecap="round"
-                stroke-linejoin="round"
-              />
-            </svg>
-          </button>
-        </div>
       </header>
-      <header v-else class="m-topbar m-topbar-profile">
+      <header
+        v-else-if="appTab === 'profile'"
+        class="m-topbar m-topbar-profile"
+      >
         <h1 class="m-profile-title">我的</h1>
       </header>
     </template>
@@ -696,7 +725,30 @@ onBeforeUnmount(() => {
         @touchcancel="accountSwipe.onTouchCancel"
       >
         <div
-          v-if="appMode && orderedAccounts.length > 1 && appTab !== 'profile'"
+          v-if="
+            appMode &&
+            returnPortfolio &&
+            appTab !== 'portfolios' &&
+            appTab !== 'profile'
+          "
+          class="m-return-bar"
+        >
+          <button
+            type="button"
+            class="m-return-pill"
+            :disabled="navigationLocked"
+            @click="backToPortfolio"
+          >
+            ‹ 返回「{{ returnPortfolio }}」
+          </button>
+        </div>
+        <div
+          v-if="
+            appMode &&
+            orderedAccounts.length > 1 &&
+            appTab !== 'profile' &&
+            appTab !== 'portfolios'
+          "
           class="m-swipe-dots"
           aria-label="左右滑动切换账户"
           data-test="app-account-dots"
@@ -724,6 +776,15 @@ onBeforeUnmount(() => {
           </button>
         </div>
         <template v-if="appMode">
+          <div v-show="appTab === 'portfolios'" class="m-tab-pane">
+            <LedgerPortfolios
+              v-if="portfoliosOpened && accounts.data"
+              :accounts="accounts.data"
+              :refresh-key="refreshKey"
+              @account="viewPortfolioAccount"
+              @locate="locatePortfolioRecord"
+            />
+          </div>
           <div v-show="appTab === 'holdings'" class="m-tab-pane">
             <LedgerHoldings
               ref="holdingsRef"
@@ -850,6 +911,37 @@ onBeforeUnmount(() => {
       aria-label="主导航"
       data-test="app-tabbar"
     >
+      <button
+        type="button"
+        class="m-tab-btn"
+        :class="{ 'is-active': appTab === 'portfolios' }"
+        :aria-current="appTab === 'portfolios' ? 'page' : undefined"
+        :disabled="navigationLocked"
+        @click="selectAppTab('portfolios')"
+      >
+        <svg
+          viewBox="0 0 24 24"
+          width="20"
+          height="20"
+          fill="none"
+          aria-hidden="true"
+        >
+          <path
+            d="M12 3L3 7.5 12 12l9-4.5L12 3z"
+            stroke="currentColor"
+            stroke-width="1.8"
+            stroke-linejoin="round"
+          />
+          <path
+            d="M3 12.2l9 4.5 9-4.5M3 16.5l9 4.5 9-4.5"
+            stroke="currentColor"
+            stroke-width="1.8"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+          />
+        </svg>
+        <span>组合</span>
+      </button>
       <button
         type="button"
         class="m-tab-btn"

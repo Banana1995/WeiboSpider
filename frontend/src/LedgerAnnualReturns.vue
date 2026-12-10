@@ -170,12 +170,16 @@ function chooseBenchmark(selectedCode: BenchmarkCode) {
 
 <template>
   <section
-    v-if="appMode && !portfolio"
+    v-if="appMode"
     class="lp-annual m-annual-card"
-    :aria-labelledby="`lp-account-annual-${account.id}`"
+    :aria-labelledby="`lp-${portfolio ? 'portfolio' : 'account'}-annual-${account.id}`"
   >
     <div class="m-annual-head">
-      <h2 :id="`lp-account-annual-${account.id}`">年度对比</h2>
+      <h2
+        :id="`lp-${portfolio ? 'portfolio' : 'account'}-annual-${account.id}`"
+      >
+        年度对比
+      </h2>
       <div class="m-annual-tools">
         <button
           type="button"

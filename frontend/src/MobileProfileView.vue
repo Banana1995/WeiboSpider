@@ -122,8 +122,8 @@ async function logout() {
       </div>
       <div class="m-pref-row">
         <div class="m-pref-text">
-          <strong>手势切账户</strong>
-          <small>在持仓、收益或记录页左右滑动切换</small>
+          <strong>手势交互</strong>
+          <small>左右滑动切换组合与账户，下拉刷新数据</small>
         </div>
         <span class="m-pref-tag">已开启</span>
       </div>

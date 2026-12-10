@@ -14,6 +14,8 @@ import { useLedgerRead } from "./useLedgerRead";
 import { useLedgerWorkspace } from "./useLedgerWorkspace";
 import LedgerOverview from "./LedgerOverview.vue";
 import LedgerPortfolioDialog from "./LedgerPortfolioDialog.vue";
+import { appMode } from "./appMode";
+import { useAccountSwipe } from "./useAccountSwipe";
 import "./ledgerPortfolios.css";
 
 const props = defineProps<{ accounts: Account[]; refreshKey: number }>();
@@ -23,10 +25,14 @@ const emit = defineEmits<{
     event: { id: string; date: string; accountId: string; portfolio: string },
   ];
 }>();
-const { navigationLocked, locked } = useLedgerWorkspace();
+const { navigationLocked, locked, dialogs } = useLedgerWorkspace();
 const list = reactive(useLedgerRead<Portfolio[]>());
 const selected = ref("");
+const mobilePortfolioStrip = ref<HTMLElement>();
 const current = computed(() => list.data?.find((p) => p.id === selected.value));
+const activeIndex = computed(
+  () => list.data?.findIndex((p) => p.id === selected.value) ?? -1,
+);
 const modal = ref<"" | "create" | "edit" | "delete">("");
 const actions = ref<HTMLDetailsElement>();
 let generation = 0;
@@ -103,7 +109,39 @@ onMounted(() => {
   document.addEventListener("click", closeActions, true);
   document.addEventListener("keydown", actionsEscape);
 });
+function selectMobilePortfolio(id: string) {
+  if (navigationLocked.value) return;
+  selected.value = id;
+  void nextTick(() => {
+    mobilePortfolioStrip.value
+      ?.querySelector<HTMLElement>(`[data-portfolio-id="${CSS.escape(id)}"]`)
+      ?.scrollIntoView?.({
+        behavior: "smooth",
+        block: "nearest",
+        inline: "center",
+      });
+  });
+}
+function stepMobilePortfolio(delta: -1 | 1) {
+  const items = list.data ?? [];
+  const idx = activeIndex.value;
+  if (idx < 0) return;
+  const target = items[idx + delta];
+  if (target) selectMobilePortfolio(target.id);
+}
+const portfolioSwipe = useAccountSwipe({
+  canSwipe: () =>
+    appMode &&
+    !navigationLocked.value &&
+    dialogs.value === 0 &&
+    (list.data?.length ?? 0) > 1,
+  hasPrev: () => activeIndex.value > 0,
+  hasNext: () =>
+    activeIndex.value >= 0 && activeIndex.value < (list.data?.length ?? 0) - 1,
+  onStep: stepMobilePortfolio,
+});
 onBeforeUnmount(() => {
+  portfolioSwipe.cleanup();
   document.removeEventListener("click", closeActions, true);
   document.removeEventListener("keydown", actionsEscape);
 });
@@ -121,7 +159,105 @@ watch(
 </script>
 
 <template>
-  <section aria-label="账户组合" class="lp-portfolios">
+  <section
+    v-if="appMode"
+    aria-label="账户组合"
+    class="m-portfolios-screen"
+    data-test="app-portfolios"
+  >
+    <header class="m-topbar m-portfolio-topbar">
+      <div
+        v-if="list.data?.length"
+        ref="mobilePortfolioStrip"
+        class="m-account-strip m-account-strip-full"
+        role="tablist"
+        aria-label="选择组合"
+        data-test="app-portfolio-strip"
+      >
+        <button
+          v-for="p in list.data"
+          :key="p.id"
+          type="button"
+          role="tab"
+          class="m-account-chip"
+          :data-portfolio-id="p.id"
+          :aria-selected="selected === p.id"
+          :disabled="navigationLocked"
+          @click="selectMobilePortfolio(p.id)"
+        >
+          <span class="m-account-chip-name">{{ p.name }}</span>
+        </button>
+      </div>
+      <span v-else class="m-brand-fallback">账户组合</span>
+    </header>
+
+    <div
+      v-if="list.data && list.data.length > 1"
+      class="m-swipe-dots"
+      aria-label="左右滑动切换组合"
+      data-test="app-portfolio-dots"
+    >
+      <button
+        v-for="p in list.data"
+        :key="p.id"
+        type="button"
+        class="m-swipe-dot"
+        :class="{ 'is-active': selected === p.id }"
+        :aria-label="`切换到${p.name}`"
+        :aria-current="selected === p.id ? 'true' : undefined"
+        @click="selectMobilePortfolio(p.id)"
+      />
+    </div>
+
+    <p v-if="list.loading && !list.data" class="m-loading-state" role="status">
+      正在读取账户组合…
+    </p>
+    <div v-else-if="list.error" class="m-empty-card">
+      <p class="lp-error" role="alert">{{ errorText(list.error) }}</p>
+      <button
+        type="button"
+        class="m-btn-ghost"
+        :disabled="locked || list.loading"
+        @click="load()"
+      >
+        重新读取组合
+      </button>
+    </div>
+    <div
+      v-else-if="current"
+      class="m-swipe-stage"
+      :class="{
+        'is-swiping': portfolioSwipe.swiping.value,
+        'is-slide-left': portfolioSwipe.slideDirection.value === 'left',
+        'is-slide-right': portfolioSwipe.slideDirection.value === 'right',
+      }"
+      :style="
+        portfolioSwipe.dragX.value !== 0
+          ? { transform: `translateX(${portfolioSwipe.dragX.value}px)` }
+          : undefined
+      "
+      @touchstart.passive="portfolioSwipe.onTouchStart"
+      @touchmove.passive="portfolioSwipe.onTouchMove"
+      @touchend="portfolioSwipe.onTouchEnd"
+      @touchcancel="portfolioSwipe.onTouchCancel"
+    >
+      <LedgerOverview
+        :key="current.id"
+        :account="current"
+        :portfolio="current"
+        :refresh-key="refreshKey"
+        @account="emit('account', { id: $event, portfolio: current.name })"
+        @locate="emit('locate', { ...$event, portfolio: current.name })"
+      />
+    </div>
+    <div v-else-if="list.data && !list.loading" class="m-empty-card">
+      <strong class="m-empty-title">暂无账户组合</strong>
+      <p>
+        在网页端创建账户组合后，即可在此合并查看总资产、合并收益走势与各账户贡献。
+      </p>
+    </div>
+  </section>
+  <section v-else aria-label="账户组合" class="lp-portfolios">
     <div v-if="list.data?.length" class="lp-portfolio-navigation">
       <div
         class="lp-account-tabs"

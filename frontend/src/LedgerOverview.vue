@@ -30,6 +30,7 @@ import { useLedgerWorkspace } from "./useLedgerWorkspace";
 import LedgerReturnChart from "./LedgerReturnChart.vue";
 import LedgerAnnualReturns from "./LedgerAnnualReturns.vue";
 import LedgerPortfolioContributions from "./LedgerPortfolioContributions.vue";
+import LedgerDialog from "./LedgerDialog.vue";
 import {
   validatePortfolioBasis,
   type Portfolio,
@@ -81,6 +82,34 @@ const titleID = computed(() =>
 );
 const annualOpened = ref(false);
 const basisDetails = ref<HTMLDetailsElement>();
+const fxSheetOpen = ref(false);
+const basisSheetOpen = ref(false);
+const portfolioMemberPalette = [
+  "#2b5ce6",
+  "#12936f",
+  "#d97706",
+  "#7c5cff",
+  "#d94452",
+  "#0ea5e9",
+];
+const portfolioBarSegments = computed(() =>
+  (portfolioData.value?.members ?? [])
+    .map((m, index) => {
+      const share =
+        m.asset_share.percentage !== null
+          ? Number(m.asset_share.percentage)
+          : m.asset_share.value !== null
+            ? Number(m.asset_share.value) * 100
+            : 0;
+      return {
+        id: m.account_id,
+        name: m.name,
+        share: Number.isFinite(share) && share > 0 ? share : 0,
+        color: portfolioMemberPalette[index % portfolioMemberPalette.length]!,
+      };
+    })
+    .filter((seg) => seg.share > 0),
+);
 const entryPage = ref(0);
 const entryRows = computed(
   () =>
@@ -543,7 +572,11 @@ watch([() => props.refreshKey, cacheEpoch], () => {
                   : 'stock-gain'
                 : ''
             "
-            >{{ maskMoney(metricText(result?.profit, true)) }}</strong
+            >{{
+              result?.profit.value
+                ? `${result.profit.value.startsWith("-") ? "" : "+"}${maskMoney(money(result.profit.value))}`
+                : "—"
+            }}</strong
           >
         </div>
       </div>
@@ -692,6 +725,392 @@ watch([() => props.refreshKey, cacheEpoch], () => {
       :view="view"
       @view="view = $event"
     />
+  </template>
+  <template v-else-if="appMode && portfolio">
+    <section class="m-hero-card m-portfolio-hero" :aria-labelledby="titleID">
+      <div class="m-hero-top">
+        <span class="m-hero-label"
+          >组合总资产 <em class="m-hero-ccy">{{ account.currency }}</em></span
+        >
+        <div class="m-portfolio-hero-tools">
+          <button
+            v-if="portfolioData?.fx.length"
+            type="button"
+            class="m-fx-pill"
+            aria-haspopup="dialog"
+            @click="fxSheetOpen = true"
+          >
+            汇率 ⓘ
+          </button>
+          <div class="m-mode-pills" role="group" aria-label="收益视角">
+            <button
+              type="button"
+              class="m-mode-pill"
+              :aria-pressed="view === 'personal'"
+              @click="view = 'personal'"
+            >
+              个人
+            </button>
+            <button
+              type="button"
+              class="m-mode-pill"
+              :aria-pressed="view === 'manager'"
+              @click="view = 'manager'"
+            >
+              经理
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <h2 :id="titleID" class="sr-only">组合表现</h2>
+
+      <div class="m-hero-figure">
+        <strong>{{ maskMoney(money(result?.closing?.assets)) }}</strong>
+      </div>
+      <p class="m-portfolio-date-line">
+        {{
+          basis.loading && !basis.data
+            ? "正在汇总成员资产…"
+            : result?.effective_from && result?.effective_to
+              ? `${result.effective_from} ~ ${result.effective_to} · ${portfolio.account_ids.length} 个成员`
+              : `${portfolio.account_ids.length} 个成员账户`
+        }}
+      </p>
+
+      <div class="m-hero-stats">
+        <div class="m-hero-stat">
+          <span class="m-hero-stat-label">区间收益</span>
+          <strong
+            class="m-hero-stat-val"
+            :class="
+              result?.profit.value
+                ? result.profit.value.startsWith('-')
+                  ? 'm-hero-down'
+                  : 'm-hero-up'
+                : ''
+            "
+            >{{
+              result?.profit.value
+                ? `${result.profit.value.startsWith("-") ? "" : "+"}${maskMoney(money(result.profit.value))}`
+                : "—"
+            }}</strong
+          >
+        </div>
+        <div class="m-hero-stat">
+          <span class="m-hero-stat-label">{{
+            view === "personal" ? "资金加权" : "时间加权"
+          }}</span>
+          <strong
+            class="m-hero-stat-val"
+            :class="
+              rate?.value
+                ? rate.value.startsWith('-')
+                  ? 'm-hero-down'
+                  : 'm-hero-up'
+                : ''
+            "
+            >{{ metricText(rate) }}</strong
+          >
+        </div>
+        <div class="m-hero-stat" data-test="annual-return">
+          <span class="m-hero-stat-label">年化收益率</span>
+          <strong
+            class="m-hero-stat-val"
+            :class="
+              annual?.value
+                ? annual.value.startsWith('-')
+                  ? 'm-hero-down'
+                  : 'm-hero-up'
+                : ''
+            "
+            >{{ metricText(annual) }}</strong
+          >
+        </div>
+      </div>
+
+      <div
+        v-if="portfolioBarSegments.length > 1"
+        class="m-ch-bar m-portfolio-bar"
+        aria-hidden="true"
+      >
+        <span
+          v-for="seg in portfolioBarSegments"
+          :key="seg.id"
+          class="m-ch-bar-seg"
+          :style="{ background: seg.color, flexGrow: seg.share }"
+        />
+      </div>
+    </section>
+
+    <section class="lp-income m-returns-card m-portfolio-chart-card">
+      <div class="m-chart-controls m-portfolio-controls">
+        <div class="m-mode-row">
+          <span class="m-chart-label">组合走势</span>
+          <div class="m-mode-pills" aria-label="曲线指标">
+            <button
+              type="button"
+              class="m-mode-pill"
+              :aria-pressed="chartMode === 'rate'"
+              @click="chartMode = 'rate'"
+            >
+              收益率
+            </button>
+            <button
+              type="button"
+              class="m-mode-pill"
+              :aria-pressed="chartMode === 'profit'"
+              @click="chartMode = 'profit'"
+            >
+              累计收益
+            </button>
+            <button
+              type="button"
+              class="m-mode-pill"
+              :aria-pressed="chartMode === 'assets'"
+              @click="chartMode = 'assets'"
+            >
+              资产
+            </button>
+          </div>
+        </div>
+        <div class="m-range-tabs" aria-label="收益区间">
+          <button
+            v-for="item in [
+              ['all', '全部记录'],
+              ['year1', '近1年'],
+              ['year', '今年'],
+              ['custom', '自定义'],
+            ]"
+            :key="item[0]"
+            type="button"
+            class="m-range-tab"
+            :disabled="locked"
+            :aria-pressed="range === item[0]"
+            @click="range = item[0]!"
+          >
+            {{ item[1] }}
+          </button>
+        </div>
+      </div>
+
+      <div v-if="range === 'custom'" class="m-custom-dates">
+        <label
+          ><span>开始</span
+          ><LedgerDate v-model="customFrom" :max="today" :disabled="locked"
+        /></label>
+        <label
+          ><span>结束</span
+          ><LedgerDate v-model="customTo" :max="today" :disabled="locked"
+        /></label>
+      </div>
+
+      <p v-if="rangeError || basis.error" class="lp-error" role="alert">
+        {{ errorText(rangeError || basis.error) }}
+        <button
+          v-if="basis.error && !rangeError"
+          :disabled="locked || basis.loading"
+          @click="loadAnalysis"
+        >
+          重试
+        </button>
+      </p>
+
+      <div
+        v-if="basis.loading && !basis.data && !rangeError"
+        class="m-loading-state"
+        role="status"
+      >
+        正在读取组合收益…
+      </div>
+      <div
+        v-else-if="
+          !rangeError &&
+          result &&
+          (result.days > 0 || chartMode === 'assets') &&
+          plottedSamples.length
+        "
+        class="lp-chart m-chart-wrap"
+      >
+        <LedgerReturnChart
+          :mode="chartMode"
+          :from="result.effective_from"
+          :samples="samples"
+          :flows="flows"
+          :benchmarks="activeBenchmarks"
+          series-name="组合"
+          :markers="joinMarkers"
+          @locate="locate"
+        />
+        <div class="m-legend-rail" aria-label="图例" data-no-account-swipe>
+          <template v-if="chartMode === 'profit'">
+            <span class="m-legend-chip"><i class="lp-in" />转入</span>
+            <span class="m-legend-chip"><i class="lp-out" />转出</span>
+          </template>
+          <template v-else-if="chartMode === 'rate'">
+            <span class="m-legend-chip is-account">
+              <i :style="{ background: accountEncoding.color }" />组合
+            </span>
+            <button
+              v-for="definition in benchmarkDefinitions"
+              :key="definition.code"
+              type="button"
+              class="m-legend-chip"
+              :aria-pressed="isBenchmarkSelected(definition.code)"
+              :disabled="locked"
+              @click="toggleBenchmark(definition.code)"
+            >
+              <i
+                :style="{
+                  background: benchmarkEncodings[definition.code].color,
+                }"
+              />{{ definition.name }}
+            </button>
+          </template>
+          <span v-else class="m-legend-note"
+            >成员未更新期间按资产与净转入沿用</span
+          >
+        </div>
+      </div>
+      <div v-else-if="!rangeError && !basis.error" class="m-chart-empty">
+        <strong>这个区间还画不出组合曲线</strong>
+        <p>请调整时间区间或在成员账户中补充总资产记录。</p>
+      </div>
+      <p v-if="warnings.length" class="m-returns-warn">
+        {{ warnings.join(" ") }}
+      </p>
+    </section>
+
+    <LedgerPortfolioContributions
+      v-if="!rangeError && portfolioData"
+      :basis="portfolioData"
+      :view="view"
+      @account="emit('account', $event)"
+    />
+
+    <LedgerAnnualReturns
+      :key="portfolio.version"
+      :account="account"
+      portfolio
+      :refresh-key="refreshKey"
+      :view="view"
+      @view="view = $event"
+    />
+
+    <button
+      v-if="portfolioData"
+      type="button"
+      class="m-glass-panel m-basis-entry"
+      @click="basisSheetOpen = true"
+    >
+      <span>合并资金记录与计算说明</span>
+      <span class="m-basis-entry-right">
+        <small>{{ portfolioData.entries.length }} 条</small>
+        <span class="m-row-chevron" aria-hidden="true">›</span>
+      </span>
+    </button>
+
+    <LedgerDialog
+      v-if="fxSheetOpen && portfolioData?.fx.length"
+      title="汇率折算说明"
+      :caption="`统一折算为 ${account.currency}`"
+      :show-write-status="false"
+      @close="fxSheetOpen = false"
+    >
+      <div class="lp-dialog-body m-sheet-body" data-test="portfolio-fx">
+        <p class="m-sheet-note">
+          金额统一折算为
+          {{
+            account.currency
+          }}；历史资产与资金流使用本次最新可用汇率，不计历史汇率波动收益。
+        </p>
+        <div class="m-fx-list">
+          <div v-for="fx in portfolioData.fx" :key="fx.base" class="m-fx-item">
+            <strong>1 {{ fx.base }} = {{ fx.rate }} {{ fx.quote }}</strong>
+            <small>{{ fx.date }} · {{ fx.source }}</small>
+          </div>
+        </div>
+      </div>
+    </LedgerDialog>
+
+    <LedgerDialog
+      v-if="basisSheetOpen && portfolioData"
+      title="计算依据与资金记录"
+      :caption="account.name"
+      :show-write-status="false"
+      @close="basisSheetOpen = false"
+    >
+      <div class="lp-dialog-body m-sheet-body">
+        <p class="m-sheet-note">
+          组合从最早的成员记录开始；成员首次出现时补足期初资产带入并扣除当日净转入。资金加权采用
+          Modified Dietz，年化采用 XIRR。
+        </p>
+        <div v-if="entryRows.length" class="m-trade-list">
+          <div v-for="entry in entryRows" :key="entry.id" class="m-trade-item">
+            <div class="m-trade-left">
+              <span class="m-trade-top">
+                <span
+                  class="m-trade-badge"
+                  :class="
+                    entry.kind === 'opening'
+                      ? ''
+                      : entry.amount.startsWith('-')
+                        ? 'is-sell'
+                        : 'is-buy'
+                  "
+                >
+                  {{
+                    entry.kind === "opening"
+                      ? "期初带入"
+                      : entry.amount.startsWith("-")
+                        ? "转出"
+                        : "转入"
+                  }}
+                </span>
+                <span class="m-trade-date">{{ entry.date }}</span>
+              </span>
+              <span class="m-trade-desc">{{
+                memberNames.get(entry.account_id)
+              }}</span>
+            </div>
+            <div class="m-trade-right">
+              <strong>{{ maskMoney(money(entry.amount)) }}</strong>
+              <button
+                v-if="entry.record_id"
+                type="button"
+                class="m-inline-link"
+                @click="
+                  basisSheetOpen = false;
+                  locate({ id: entry.id, date: entry.date });
+                "
+              >
+                原记录 ›
+              </button>
+            </div>
+          </div>
+        </div>
+        <p v-else class="m-empty-inline">此区间没有资金记录。</p>
+        <div v-if="portfolioData.entries.length > 20" class="m-pager">
+          <button
+            type="button"
+            class="m-pager-btn"
+            :disabled="entryPage === 0"
+            @click="entryPage--"
+          >
+            上一页
+          </button>
+          <span class="m-pager-info">第 {{ entryPage + 1 }} 页</span>
+          <button
+            type="button"
+            class="m-pager-btn"
+            :disabled="(entryPage + 1) * 20 >= portfolioData.entries.length"
+            @click="entryPage++"
+          >
+            下一页
+          </button>
+        </div>
+      </div>
+    </LedgerDialog>
   </template>
   <template v-else>
     <div

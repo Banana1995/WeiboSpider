@@ -7,9 +7,31 @@ import {
   type ReturnMetric,
 } from "./ledgerReturns";
 import type { PortfolioBasis } from "./ledgerPortfolios";
+import { appMode } from "./appMode";
+import { maskMoney } from "./appPrivacy";
 defineProps<{ basis: PortfolioBasis; view: "personal" | "manager" }>();
 const emit = defineEmits<{ account: [id: string] }>();
 const expanded = ref<string[]>([]);
+const memberColors = [
+  "#2b5ce6",
+  "#12936f",
+  "#d97706",
+  "#7c5cff",
+  "#d94452",
+  "#0ea5e9",
+];
+const memberColor = (index: number) =>
+  memberColors[index % memberColors.length]!;
+function shareWidth(m: ReturnMetric): string {
+  const pct =
+    m.percentage !== null
+      ? Number(m.percentage)
+      : m.value !== null
+        ? Number(m.value) * 100
+        : NaN;
+  if (!Number.isFinite(pct) || pct <= 0) return "0%";
+  return `${Math.max(4, Math.min(100, pct))}%`;
+}
 function toggle(id: string) {
   expanded.value = expanded.value.includes(id)
     ? expanded.value.filter((value) => value !== id)
@@ -22,7 +44,150 @@ const reason = (m: ReturnMetric) =>
 </script>
 
 <template>
-  <div class="lp-contributions" data-test="portfolio-contributions">
+  <section
+    v-if="appMode"
+    class="m-glass-panel m-contrib-panel"
+    data-test="portfolio-contributions"
+    aria-label="成员账户贡献"
+  >
+    <div class="m-panel-header">
+      <h3>成员贡献</h3>
+      <span>{{ basis.members.length }} 个账户 · {{ basis.currency }}</span>
+    </div>
+    <div class="m-contrib-list">
+      <article
+        v-for="(m, index) in basis.members"
+        :key="m.account_id"
+        class="m-contrib-item"
+      >
+        <div class="m-contrib-main">
+          <div class="m-contrib-top">
+            <div class="m-contrib-name-wrap">
+              <i
+                class="m-ch-dot"
+                :style="{ background: memberColor(index) }"
+                aria-hidden="true"
+              />
+              <strong class="m-contrib-name">{{ m.name }}</strong>
+              <span class="m-market-tag">{{ m.currency }}</span>
+            </div>
+            <strong class="m-contrib-assets">{{
+              maskMoney(money(m.assets))
+            }}</strong>
+          </div>
+          <div class="m-contrib-mid">
+            <div class="m-contrib-share-wrap">
+              <div class="m-contrib-track" aria-hidden="true">
+                <i
+                  class="m-contrib-fill"
+                  :style="{
+                    width: shareWidth(m.asset_share),
+                    background: memberColor(index),
+                  }"
+                />
+              </div>
+              <span class="m-contrib-share">{{ percent(m.asset_share) }}</span>
+            </div>
+            <div class="m-contrib-pnl-wrap">
+              <span
+                class="m-contrib-profit"
+                :class="
+                  m.profit.value === null
+                    ? ''
+                    : m.profit.value.startsWith('-')
+                      ? 'stock-loss'
+                      : 'stock-gain'
+                "
+                >{{
+                  m.profit.value === null
+                    ? "—"
+                    : `${m.profit.value.startsWith("-") ? "" : "+"}${maskMoney(money(m.profit.value))}`
+                }}</span
+              >
+              <em
+                class="m-contrib-rate"
+                :class="
+                  (view === 'personal' ? m.modified_dietz : m.twr).value ===
+                  null
+                    ? ''
+                    : (view === 'personal'
+                          ? m.modified_dietz
+                          : m.twr
+                        ).value?.startsWith('-')
+                      ? 'stock-loss'
+                      : 'stock-gain'
+                "
+                >{{
+                  percent(view === "personal" ? m.modified_dietz : m.twr)
+                }}</em
+              >
+            </div>
+          </div>
+          <div class="m-contrib-foot">
+            <button
+              type="button"
+              class="m-contrib-toggle"
+              :aria-expanded="expanded.includes(m.account_id)"
+              @click="toggle(m.account_id)"
+            >
+              {{
+                expanded.includes(m.account_id) ? "收起明细 ▴" : "查看明细 ▾"
+              }}
+            </button>
+            <button
+              type="button"
+              class="m-contrib-enter"
+              :aria-label="`查看${m.name}`"
+              @click="emit('account', m.account_id)"
+            >
+              进入持仓 ›
+            </button>
+          </div>
+        </div>
+        <div v-if="expanded.includes(m.account_id)" class="m-contrib-detail">
+          <div>
+            <span>年化收益率</span>
+            <strong>{{
+              percent(view === "personal" ? m.xirr : m.twr_annualized)
+            }}</strong>
+          </div>
+          <div>
+            <span>统计区间</span>
+            <strong>{{
+              m.from && m.to ? `${m.from} ~ ${m.to}` : "尚未开始"
+            }}</strong>
+          </div>
+          <div>
+            <span>最近资产日</span>
+            <strong>{{ m.source_date || "按转入推算" }}</strong>
+          </div>
+        </div>
+      </article>
+    </div>
+    <footer class="m-contrib-total">
+      <span>组合合计</span>
+      <div class="m-contrib-total-right">
+        <strong>{{ maskMoney(money(basis.closing?.assets)) }}</strong>
+        <span
+          :class="
+            basis.returns.profit.value === null
+              ? ''
+              : basis.returns.profit.value.startsWith('-')
+                ? 'stock-loss'
+                : 'stock-gain'
+          "
+        >
+          收益
+          {{
+            basis.returns.profit.value === null
+              ? "—"
+              : `${basis.returns.profit.value.startsWith("-") ? "" : "+"}${maskMoney(money(basis.returns.profit.value))}`
+          }}
+        </span>
+      </div>
+    </footer>
+  </section>
+  <div v-else class="lp-contributions" data-test="portfolio-contributions">
     <p class="lp-muted">
       各成员按所选区间计算；较晚开始记录的账户，从其首次记录起计入。
     </p>

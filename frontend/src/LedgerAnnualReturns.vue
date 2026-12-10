@@ -157,6 +157,15 @@ watch(expanded, (open) => {
   modalRead.clear();
   modalCode.value = code.value;
 });
+const benchmarkSheetTarget = ref<"" | "inline" | "modal">("");
+const activeBenchmarkName = (selectedCode: BenchmarkCode) =>
+  benchmarkDefinitions.find((d) => d.code === selectedCode)?.name ??
+  selectedCode;
+function chooseBenchmark(selectedCode: BenchmarkCode) {
+  if (benchmarkSheetTarget.value === "modal") modalCode.value = selectedCode;
+  else code.value = selectedCode;
+  benchmarkSheetTarget.value = "";
+}
 </script>
 
 <template>
@@ -168,20 +177,16 @@ watch(expanded, (open) => {
     <div class="m-annual-head">
       <h2 :id="`lp-account-annual-${account.id}`">年度对比</h2>
       <div class="m-annual-tools">
-        <select
-          v-model="code"
-          class="m-annual-select"
-          aria-label="对比指数"
+        <button
+          type="button"
+          class="m-sort-trigger m-benchmark-trigger"
+          aria-haspopup="dialog"
           :disabled="locked"
+          @click="benchmarkSheetTarget = 'inline'"
         >
-          <option
-            v-for="definition in benchmarkDefinitions"
-            :key="definition.code"
-            :value="definition.code"
-          >
-            vs {{ definition.name }}
-          </option>
-        </select>
+          <span>vs {{ activeBenchmarkName(code) }}</span>
+          <span class="m-sort-arrow" aria-hidden="true">▾</span>
+        </button>
         <button
           type="button"
           class="m-annual-more"
@@ -273,20 +278,16 @@ watch(expanded, (open) => {
               基金经理
             </button>
           </div>
-          <select
-            v-model="modalCode"
-            class="m-annual-select"
-            aria-label="对比指数"
+          <button
+            type="button"
+            class="m-sort-trigger m-benchmark-trigger"
+            aria-haspopup="dialog"
             :disabled="locked"
+            @click="benchmarkSheetTarget = 'modal'"
           >
-            <option
-              v-for="definition in benchmarkDefinitions"
-              :key="definition.code"
-              :value="definition.code"
-            >
-              {{ definition.name }}
-            </option>
-          </select>
+            <span>{{ activeBenchmarkName(modalCode) }}</span>
+            <span class="m-sort-arrow" aria-hidden="true">▾</span>
+          </button>
         </div>
         <p v-if="modalRead.loading && !modalRead.data" class="m-loading-state">
           正在计算年度收益…
@@ -332,6 +333,37 @@ watch(expanded, (open) => {
             >
           </div>
         </div>
+      </div>
+    </LedgerDialog>
+    <LedgerDialog
+      v-if="benchmarkSheetTarget"
+      title="选择对比指数"
+      :show-write-status="false"
+      @close="benchmarkSheetTarget = ''"
+    >
+      <div class="lp-dialog-body m-picker-list">
+        <button
+          v-for="definition in benchmarkDefinitions"
+          :key="definition.code"
+          type="button"
+          class="m-picker-option"
+          :class="{
+            'is-selected':
+              (benchmarkSheetTarget === 'modal' ? modalCode : code) ===
+              definition.code,
+          }"
+          @click="chooseBenchmark(definition.code)"
+        >
+          <span>{{ definition.name }}</span>
+          <span
+            v-if="
+              (benchmarkSheetTarget === 'modal' ? modalCode : code) ===
+              definition.code
+            "
+            class="m-picker-state"
+            >已选 ✓</span
+          >
+        </button>
       </div>
     </LedgerDialog>
   </section>
@@ -567,6 +599,37 @@ watch(expanded, (open) => {
             </table>
           </div>
         </template>
+      </div>
+    </LedgerDialog>
+    <LedgerDialog
+      v-if="benchmarkSheetTarget"
+      title="选择对比指数"
+      :show-write-status="false"
+      @close="benchmarkSheetTarget = ''"
+    >
+      <div class="lp-dialog-body m-picker-list">
+        <button
+          v-for="definition in benchmarkDefinitions"
+          :key="definition.code"
+          type="button"
+          class="m-picker-option"
+          :class="{
+            'is-selected':
+              (benchmarkSheetTarget === 'modal' ? modalCode : code) ===
+              definition.code,
+          }"
+          @click="chooseBenchmark(definition.code)"
+        >
+          <span>{{ definition.name }}</span>
+          <span
+            v-if="
+              (benchmarkSheetTarget === 'modal' ? modalCode : code) ===
+              definition.code
+            "
+            class="m-picker-state"
+            >已选 ✓</span
+          >
+        </button>
       </div>
     </LedgerDialog>
   </section>

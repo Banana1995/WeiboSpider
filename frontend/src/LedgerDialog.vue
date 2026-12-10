@@ -2,6 +2,7 @@
 import { nextTick, onBeforeUnmount, onMounted, ref, useId, watch } from "vue";
 import { useLedgerWorkspace } from "./useLedgerWorkspace";
 import { errorText } from "./ledger";
+import { appMode } from "./appMode";
 const props = withDefaults(
   defineProps<{
     title: string;
@@ -17,6 +18,27 @@ const { locked, pending, busy, error, retry, label, dialogs } =
 const dialog = ref<HTMLDialogElement>();
 const titleId = useId();
 let opener: HTMLElement | null = null;
+const sheetDragY = ref(0);
+const sheetDragging = ref(false);
+let sheetStartY = 0;
+function onHeaderTouchStart(event: TouchEvent) {
+  if (!appMode || locked.value || event.touches.length !== 1) return;
+  sheetStartY = event.touches[0]!.clientY;
+  sheetDragging.value = true;
+  sheetDragY.value = 0;
+}
+function onHeaderTouchMove(event: TouchEvent) {
+  if (!sheetDragging.value || event.touches.length !== 1) return;
+  const dy = event.touches[0]!.clientY - sheetStartY;
+  sheetDragY.value = dy > 0 ? Math.min(260, dy) : 0;
+}
+function onHeaderTouchEnd() {
+  if (!sheetDragging.value) return;
+  const shouldClose = sheetDragY.value >= 72;
+  sheetDragging.value = false;
+  sheetDragY.value = 0;
+  if (shouldClose) requestClose();
+}
 function requestClose() {
   if (locked.value) return;
   emit("close");
@@ -88,12 +110,24 @@ onBeforeUnmount(() => {
   <dialog
     ref="dialog"
     class="lp-dialog"
+    :class="{ 'm-sheet-dragging': appMode && sheetDragging }"
+    :style="
+      appMode && sheetDragY > 0
+        ? { transform: `translateY(${sheetDragY}px)` }
+        : undefined
+    "
     :aria-labelledby="titleId"
     :aria-busy="showWriteStatus !== false && busy && !!pending"
     @cancel.prevent="requestClose"
     @click="backdrop"
   >
-    <header class="lp-dialog-header">
+    <header
+      class="lp-dialog-header"
+      @touchstart.passive="onHeaderTouchStart"
+      @touchmove.passive="onHeaderTouchMove"
+      @touchend="onHeaderTouchEnd"
+      @touchcancel="onHeaderTouchEnd"
+    >
       <div>
         <span class="lp-caption">{{ caption }}</span>
         <h2 :id="titleId">{{ title }}</h2>

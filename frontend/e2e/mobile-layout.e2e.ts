@@ -355,22 +355,23 @@ test.describe.serial("mobile ledger app end-to-end", () => {
     await expectNoHorizontalOverflow(page);
   });
 
-  test("app mode uses clean 3-tab shell, horizontal broker rail, and swipe account switching", async ({
+  test("app mode uses floating 4-tab glass dock, horizontal broker rail, and swipe account switching", async ({
     page,
   }) => {
     await loginPage(page);
     await page.goto("/ledger?app=1");
 
-    // 精简壳层：隐藏网页元素，且底部只有纯粹 3 Tab，无单独记一笔按钮
+    // 精简壳层：隐藏网页元素，底部悬浮毛玻璃 4 Tab（持仓/收益/记录/我的），无原生 select 控件
     await expect(page.getByText("个人投资账本")).toHaveCount(0);
     await expect(page.getByText("微博管理")).toHaveCount(0);
     await expect(page.getByText("管理账户")).toHaveCount(0);
     await expect(page.getByText("账户组合")).toHaveCount(0);
     const tabbar = page.locator('[data-test="app-tabbar"]');
-    await expect(tabbar.locator("button")).toHaveCount(3);
+    await expect(tabbar.locator("button")).toHaveCount(4);
     await expect(tabbar.getByRole("button", { name: "记一笔" })).toHaveCount(0);
+    await expect(page.locator("select:visible")).toHaveCount(0);
 
-    // 首屏同时可见 Hero 卡、紧凑横向渠道分布条与持仓第一行（不再被巨型渠道卡顶出首屏）
+    // 首屏同时可见毛玻璃 Hero 卡、紧凑横向渠道分布条与持仓第一行
     const maotaiRow = page.getByRole("button", {
       name: "查看贵州茅台持仓详情",
     });
@@ -381,7 +382,7 @@ test.describe.serial("mobile ledger app end-to-end", () => {
     await expectNoHorizontalOverflow(page);
 
     await page.screenshot({
-      path: "/tmp/ledger-v2-holdings.png",
+      path: "/tmp/ledger-v3-holdings.png",
       fullPage: false,
     });
 
@@ -443,16 +444,29 @@ test.describe.serial("mobile ledger app end-to-end", () => {
     await expect(channelSheet.getByText("贵州茅台")).toBeVisible();
     await expect(channelSheet.getByText("腾讯控股")).toBeVisible();
     await page.screenshot({
-      path: "/tmp/ledger-v2-channel.png",
+      path: "/tmp/ledger-v3-channel.png",
       fullPage: false,
     });
     await channelSheet.getByRole("button", { name: "关闭弹窗" }).click();
 
-    // 排序与筛选
-    await page.getByLabel("排序依据").selectOption("total_profit");
+    // 排序底部抽屉（无原生 select）：选按累计盈亏，再点一次切换升序
+    await page.getByRole("button", { name: /持仓排序/ }).click();
+    const sortSheet = page.getByRole("dialog");
+    await expect(sortSheet.getByText("持仓排序")).toBeVisible();
+    await page.screenshot({
+      path: "/tmp/ledger-v3-sort.png",
+      fullPage: false,
+    });
+    await sortSheet.getByRole("button", { name: /按累计盈亏/ }).click();
     await expect(page.locator(".m-list-head")).toContainText("累计盈亏");
-    await page.getByRole("button", { name: /切换.*排序方向/ }).click();
-    await expect(page.locator(".m-sort-dir")).toHaveText("↑");
+    await page.getByRole("button", { name: /持仓排序/ }).click();
+    await page
+      .getByRole("dialog")
+      .getByRole("button", { name: /按累计盈亏/ })
+      .click();
+    await expect(page.getByRole("button", { name: /持仓排序/ })).toContainText(
+      "↑",
+    );
 
     // 已清仓列表与详情抽屉
     await page
@@ -465,7 +479,7 @@ test.describe.serial("mobile ledger app end-to-end", () => {
     await expect(closedSheet).toBeVisible();
     await closedSheet.getByRole("button", { name: "关闭弹窗" }).click();
 
-    // 切回持仓并打开贵州茅台原生个股详情抽屉（无加减仓录入噪点）
+    // 切回持仓并打开贵州茅台原生个股详情抽屉，并验证下拉手势关闭抽屉
     await page
       .getByRole("group", { name: "持仓筛选" })
       .getByRole("button", { name: /^持仓/ })
@@ -483,10 +497,18 @@ test.describe.serial("mobile ledger app end-to-end", () => {
       0,
     );
     await page.screenshot({
-      path: "/tmp/ledger-v2-stock-detail.png",
+      path: "/tmp/ledger-v3-stock-detail.png",
       fullPage: false,
     });
-    await stockSheet.getByRole("button", { name: "关闭弹窗" }).click();
+    await dispatchTouchSwipe(
+      page,
+      "dialog[open] .lp-dialog-header",
+      195,
+      160,
+      195,
+      300,
+    );
+    await expect(page.locator("dialog[open]")).toHaveCount(0);
   });
 
   test("returns tab and annual comparison render natively without overflow or chart swipe conflict", async ({
@@ -502,10 +524,11 @@ test.describe.serial("mobile ledger app end-to-end", () => {
     await expect(page.locator(".m-returns-card")).toBeVisible();
     await expect(page.locator(".lp-chart canvas").first()).toBeVisible();
     await expect(page.locator(".m-annual-card")).toBeVisible();
+    await expect(page.locator("select:visible")).toHaveCount(0);
     await expectNoHorizontalOverflow(page);
 
     await page.screenshot({
-      path: "/tmp/ledger-v2-returns.png",
+      path: "/tmp/ledger-v3-returns.png",
       fullPage: false,
     });
 
@@ -516,7 +539,16 @@ test.describe.serial("mobile ledger app end-to-end", () => {
       "true",
     );
 
-    // 切换视角、区间、指标和查看全部年度对比抽屉
+    // 指数对比选择器抽屉（无原生 select）
+    await page.locator(".m-benchmark-trigger").first().click();
+    const bmSheet = page.getByRole("dialog");
+    await expect(bmSheet.getByText("选择对比指数")).toBeVisible();
+    await bmSheet.getByRole("button", { name: /标普500/ }).click();
+    await expect(page.locator(".m-benchmark-trigger").first()).toContainText(
+      "标普500",
+    );
+
+    // 切换视角、指标和查看全部年度对比抽屉
     await page.getByRole("button", { name: "基金经理视角" }).click();
     await page.getByRole("button", { name: "累计收益" }).click();
     await page.getByRole("button", { name: "全部 ›" }).click();
@@ -543,7 +575,7 @@ test.describe.serial("mobile ledger app end-to-end", () => {
     await expectNoHorizontalOverflow(page);
 
     await page.screenshot({
-      path: "/tmp/ledger-v2-records.png",
+      path: "/tmp/ledger-v3-records.png",
       fullPage: false,
     });
 
@@ -564,34 +596,35 @@ test.describe.serial("mobile ledger app end-to-end", () => {
     await dispatchTouchSwipe(page, ".m-swipe-stage", 310, 320, 80, 324);
     await expect(recordsSection.getByText("港股初始资金")).toBeVisible();
 
-    // 点击右上角头像进入原生个人主页 (/account)
-    await page.locator(".m-avatar-link").click();
-    await expect(page.locator(".m-profile-page")).toBeVisible();
-    await expect(page.getByRole("heading", { name: "我的" })).toBeVisible();
-    await expect(page.getByRole("link", { name: "返回账本" })).toHaveAttribute(
-      "href",
-      "/ledger?app=1",
-    );
+    // 底部悬浮栏直接切换「我的」Tab（零页面重载）
+    await tabbar.getByRole("button", { name: "我的" }).click();
+    await expect(page.locator(".m-profile-view")).toBeVisible();
+    await expect(
+      page.getByRole("heading", { name: "我的", exact: true }),
+    ).toBeVisible();
     await expectNoHorizontalOverflow(page);
     await page.screenshot({
-      path: "/tmp/ledger-v2-profile.png",
+      path: "/tmp/ledger-v3-profile.png",
       fullPage: false,
     });
 
-    // 在个人主页开启隐私遮罩，返回账本后自动生效
+    // 在「我的」Tab 开启隐私遮罩，再点选 A股主账户直达持仓并即时生效
     await page.getByRole("switch", { name: "切换隐私遮罩模式" }).click();
-    await page.getByRole("link", { name: "返回账本" }).click();
+    await page
+      .locator(".m-profile-account-row")
+      .filter({ hasText: "A股主账户" })
+      .click();
     await expect(page.locator(".m-hero-figure")).toContainText("••••");
     await page.getByRole("button", { name: "显示金额" }).click();
     await expect(page.locator(".m-hero-figure")).not.toContainText("••••");
 
-    // 登出后检查原生移动登录页
-    await page.locator(".m-avatar-link").click();
+    // 退出后检查毛玻璃登录页
+    await tabbar.getByRole("button", { name: "我的" }).click();
     await page.getByRole("button", { name: "退出登录" }).click();
     await expect(page.locator(".m-auth-page")).toBeVisible();
     await expectNoHorizontalOverflow(page);
     await page.screenshot({
-      path: "/tmp/ledger-v2-login.png",
+      path: "/tmp/ledger-v3-login.png",
       fullPage: false,
     });
   });

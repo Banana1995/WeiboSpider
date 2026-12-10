@@ -556,6 +556,27 @@ watch([() => props.refreshKey, cacheEpoch], () => {
       </p>
 
       <div class="m-chart-controls">
+        <div class="m-mode-row">
+          <span class="m-chart-label">收益走势</span>
+          <div class="m-mode-pills" aria-label="曲线指标">
+            <button
+              type="button"
+              class="m-mode-pill"
+              :aria-pressed="chartMode === 'rate'"
+              @click="chartMode = 'rate'"
+            >
+              收益率
+            </button>
+            <button
+              type="button"
+              class="m-mode-pill"
+              :aria-pressed="chartMode === 'profit'"
+              @click="chartMode = 'profit'"
+            >
+              累计收益
+            </button>
+          </div>
+        </div>
         <div class="m-range-tabs" aria-label="收益区间">
           <button
             v-for="item in [
@@ -572,24 +593,6 @@ watch([() => props.refreshKey, cacheEpoch], () => {
             @click="range = item[0]!"
           >
             {{ item[1] }}
-          </button>
-        </div>
-        <div class="m-mode-pills" aria-label="曲线指标">
-          <button
-            type="button"
-            class="m-mode-pill"
-            :aria-pressed="chartMode === 'rate'"
-            @click="chartMode = 'rate'"
-          >
-            收益率
-          </button>
-          <button
-            type="button"
-            class="m-mode-pill"
-            :aria-pressed="chartMode === 'profit'"
-            @click="chartMode = 'profit'"
-          >
-            累计收益
           </button>
         </div>
       </div>

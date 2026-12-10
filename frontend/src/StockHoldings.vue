@@ -385,17 +385,18 @@ const mobileSortLabels: Record<SortKey, string> = {
   profit: "盈亏",
   total_profit: "累计",
 };
-const activeSortLabel = computed(
-  () => sortOptions.find((o) => o.key === sortKey.value)?.label ?? "排序",
+const sortSheetOpen = ref(false);
+const activeSortShortLabel = computed(() =>
+  sortKey.value ? mobileSortLabels[sortKey.value] : "排序",
 );
-function onMobileSortChange(event: Event) {
-  const value = (event.target as HTMLSelectElement).value as SortKey;
-  if (sortKey.value === value) return;
-  sortKey.value = value;
-  sortDir.value = -1;
-}
-function toggleMobileSortDir() {
-  sortDir.value = sortDir.value === -1 ? 1 : -1;
+function chooseMobileSort(key: SortKey) {
+  if (sortKey.value === key) {
+    sortDir.value = sortDir.value === -1 ? 1 : -1;
+  } else {
+    sortKey.value = key;
+    sortDir.value = -1;
+  }
+  sortSheetOpen.value = false;
 }
 function openAction(mode: "buy" | "cash") {
   open(mode);
@@ -528,42 +529,19 @@ defineExpose({ load, openAction, refreshPrices });
             }}</span>
           </button>
         </div>
-        <div
+        <button
           v-if="showPositions && rows.length"
-          class="m-sort-control"
-          aria-label="持仓排序"
+          type="button"
+          class="m-sort-trigger"
+          aria-haspopup="dialog"
+          :aria-label="`持仓排序：按${activeSortShortLabel}${sortDir === -1 ? '从高到低' : '从低到高'}`"
+          @click="sortSheetOpen = true"
         >
-          <select
-            class="m-sort-select"
-            aria-label="排序依据"
-            :value="sortKey || 'weight'"
-            @change="onMobileSortChange"
-          >
-            <option
-              v-for="option in sortOptions"
-              :key="option.key"
-              :value="option.key"
-            >
-              {{ mobileSortLabels[option.key] }}
-            </option>
-          </select>
-          <button
-            type="button"
-            class="m-sort-dir"
-            :aria-label="`切换${activeSortLabel}排序方向`"
-            @click="toggleMobileSortDir"
-          >
-            {{ sortDir === -1 ? "↓" : "↑" }}
-          </button>
-        </div>
-      </div>
-
-      <div v-if="referenceRates.length" class="m-fx-strip">
-        <StockFxReference
-          v-for="reference in referenceRates"
-          :key="reference.key"
-          :fx="reference.fx"
-        />
+          <span>{{ activeSortShortLabel }}</span>
+          <span class="m-sort-arrow" aria-hidden="true">{{
+            sortDir === -1 ? "↓" : "↑"
+          }}</span>
+        </button>
       </div>
 
       <section v-if="showPositions && rows.length" class="m-card-list">
@@ -625,6 +603,7 @@ defineExpose({ load, openAction, refreshPrices });
               <em class="m-holding-rate">{{ percent(primaryRate(row)) }}</em>
             </span>
           </span>
+          <span class="m-row-chevron" aria-hidden="true">›</span>
         </button>
       </section>
 
@@ -689,8 +668,37 @@ defineExpose({ load, openAction, refreshPrices });
         </button>
       </section>
 
-      <StockSyncStatus :book="read.data" />
+      <div v-if="referenceRates.length" class="m-fx-footnote">
+        <StockFxReference
+          v-for="reference in referenceRates"
+          :key="reference.key"
+          :fx="reference.fx"
+        />
+      </div>
     </div>
+    <LedgerDialog
+      v-if="sortSheetOpen"
+      title="持仓排序"
+      caption="再次轻点当前项可切换升降序"
+      :show-write-status="false"
+      @close="sortSheetOpen = false"
+    >
+      <div class="lp-dialog-body m-picker-list">
+        <button
+          v-for="option in sortOptions"
+          :key="option.key"
+          type="button"
+          class="m-picker-option"
+          :class="{ 'is-selected': sortKey === option.key }"
+          @click="chooseMobileSort(option.key)"
+        >
+          <span>按{{ option.label }}</span>
+          <span v-if="sortKey === option.key" class="m-picker-state">
+            {{ sortDir === -1 ? "从高到低 ↓" : "从低到高 ↑" }}
+          </span>
+        </button>
+      </div>
+    </LedgerDialog>
   </section>
   <section
     v-else

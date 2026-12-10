@@ -20,6 +20,7 @@ import LedgerDialog from "./LedgerDialog.vue";
 import ImportDiffDialog from "./ImportDiffDialog.vue";
 import LedgerManagement from "./LedgerManagement.vue";
 import LedgerHoldings from "./LedgerHoldings.vue";
+import MobileProfileView from "./MobileProfileView.vue";
 import {
   all,
   errorText,
@@ -39,7 +40,6 @@ import { importResultText, type ImportReport } from "./ledgerImport";
 import { appMode } from "./appMode";
 import { privacyHidden, togglePrivacy } from "./appPrivacy";
 import { useAccountSwipe } from "./useAccountSwipe";
-import { siteUser } from "./siteAccount";
 import "./ledger.css";
 import "./mobileApp.css";
 
@@ -71,7 +71,8 @@ const managementTab = ref("info");
 const refreshKey = ref(0);
 const records = ref<InstanceType<typeof AccountRecords>>();
 const holdingsRef = ref<InstanceType<typeof LedgerHoldings>>();
-const appTab = ref<"holdings" | "returns" | "records">("holdings");
+const appTab = ref<"holdings" | "returns" | "records" | "profile">("holdings");
+const refreshing = ref(false);
 const mobileAccountStrip = ref<HTMLElement>();
 const activeAccountIndex = computed(() =>
   orderedAccounts.value.findIndex((a) => a.id === selected.value),
@@ -386,6 +387,7 @@ function stepAppAccount(delta: -1 | 1) {
 const accountSwipe = useAccountSwipe({
   canSwipe: () =>
     appMode &&
+    appTab.value !== "profile" &&
     !navigationLocked.value &&
     workspace.dialogs.value === 0 &&
     orderedAccounts.value.length > 1,
@@ -395,20 +397,28 @@ const accountSwipe = useAccountSwipe({
     activeAccountIndex.value < orderedAccounts.value.length - 1,
   onStep: stepAppAccount,
 });
-function selectAppTab(tab: "holdings" | "returns" | "records") {
+function selectAppTab(tab: "holdings" | "returns" | "records" | "profile") {
   if (navigationLocked.value) return;
   appTab.value = tab;
   if (tab === "records") {
     void nextTick(() => records.value?.open());
   }
 }
+function jumpToAccountFromProfile(id: string) {
+  selectAppAccount(id);
+  appTab.value = "holdings";
+}
 function handleAppRefresh() {
   if (navigationLocked.value) return;
+  refreshing.value = true;
   if (appTab.value === "holdings" && holdingsRef.value) {
     holdingsRef.value.refreshPrices();
   } else {
     refresh();
   }
+  window.setTimeout(() => {
+    refreshing.value = false;
+  }, 650);
 }
 async function locate(event: { id: string; date: string; accountId: string }) {
   if (locked.value) return;
@@ -455,7 +465,8 @@ onBeforeUnmount(() => {
 <template>
   <div class="ledger-page" :class="{ 'm-app-shell': appMode }">
     <template v-if="appMode">
-      <header class="m-topbar">
+      <div class="m-ambient-bg" aria-hidden="true" />
+      <header v-if="appTab !== 'profile'" class="m-topbar">
         <div
           v-if="orderedAccounts.length"
           ref="mobileAccountStrip"
@@ -476,9 +487,6 @@ onBeforeUnmount(() => {
             @click="selectAppAccount(a.id)"
           >
             <span class="m-account-chip-name">{{ a.name }}</span>
-            <span v-if="selected === a.id" class="m-account-chip-ccy">{{
-              a.currency
-            }}</span>
           </button>
         </div>
         <span v-else class="m-brand-fallback">投资账本</span>
@@ -493,15 +501,15 @@ onBeforeUnmount(() => {
             <svg
               v-if="privacyHidden"
               viewBox="0 0 24 24"
-              width="20"
-              height="20"
+              width="19"
+              height="19"
               fill="none"
               aria-hidden="true"
             >
               <path
                 d="M3 3l18 18M10.6 10.6a2 2 0 0 0 2.8 2.8M9.9 5.1A10.7 10.7 0 0 1 12 5c5 0 9 4.5 10 7a11.3 11.3 0 0 1-3.1 4.2M6.5 6.5A11.4 11.4 0 0 0 2 12c1 2.5 5 7 10 7 1.7 0 3.2-.5 4.6-1.3"
                 stroke="currentColor"
-                stroke-width="1.8"
+                stroke-width="1.75"
                 stroke-linecap="round"
                 stroke-linejoin="round"
               />
@@ -509,15 +517,15 @@ onBeforeUnmount(() => {
             <svg
               v-else
               viewBox="0 0 24 24"
-              width="20"
-              height="20"
+              width="19"
+              height="19"
               fill="none"
               aria-hidden="true"
             >
               <path
                 d="M2 12s3.8-7 10-7 10 7 10 7-3.8 7-10 7S2 12 2 12z"
                 stroke="currentColor"
-                stroke-width="1.8"
+                stroke-width="1.75"
                 stroke-linecap="round"
                 stroke-linejoin="round"
               />
@@ -526,42 +534,38 @@ onBeforeUnmount(() => {
                 cy="12"
                 r="3"
                 stroke="currentColor"
-                stroke-width="1.8"
+                stroke-width="1.75"
               />
             </svg>
           </button>
           <button
             type="button"
             class="m-icon-btn"
+            :class="{ 'is-spinning': refreshing }"
             aria-label="刷新数据"
             :disabled="navigationLocked"
             @click="handleAppRefresh"
           >
             <svg
               viewBox="0 0 24 24"
-              width="19"
-              height="19"
+              width="18"
+              height="18"
               fill="none"
               aria-hidden="true"
             >
               <path
                 d="M20 12a8 8 0 1 1-2.3-5.6L20 9M20 4v5h-5"
                 stroke="currentColor"
-                stroke-width="1.8"
+                stroke-width="1.75"
                 stroke-linecap="round"
                 stroke-linejoin="round"
               />
             </svg>
           </button>
-          <a
-            v-if="siteUser"
-            href="/account"
-            class="m-avatar-link"
-            :aria-disabled="navigationLocked || undefined"
-            title="我的账户"
-            >{{ siteUser.username.slice(0, 1).toUpperCase() }}</a
-          >
         </div>
+      </header>
+      <header v-else class="m-topbar m-topbar-profile">
+        <h1 class="m-profile-title">我的</h1>
       </header>
     </template>
     <template v-else>
@@ -692,7 +696,7 @@ onBeforeUnmount(() => {
         @touchcancel="accountSwipe.onTouchCancel"
       >
         <div
-          v-if="appMode && orderedAccounts.length > 1"
+          v-if="appMode && orderedAccounts.length > 1 && appTab !== 'profile'"
           class="m-swipe-dots"
           aria-label="左右滑动切换账户"
           data-test="app-account-dots"
@@ -755,6 +759,13 @@ onBeforeUnmount(() => {
               @create="openRecord('create')"
               @edit="openRecord('edit', $event)"
               @detail="openRecord('detail', $event)"
+            />
+          </div>
+          <div v-show="appTab === 'profile'" class="m-tab-pane">
+            <MobileProfileView
+              :accounts="orderedAccounts"
+              :selected-id="selected"
+              @select-account="jumpToAccountFromProfile"
             />
           </div>
         </template>
@@ -914,19 +925,50 @@ onBeforeUnmount(() => {
       >
         <svg
           viewBox="0 0 24 24"
-          width="21"
-          height="21"
+          width="20"
+          height="20"
           fill="none"
           aria-hidden="true"
         >
           <path
             d="M8 6h12M8 12h12M8 18h8M4 6h.01M4 12h.01M4 18h.01"
             stroke="currentColor"
-            stroke-width="2"
+            stroke-width="1.9"
             stroke-linecap="round"
           />
         </svg>
         <span>记录</span>
+      </button>
+      <button
+        type="button"
+        class="m-tab-btn"
+        :class="{ 'is-active': appTab === 'profile' }"
+        :aria-current="appTab === 'profile' ? 'page' : undefined"
+        :disabled="navigationLocked"
+        @click="selectAppTab('profile')"
+      >
+        <svg
+          viewBox="0 0 24 24"
+          width="20"
+          height="20"
+          fill="none"
+          aria-hidden="true"
+        >
+          <circle
+            cx="12"
+            cy="8.5"
+            r="3.5"
+            stroke="currentColor"
+            stroke-width="1.8"
+          />
+          <path
+            d="M5 19.5c1.2-3.2 3.8-4.8 7-4.8s5.8 1.6 7 4.8"
+            stroke="currentColor"
+            stroke-width="1.8"
+            stroke-linecap="round"
+          />
+        </svg>
+        <span>我的</span>
       </button>
     </nav>
     <LedgerRecordDialog

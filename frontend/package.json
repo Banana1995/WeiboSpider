@@ -11,7 +11,8 @@
     "test:site-e2e": "playwright test --config playwright.site.config.ts",
     "format": "prettier --write src dev vite.config.ts tsconfig.json package.json index.html",
     "format:check": "prettier --check src dev vite.config.ts tsconfig.json package.json index.html",
-    "preview": "vite preview --host 127.0.0.1"
+    "preview": "vite preview --host 127.0.0.1",
+    "test:mobile-e2e": "playwright test --config playwright.mobile.config.ts"
   },
   "dependencies": {
     "echarts": "^6.0.0",

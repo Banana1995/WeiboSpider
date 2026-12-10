@@ -49,6 +49,21 @@ adb install -r mobile/android/app/build/outputs/apk/debug/app-debug.apk
 
 调试签名会随本机 `~/.android/debug.keystore` 重建而变化；覆盖安装时如果签名不一致，先卸载旧版。
 
+## 验证记录（2026-12-10）
+
+在 Android 36 模拟器（320×640dp，mdpi）上验证：
+
+- debug APK 安装、启动正常，加载线上 `https://gaomanyi.site/ledger`，TLS 与 `__Host-site_session` cookie 均正常。
+- 登录页、账本页、账户切换、总资产、持仓卡片、「记一笔」弹窗、证券搜索全部可用，无横向溢出。
+- 用指向本地隔离后端的同款包走完了登录 → 账本 → 展开持仓 → 买入表单的完整路径。
+
+手机视口回归（Playwright，390×844，隔离后端）：
+
+```bash
+cd frontend
+npm run test:mobile-e2e
+```
+
 ## 已知限制
 
 - 需要联网；断网时显示占位页。

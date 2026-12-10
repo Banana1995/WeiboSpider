@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { ref } from "vue";
 import StockHoldings from "./StockHoldings.vue";
 import { type Account, type Instrument } from "./ledger";
 import { useLedgerWorkspace } from "./useLedgerWorkspace";
@@ -18,6 +19,14 @@ const emit = defineEmits<{
   changed: [];
 }>();
 const { locked } = useLedgerWorkspace();
+const stockHoldings = ref<InstanceType<typeof StockHoldings>>();
+function openTrade(mode: "buy" | "cash" = "buy") {
+  stockHoldings.value?.openAction(mode);
+}
+function refreshPrices() {
+  stockHoldings.value?.refreshPrices();
+}
+defineExpose({ openTrade, refreshPrices });
 </script>
 
 <template>
@@ -29,6 +38,7 @@ const { locked } = useLedgerWorkspace();
   >
     <template v-if="account">
       <StockHoldings
+        ref="stockHoldings"
         :key="account.id"
         :account="account"
         :refresh-key="refreshKey"

@@ -12,6 +12,8 @@ import {
 } from "./ledgerView";
 import { useLedgerRead } from "./useLedgerRead";
 import { useLedgerWorkspace } from "./useLedgerWorkspace";
+import { appMode } from "./appMode";
+import { maskMoney } from "./appPrivacy";
 
 const props = defineProps<{ account: Account; refreshKey: number }>();
 const emit = defineEmits<{
@@ -37,6 +39,10 @@ const page = ref(0);
 const cursors = ref([""]);
 const table = ref<HTMLDetailsElement>();
 const expanded = ref(false);
+const filterOpen = ref(false);
+const hasActiveFilter = computed(
+  () => !!(applied.from || applied.to || applied.status === "all"),
+);
 const applied = reactive({ from: "", to: "", status: "active" });
 let generation = 0;
 function toggle() {
@@ -240,7 +246,221 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
+  <section
+    v-if="appMode"
+    class="m-records-screen"
+    aria-labelledby="records-title"
+    data-test="account-records"
+  >
+    <header class="m-section-bar">
+      <div class="m-section-bar-left">
+        <h2 id="records-title">账户记录</h2>
+        <span
+          v-if="rows.loading && rows.data"
+          class="lp-spinner lp-record-spinner"
+          role="status"
+          aria-label="正在读取账户记录"
+        />
+      </div>
+      <div class="m-section-bar-actions">
+        <button
+          type="button"
+          class="m-pill-btn"
+          :class="{ 'is-active': filterOpen || hasActiveFilter }"
+          :aria-expanded="filterOpen"
+          @click="filterOpen = !filterOpen"
+        >
+          筛选<span v-if="hasActiveFilter" class="m-pill-dot" />
+        </button>
+        <button
+          type="button"
+          class="m-pill-btn is-primary"
+          data-test="records-add"
+          :disabled="locked"
+          @click="emit('create')"
+        >
+          ＋ 新增
+        </button>
+      </div>
+    </header>
+
+    <form
+      v-if="filterOpen"
+      class="m-filter-panel"
+      @submit.prevent="
+        filter();
+        filterOpen = false;
+      "
+    >
+      <fieldset :disabled="locked" class="m-filter-fields">
+        <label class="m-filter-field"
+          ><span>开始日期</span><LedgerDate v-model="from"
+        /></label>
+        <label class="m-filter-field"
+          ><span>结束日期</span><LedgerDate v-model="to"
+        /></label>
+        <label class="m-filter-check"
+          ><input v-model="showVoided" type="checkbox" />显示已作废</label
+        >
+        <div class="m-filter-btns">
+          <button type="button" class="m-btn-ghost" @click="reset">清除</button>
+          <button type="submit" class="m-btn-solid">应用筛选</button>
+        </div>
+      </fieldset>
+      <p v-if="filterError" class="lp-error" role="alert">
+        {{ filterError }}
+      </p>
+    </form>
+
+    <p v-if="hasActiveFilter" class="m-active-filter">
+      <span>
+        {{ applied.from || "不限" }} 至 {{ applied.to || "不限"
+        }}{{ applied.status === "all" ? " · 含已作废" : "" }}
+      </span>
+      <button
+        type="button"
+        class="lp-text-button"
+        :disabled="locked"
+        @click="reset"
+      >
+        清除
+      </button>
+    </p>
+    <p v-if="notice" class="m-active-filter" role="status">{{ notice }}</p>
+    <p v-if="rows.loading && !rows.data" class="m-loading-state" role="status">
+      正在读取账户记录…
+    </p>
+    <p v-if="rows.error" class="lp-error" role="alert">
+      {{ errorText(rows.error) }}
+    </p>
+
+    <div v-if="rows.data?.items.length" class="m-card-list m-record-list">
+      <article
+        v-for="r in rows.data.items"
+        :key="r.id"
+        :data-record-id="r.id"
+        tabindex="-1"
+        class="m-record-item"
+        :class="{
+          'is-highlighted': highlighted === r.id,
+          'is-voided': r.voided,
+        }"
+      >
+        <button
+          type="button"
+          class="m-record-main"
+          :disabled="locked"
+          @click="emit('detail', r.id)"
+        >
+          <span class="m-record-left">
+            <span class="m-record-top-line">
+              <span
+                class="m-kind-badge"
+                :class="
+                  r.flow !== null
+                    ? r.flow.startsWith('-')
+                      ? 'is-out'
+                      : 'is-in'
+                    : 'is-asset'
+                "
+                >{{ recordKind(r) }}</span
+              >
+              <span class="m-record-date">{{ r.date }}</span>
+              <span v-if="r.voided" class="m-voided-tag">已作废</span>
+            </span>
+            <span v-if="r.note || r.flow_channel" class="m-record-sub">
+              <span v-if="r.flow_channel" class="m-record-channel">{{
+                r.flow_channel
+              }}</span>
+              <span v-if="r.note">{{ r.note }}</span>
+            </span>
+          </span>
+          <span class="m-record-right">
+            <strong
+              v-if="r.flow !== null"
+              class="m-record-primary"
+              :class="r.flow.startsWith('-') ? 'stock-loss' : 'stock-gain'"
+            >
+              {{
+                r.flow.startsWith("-")
+                  ? `-${maskMoney(money((r.reporting?.flow ?? r.flow).replace(/^-/, "")))}`
+                  : `+${maskMoney(money(r.reporting?.flow ?? r.flow))}`
+              }}
+            </strong>
+            <strong v-else class="m-record-primary">
+              {{
+                maskMoney(money(r.reporting?.total_assets ?? r.total_assets))
+              }}
+            </strong>
+            <span class="m-record-secondary">
+              <template
+                v-if="
+                  r.flow !== null &&
+                  (r.reporting?.total_assets ?? r.total_assets) !== null
+                "
+              >
+                总资产
+                {{
+                  maskMoney(money(r.reporting?.total_assets ?? r.total_assets))
+                }}
+              </template>
+              <template v-else-if="r.channel_assets?.length">
+                {{ r.channel_assets.length }} 个渠道
+              </template>
+              <template v-else>{{ account.currency }}</template>
+            </span>
+          </span>
+        </button>
+        <div v-if="!r.voided" class="m-record-actions">
+          <button
+            type="button"
+            class="m-record-edit"
+            :disabled="locked"
+            @click="emit('edit', r.id)"
+          >
+            编辑
+          </button>
+        </div>
+      </article>
+    </div>
+
+    <div v-else-if="!rows.loading && !rows.error" class="m-empty-card">
+      <p>没有符合条件的记录，点右下角「记一笔」添加转入、转出或总资产。</p>
+    </div>
+
+    <footer
+      v-if="rows.data && !rows.error && (page > 0 || rows.data.next_cursor)"
+      class="m-pager"
+    >
+      <button
+        type="button"
+        class="m-pager-btn"
+        :disabled="locked || rows.loading || page === 0"
+        @click="load(cursors[page - 1]!, page - 1, true)"
+      >
+        上一页
+      </button>
+      <span class="m-pager-info" aria-live="polite">
+        <template v-if="totalPages !== null"
+          >{{ page + 1 }} / {{ Math.max(totalPages, 1) }} 页 · 共
+          {{ rows.data.total_count }} 条</template
+        >
+        <template v-else>第 {{ page + 1 }} 页</template>
+      </span>
+      <button
+        type="button"
+        class="m-pager-btn"
+        :disabled="
+          locked || rows.loading || !!rows.error || !rows.data?.next_cursor
+        "
+        @click="next"
+      >
+        下一页
+      </button>
+    </footer>
+  </section>
   <details
+    v-else
     ref="table"
     :open="expanded"
     class="lp-records"

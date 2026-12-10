@@ -29,6 +29,7 @@ import {
 import { useLedgerRead } from "./useLedgerRead";
 import { useLedgerWorkspace } from "./useLedgerWorkspace";
 import { appMode } from "./appMode";
+import { maskMoney } from "./appPrivacy";
 import "./stockBook.css";
 
 const props = defineProps<{ account: Account; refreshKey: number }>();
@@ -339,11 +340,379 @@ onBeforeUnmount(() => {
   clearTimeout(refreshTimer);
   clearTimeout(secondTimer);
 });
-defineExpose({ load });
+const openPositionsCount = computed(
+  () =>
+    read.data?.items.filter((row) => /[1-9]/.test(row.quantity)).length ?? 0,
+);
+const totalOpenProfit = computed<string | null>(() => {
+  const openRows =
+    read.data?.items.filter((row) => /[1-9]/.test(row.quantity)) ?? [];
+  if (!openRows.length) return null;
+  let sum = 0n;
+  for (const row of openRows) {
+    if (
+      row.instrument.currency !== props.account.currency ||
+      row.metrics.profit == null
+    ) {
+      return null;
+    }
+    const val = magnitude(row.metrics.profit);
+    if (val === null) return null;
+    sum += val;
+  }
+  const neg = sum < 0n;
+  const abs = neg ? -sum : sum;
+  const whole = abs / 1_000_000n;
+  const frac = (abs % 1_000_000n).toString().padStart(6, "0").slice(0, 2);
+  return `${neg ? "-" : ""}${whole}.${frac}`;
+});
+const primaryProfit = (row: StockItem) =>
+  sortKey.value === "total_profit"
+    ? row.metrics.total_profit
+    : row.metrics.profit;
+const primaryRate = (row: StockItem) =>
+  sortKey.value === "total_profit"
+    ? row.metrics.total_rate
+    : row.metrics.profit_rate;
+const mobileFilterLabels: Record<StockFilter, string> = {
+  all: "全部",
+  open: "持仓",
+  closed: "清仓",
+};
+const mobileSortLabels: Record<SortKey, string> = {
+  value: "市值",
+  weight: "仓位",
+  profit: "盈亏",
+  total_profit: "累计",
+};
+const activeSortLabel = computed(
+  () => sortOptions.find((o) => o.key === sortKey.value)?.label ?? "排序",
+);
+function onMobileSortChange(event: Event) {
+  const value = (event.target as HTMLSelectElement).value as SortKey;
+  if (sortKey.value === value) return;
+  sortKey.value = value;
+  sortDir.value = -1;
+}
+function toggleMobileSortDir() {
+  sortDir.value = sortDir.value === -1 ? 1 : -1;
+}
+function openAction(mode: "buy" | "cash") {
+  open(mode);
+}
+function refreshPrices() {
+  if (
+    locked.value ||
+    read.loading ||
+    !read.data?.items.some((row) => /[1-9]/.test(row.quantity))
+  ) {
+    void load();
+    return;
+  }
+  void loadBook(true);
+}
+defineExpose({ load, openAction, refreshPrices });
 </script>
 
 <template>
   <section
+    v-if="appMode"
+    class="stock-book m-holdings-screen"
+    aria-label="股票持仓"
+    data-test="stock-book"
+  >
+    <section class="m-hero-card" aria-label="账户资产概览">
+      <div class="m-hero-top">
+        <span class="m-hero-label"
+          >账户总资金 <em class="m-hero-ccy">{{ account.currency }}</em></span
+        >
+        <span
+          v-if="read.loading"
+          class="m-hero-status"
+          role="status"
+          aria-label="正在读取持仓"
+          >{{ manual ? "刷新报价中…" : "读取中…" }}</span
+        >
+        <span v-else-if="priceNotice" class="m-hero-status" role="status">{{
+          priceNotice
+        }}</span>
+        <span v-else-if="read.error" class="m-hero-status is-warn" role="status"
+          >读取失败</span
+        >
+      </div>
+      <div class="m-hero-figure">
+        <strong>{{
+          maskMoney(holdingNumber(read.data?.total_assets, 2))
+        }}</strong>
+      </div>
+      <p v-if="read.data && !read.data.complete" class="m-hero-note">
+        {{
+          read.data.positions_value === null
+            ? "部分报价或汇率暂缺"
+            : "部分估值暂缺，总资金及仓位暂不可算"
+        }}
+      </p>
+      <div class="m-hero-stats">
+        <div class="m-hero-stat">
+          <span class="m-hero-stat-label">持仓市值</span>
+          <strong class="m-hero-stat-val">{{
+            maskMoney(holdingNumber(read.data?.positions_value, 2))
+          }}</strong>
+        </div>
+        <button
+          type="button"
+          class="m-hero-stat m-hero-stat-btn"
+          :disabled="locked || read.loading || !!read.error || !read.data"
+          :aria-label="
+            cashTotals.length
+              ? '修改分渠道现金余额'
+              : `修改现金余额，当前 ${holdingNumber(read.data?.cash ?? '0', 2)} ${account.currency}`
+          "
+          @click="open('cash')"
+        >
+          <span class="m-hero-stat-label">现金余额 ✎</span>
+          <strong v-if="cashTotals.length" class="m-hero-stat-val">{{
+            maskMoney(
+              cashTotals
+                .map((t) => `${holdingMoney(t.amount)} ${t.currency}`)
+                .join(" / "),
+            )
+          }}</strong>
+          <strong v-else class="m-hero-stat-val">{{
+            maskMoney(holdingNumber(read.data?.cash, 2))
+          }}</strong>
+        </button>
+        <div class="m-hero-stat">
+          <template v-if="totalOpenProfit !== null">
+            <span class="m-hero-stat-label">持仓盈亏</span>
+            <strong
+              class="m-hero-stat-val"
+              :class="
+                stockTone(totalOpenProfit) === 'stock-gain'
+                  ? 'm-hero-up'
+                  : stockTone(totalOpenProfit) === 'stock-loss'
+                    ? 'm-hero-down'
+                    : ''
+              "
+              >{{ maskMoney(signed(totalOpenProfit)) }}</strong
+            >
+          </template>
+          <template v-else>
+            <span class="m-hero-stat-label">当前持仓</span>
+            <strong class="m-hero-stat-val">{{ openPositionsCount }} 只</strong>
+          </template>
+        </div>
+      </div>
+    </section>
+
+    <p v-if="read.error && !selected" class="lp-error" role="alert">
+      {{ errorText(read.error) }}
+    </p>
+    <p v-if="!read.data && read.loading" class="m-loading-state" role="status">
+      正在读取持仓…
+    </p>
+
+    <div v-if="read.data" class="m-holdings-body">
+      <StockChannelSummaryList
+        v-if="read.data.channel_summaries?.length"
+        :key="read.data.account_id"
+        :book="read.data"
+      />
+
+      <div
+        v-if="read.data.items.length || closedGroups.length"
+        class="m-list-controls"
+      >
+        <div class="m-segment" role="group" aria-label="持仓筛选">
+          <button
+            v-for="option in filterOptions"
+            :key="option.key"
+            type="button"
+            class="m-segment-btn"
+            :aria-pressed="filter === option.key"
+            @click="filter = option.key"
+          >
+            {{ mobileFilterLabels[option.key]
+            }}<span v-if="filterCount(option.key) !== null" class="m-seg-cnt">{{
+              filterCount(option.key)
+            }}</span>
+          </button>
+        </div>
+        <div
+          v-if="showPositions && rows.length"
+          class="m-sort-control"
+          aria-label="持仓排序"
+        >
+          <select
+            class="m-sort-select"
+            aria-label="排序依据"
+            :value="sortKey || 'weight'"
+            @change="onMobileSortChange"
+          >
+            <option
+              v-for="option in sortOptions"
+              :key="option.key"
+              :value="option.key"
+            >
+              {{ mobileSortLabels[option.key] }}
+            </option>
+          </select>
+          <button
+            type="button"
+            class="m-sort-dir"
+            :aria-label="`切换${activeSortLabel}排序方向`"
+            @click="toggleMobileSortDir"
+          >
+            {{ sortDir === -1 ? "↓" : "↑" }}
+          </button>
+        </div>
+      </div>
+
+      <div v-if="referenceRates.length" class="m-fx-strip">
+        <StockFxReference
+          v-for="reference in referenceRates"
+          :key="reference.key"
+          :fx="reference.fx"
+        />
+      </div>
+
+      <section v-if="showPositions && rows.length" class="m-card-list">
+        <div class="m-list-head" aria-hidden="true">
+          <span>股票 / 仓位</span>
+          <span>{{
+            sortKey === "total_profit" ? "市值 / 累计盈亏" : "市值 / 持仓盈亏"
+          }}</span>
+        </div>
+        <button
+          v-for="row in rows"
+          :key="row.instrument.id"
+          type="button"
+          class="m-holding-row"
+          :disabled="locked"
+          :aria-label="`查看${row.instrument.name}持仓详情`"
+          @click="view(row.instrument.id)"
+        >
+          <span class="m-holding-left">
+            <span class="m-holding-title-line">
+              <strong class="m-holding-name">{{ row.instrument.name }}</strong>
+              <span class="m-market-tag"
+                >{{ row.instrument.market }} {{ row.instrument.code }}</span
+              >
+            </span>
+            <span class="m-holding-sub">
+              <span>{{ holdingNumber(row.quantity) }} 股</span>
+              <span class="m-dot" aria-hidden="true">·</span>
+              <span
+                >仓位 {{ row.weight === null ? "—" : `${row.weight}%` }}</span
+              >
+              <span v-if="!/[1-9]/.test(row.quantity)" class="m-closed-pill"
+                >已清仓</span
+              >
+            </span>
+            <span
+              v-if="row.instrument.currency !== account.currency"
+              class="m-holding-fx"
+              :class="{ 'is-missing': row.account_market_value === null }"
+            >
+              <template v-if="row.account_market_value !== null"
+                >≈ {{ maskMoney(holdingMoney(row.account_market_value)) }}
+                {{ account.currency }}</template
+              >
+              <template v-else>{{ accountCurrencyName }}估值暂缺</template>
+            </span>
+          </span>
+          <span class="m-holding-right">
+            <strong class="m-holding-val"
+              >{{ maskMoney(holdingMoney(row.market_value))
+              }}<small
+                v-if="row.instrument.currency !== account.currency"
+                class="m-val-ccy"
+                >{{ row.instrument.currency }}</small
+              ></strong
+            >
+            <span class="m-holding-pnl" :class="stockTone(primaryProfit(row))">
+              <span>{{ maskMoney(signed(primaryProfit(row))) }}</span>
+              <em class="m-holding-rate">{{ percent(primaryRate(row)) }}</em>
+            </span>
+          </span>
+        </button>
+      </section>
+
+      <div v-else-if="showPositions && !rows.length" class="m-empty-card">
+        <p>
+          {{
+            read.data.items.length
+              ? filter === "open"
+                ? "当前没有未清仓的股票，可切换查看全部或已清仓。"
+                : "还没有持仓记录。"
+              : "还没有股票持仓，点右下角「记一笔」添加第一笔买入。"
+          }}
+        </p>
+        <button
+          v-if="!read.data.items.length"
+          type="button"
+          class="m-empty-cta"
+          :disabled="locked || read.loading || !!read.error"
+          @click="open('buy')"
+        >
+          ＋ 添加第一只持仓
+        </button>
+      </div>
+
+      <section
+        v-if="showClosed"
+        class="m-card-list m-closed-section"
+        aria-label="已清仓记录"
+      >
+        <div class="m-list-head">
+          <span>已清仓（{{ closedGroups.length }} 只）</span>
+          <span>已实现盈亏</span>
+        </div>
+        <p v-if="!closedGroups.length" class="m-empty-inline">
+          还没有录入历史已清仓记录。
+        </p>
+        <button
+          v-for="row in sortedClosedGroups"
+          :key="row.instrument.id"
+          type="button"
+          class="m-holding-row"
+          :disabled="locked"
+          :aria-label="`查看${row.instrument.name}已清仓详情`"
+          @click="selectedClosed = row.instrument.id"
+        >
+          <span class="m-holding-left">
+            <span class="m-holding-title-line">
+              <strong class="m-holding-name">{{ row.instrument.name }}</strong>
+              <span class="m-market-tag"
+                >{{ row.instrument.market }} {{ row.instrument.code }}</span
+              >
+            </span>
+            <span class="m-holding-sub">
+              <span>{{
+                row.rounds.length > 1
+                  ? `${row.rounds.length} 轮`
+                  : `${row.holdingDays} 天`
+              }}</span>
+              <span class="m-dot" aria-hidden="true">·</span>
+              <span>{{ row.openedOn }} ~ {{ row.closedOn }}</span>
+            </span>
+          </span>
+          <span class="m-holding-right">
+            <strong class="m-holding-val" :class="stockTone(row.profit)">{{
+              maskMoney(signed(row.profit))
+            }}</strong>
+            <span class="m-holding-pnl" :class="stockTone(row.profit)">{{
+              percent(row.profitRate)
+            }}</span>
+          </span>
+        </button>
+      </section>
+
+      <StockSyncStatus :book="read.data" />
+    </div>
+  </section>
+  <section
+    v-else
     class="stock-book"
     :class="{ 'stock-book-open': expanded }"
     aria-label="股票持仓"
@@ -723,335 +1092,328 @@ defineExpose({ load });
       </div>
       <StockSyncStatus v-if="read.data" :book="read.data" />
     </div>
-    <template v-if="read.data">
-      <LedgerDialog
-        v-if="selected"
-        class="stock-detail-dialog"
-        :title="detail?.instrument.name ?? '持仓详情'"
-        :caption="
-          detail
-            ? `${account.name} · ${detail.instrument.code}.${detail.instrument.market}`
-            : account.name
-        "
-        :show-write-status="false"
-        @close="selected = ''"
-      >
-        <template #title-extra>
-          <template v-if="detail">
-            <span class="stock-quote" role="group" aria-label="最新价">
-              <span class="stock-quote-label">最新价</span>
-              <strong>{{ holdingNumber(detail.price) }}</strong>
-              <span>{{ detail.instrument.currency }}</span>
-            </span>
-            <small v-if="!detail.quote" class="stock-quote-status">{{
-              detail.quantity === "0.000000" ? "已清仓" : "行情暂不可用"
-            }}</small>
-          </template>
-        </template>
-        <div class="lp-dialog-body">
-          <p v-if="read.error" class="lp-error" role="alert">
-            {{ errorText(read.error) }}
-          </p>
-          <template v-if="detail">
-            <section class="stock-overview" aria-label="持仓概览">
-              <div class="stock-metrics">
-                <div class="stock-market-value">
-                  <span class="stock-metric-label">持仓市值</span>
-                  <strong
-                    >{{ holdingMoney(detail.market_value) }}
-                    <small class="stock-value-currency">{{
-                      detail.instrument.currency
-                    }}</small></strong
-                  >
-                  <small
-                    v-if="detail.instrument.currency !== account.currency"
-                    class="stock-value-converted"
-                    :class="{
-                      'stock-value-unavailable':
-                        detail.account_market_value === null,
-                    }"
-                    ><template v-if="detail.account_market_value !== null"
-                      >≈ {{ holdingMoney(detail.account_market_value) }}
-                      {{ account.currency }}</template
-                    ><template v-else
-                      >{{ accountCurrencyName }}估值暂缺</template
-                    ></small
-                  >
-                  <span v-if="detail.weight !== null" class="stock-metric-note"
-                    >仓位 {{ detail.weight }}%</span
-                  >
-                </div>
-                <div>
-                  <span class="stock-metric-label"
-                    >持仓盈亏
-                    <small>{{ detail.instrument.currency }}</small></span
-                  >
-                  <strong :class="stockTone(detail.metrics.profit)">{{
-                    signed(detail.metrics.profit)
-                  }}</strong>
-                  <span class="stock-metric-note"
-                    >持仓盈亏率
-                    <b :class="stockTone(detail.metrics.profit_rate)">{{
-                      percent(detail.metrics.profit_rate)
-                    }}</b></span
-                  >
-                </div>
-                <div class="stock-lifetime">
-                  <span class="stock-metric-label"
-                    >个股累计盈亏
-                    <small>{{ detail.instrument.currency }}</small></span
-                  >
-                  <strong :class="stockTone(detail.metrics.total_profit)">{{
-                    signed(detail.metrics.total_profit)
-                  }}</strong>
-                  <span class="stock-metric-note"
-                    >累计收益率
-                    <b :class="stockTone(detail.metrics.total_rate)">{{
-                      percent(detail.metrics.total_rate)
-                    }}</b></span
-                  >
-                </div>
-              </div>
-              <p
-                v-if="
-                  detail.instrument.currency !== account.currency && detail.fx
-                "
-                class="stock-detail-fx"
-              >
-                参考汇率 1 {{ detail.fx.base }} =
-                {{ holdingNumber(detail.fx.rate, 4) }} {{ detail.fx.quote }}
-                <span>汇率日期 {{ detail.fx.date }}</span>
-                <span
-                  >来源：{{
-                    detail.fx.source.startsWith("Tencent/spot/")
-                      ? "腾讯即期汇率"
-                      : detail.fx.source
-                  }}</span
-                >
-              </p>
-              <div class="stock-position-facts">
-                <div>
-                  <span>持仓数量</span>
-                  <strong>{{ holdingNumber(detail.quantity) }}</strong>
-                  <small>股</small>
-                </div>
-                <div>
-                  <span>持仓成本</span>
-                  <strong>{{ holdingMoney(detail.metrics.cost) }}</strong>
-                  <small>{{ detail.instrument.currency }}/股</small>
-                </div>
-                <div>
-                  <span>摊薄成本</span>
-                  <strong>{{
-                    holdingMoney(detail.metrics.diluted_cost)
-                  }}</strong>
-                  <small>{{ detail.instrument.currency }}/股</small>
-                </div>
-              </div>
-              <div v-if="detail.channels.length" class="stock-channels">
-                <span class="stock-channels-label">持仓渠道</span>
-                <ul class="stock-channel-list">
-                  <li
-                    v-for="row in detail.channels"
-                    :key="row.channel"
-                    class="stock-channel-chip"
-                  >
-                    <span>{{ row.channel || "未标注渠道" }}</span>
-                    <strong>{{ holdingNumber(row.quantity) }} 股</strong>
-                  </li>
-                </ul>
-              </div>
-              <div class="stock-dividend-summary">
-                <span class="stock-dividend-earned"
-                  >累计分红 {{ holdingNumber(detail.metrics.dividends, 2) }}
-                  {{ detail.instrument.currency }}</span
-                ><span v-if="/[1-9]/.test(detail.metrics.tax)"
-                  >已扣红利税 {{ holdingNumber(detail.metrics.tax, 2) }}
-                  {{ detail.instrument.currency }}</span
-                ><span v-if="/[1-9]/.test(detail.metrics.pending_dividend)"
-                  >其中待到账 / 待补汇率
-                  {{ holdingNumber(detail.metrics.pending_dividend, 2) }}
-                  {{ detail.instrument.currency }}</span
-                ><span
-                  >累计手续费 {{ holdingNumber(detail.metrics.fees, 2) }}
-                  {{ detail.instrument.currency }}</span
-                >
-              </div>
-            </section>
-            <p v-if="detail.opening" class="lp-reference stock-opening">
-              这条旧持仓只有股数，补上买入日期和价格后即可计算成本。<button
-                :disabled="locked || read.loading || !!read.error"
-                @click="open('opening', detail)"
-              >
-                补录初始买入</button
-              ><button
-                class="lp-text-button"
-                :disabled="locked || read.loading || !!read.error"
-                @click="open('clear_opening', detail)"
-              >
-                移除旧持仓
-              </button>
-            </p>
-            <div class="stock-trades-heading">
-              <h3>买卖与分红记录</h3>
-              <div class="stock-actions">
-                <button
-                  :disabled="locked || read.loading || !!read.error"
-                  @click="open('buy', detail)"
-                >
-                  ＋ 加仓</button
-                ><button
-                  :disabled="
-                    locked ||
-                    read.loading ||
-                    !!read.error ||
-                    !/[1-9]/.test(detail.quantity)
-                  "
-                  @click="open('sell', detail)"
-                >
-                  － 减仓</button
-                ><button
-                  :disabled="locked || read.loading || !!read.error"
-                  @click="open('dividend', detail)"
-                >
-                  记录分红
-                </button>
-              </div>
-            </div>
-            <p v-if="!entries.length" class="lp-empty">尚无交易记录。</p>
-            <div v-else class="stock-trades">
-              <article
-                v-for="e in entries.slice(0, limit)"
-                :key="e.id"
-                class="stock-trade-row"
-                :class="[`stock-trade-${e.kind}`, { 'stock-voided': e.voided }]"
-              >
-                <div class="stock-trade-type">
-                  <strong class="stock-trade-badge">{{
-                    e.subscription ? "申购" : stockLabels[e.kind]
-                  }}</strong>
-                  <small>{{ e.date }}</small
-                  ><small v-if="e.channel" class="stock-channel">{{
-                    e.channel
-                  }}</small
-                  ><small v-if="e.voided">已删除</small>
-                </div>
-                <div class="stock-trade-values">
-                  <template v-if="e.kind !== 'dividend' && e.kind !== 'tax'"
-                    ><strong
-                      >{{ holdingNumber(e.quantity) }}
-                      {{ e.subscription ? "份" : "股" }} ×
-                      {{ holdingNumber(e.price) }}</strong
-                    ><small
-                      >手续费 {{ holdingNumber(e.fee, 2) }}</small
-                    ></template
-                  ><template v-else
-                    ><strong>{{
-                      e.kind === "tax" ? "股息红利税扣款" : "现金分红"
-                    }}</strong
-                    ><small v-if="e.event"
-                      >{{ holdingNumber(dividendShares(e) ?? e.quantity) }} 股 ×
-                      {{ holdingNumber(e.event.per_share) }} ·
-                      {{ e.override ? "已手工更正" : "公告金额" }}</small
-                    ><small v-if="e.event"
-                      >{{ e.event.pay_date }} 派息 · {{ settlement(e) }}</small
-                    ></template
-                  ><small v-if="e.note && !e.event">{{ e.note }}</small
-                  ><small
-                    v-if="
-                      detail.instrument.currency !== account.currency &&
-                      /[1-9]/.test(e.fx)
-                    "
-                    >结算汇率 {{ holdingNumber(e.fx)
-                    }}<template v-if="e.settlement_fx">
-                      · {{ e.settlement_fx.date }}</template
-                    ></small
-                  >
-                </div>
-                <div class="stock-trade-total">
-                  <strong class="stock-trade-amount"
-                    >{{ e.kind === "tax" ? "−" : ""
-                    }}{{ holdingNumber(e.amount, 2) }}
-                    <small>{{ detail.instrument.currency }}</small></strong
-                  >
-                  <small v-if="e.kind === 'buy'">{{
-                    e.subscription ? "申购实扣" : "买入支出"
-                  }}</small>
-                  <small v-else-if="e.kind === 'sell'">卖出净回款</small>
-                  <div v-if="!e.voided" class="stock-row-actions">
-                    <button
-                      v-if="!e.subscription"
-                      class="lp-text-button"
-                      :disabled="locked || read.loading || !!read.error"
-                      @click="open(e.kind, detail, e)"
-                      :aria-label="`修改${e.date}${stockLabels[e.kind]}记录`"
-                    >
-                      修改</button
-                    ><button
-                      class="lp-text-button"
-                      :disabled="locked || read.loading || !!read.error"
-                      @click="open('void', detail, e)"
-                      :aria-label="`删除${e.date}${stockLabels[e.kind]}记录`"
-                    >
-                      删除
-                    </button>
-                  </div>
-                </div>
-              </article>
-              <button
-                v-if="entries.length > limit"
-                class="stock-load-more"
-                @click="limit += 30"
-              >
-                查看更多记录（{{ entries.length - limit }}）
-              </button>
-            </div>
-            <label class="stock-show-voided"
-              ><input
-                type="checkbox"
-                v-model="showVoided"
-              />显示已删除记录</label
-            >
-            <details class="stock-method">
-              <summary>成本与收益如何计算</summary>
-              <p>
-                本轮指最近一次清仓后的持有周期。持仓成本 = 本轮累计买入支出 ÷
-                本轮累计买入股数；摊薄成本 =（本轮买入支出 − 卖出净回款 −
-                应得分红）÷ 当前股数。
-              </p>
-              <p>
-                持仓盈亏 =（现价 − 持仓成本）×
-                当前股数；持仓盈亏率以当前持仓的成本金额为分母。累计盈亏 = 市值
-                + 历史卖出净回款 + 历史应得分红 −
-                历史买入支出；累计收益率以全部买入支出为分母。金额包含已录入手续费。
-              </p>
-              <p>
-                自动现金分红按取得资格时的股数计算，除息日记录应得金额，派息日增加现金。默认使用公告金额，可手工更正。以上均为单股原币口径。
-              </p>
-            </details>
-          </template>
-          <p v-else class="lp-empty">
-            该持仓已移除。<button @click="selected = ''">返回列表</button>
-          </p>
-          <StockSyncStatus :book="read.data" />
-        </div>
-      </LedgerDialog>
-      <StockClosedDetail
-        v-if="closedDetail"
-        :group="closedDetail"
-        :account-currency="account.currency"
-        @close="selectedClosed = ''"
-      />
-    </template>
-    <StockTradeDialog
-      v-if="editor"
-      :account="account"
-      :book="editor.book"
-      :mode="editor.mode"
-      :item="editor.item"
-      :entry="editor.entry"
-      @close="editor = undefined"
-      @saved="saved"
-    />
   </section>
+  <template v-if="read.data">
+    <LedgerDialog
+      v-if="selected"
+      class="stock-detail-dialog"
+      :title="detail?.instrument.name ?? '持仓详情'"
+      :caption="
+        detail
+          ? `${account.name} · ${detail.instrument.code}.${detail.instrument.market}`
+          : account.name
+      "
+      :show-write-status="false"
+      @close="selected = ''"
+    >
+      <template #title-extra>
+        <template v-if="detail">
+          <span class="stock-quote" role="group" aria-label="最新价">
+            <span class="stock-quote-label">最新价</span>
+            <strong>{{ holdingNumber(detail.price) }}</strong>
+            <span>{{ detail.instrument.currency }}</span>
+          </span>
+          <small v-if="!detail.quote" class="stock-quote-status">{{
+            detail.quantity === "0.000000" ? "已清仓" : "行情暂不可用"
+          }}</small>
+        </template>
+      </template>
+      <div class="lp-dialog-body">
+        <p v-if="read.error" class="lp-error" role="alert">
+          {{ errorText(read.error) }}
+        </p>
+        <template v-if="detail">
+          <section class="stock-overview" aria-label="持仓概览">
+            <div class="stock-metrics">
+              <div class="stock-market-value">
+                <span class="stock-metric-label">持仓市值</span>
+                <strong
+                  >{{ holdingMoney(detail.market_value) }}
+                  <small class="stock-value-currency">{{
+                    detail.instrument.currency
+                  }}</small></strong
+                >
+                <small
+                  v-if="detail.instrument.currency !== account.currency"
+                  class="stock-value-converted"
+                  :class="{
+                    'stock-value-unavailable':
+                      detail.account_market_value === null,
+                  }"
+                  ><template v-if="detail.account_market_value !== null"
+                    >≈ {{ holdingMoney(detail.account_market_value) }}
+                    {{ account.currency }}</template
+                  ><template v-else
+                    >{{ accountCurrencyName }}估值暂缺</template
+                  ></small
+                >
+                <span v-if="detail.weight !== null" class="stock-metric-note"
+                  >仓位 {{ detail.weight }}%</span
+                >
+              </div>
+              <div>
+                <span class="stock-metric-label"
+                  >持仓盈亏
+                  <small>{{ detail.instrument.currency }}</small></span
+                >
+                <strong :class="stockTone(detail.metrics.profit)">{{
+                  signed(detail.metrics.profit)
+                }}</strong>
+                <span class="stock-metric-note"
+                  >持仓盈亏率
+                  <b :class="stockTone(detail.metrics.profit_rate)">{{
+                    percent(detail.metrics.profit_rate)
+                  }}</b></span
+                >
+              </div>
+              <div class="stock-lifetime">
+                <span class="stock-metric-label"
+                  >个股累计盈亏
+                  <small>{{ detail.instrument.currency }}</small></span
+                >
+                <strong :class="stockTone(detail.metrics.total_profit)">{{
+                  signed(detail.metrics.total_profit)
+                }}</strong>
+                <span class="stock-metric-note"
+                  >累计收益率
+                  <b :class="stockTone(detail.metrics.total_rate)">{{
+                    percent(detail.metrics.total_rate)
+                  }}</b></span
+                >
+              </div>
+            </div>
+            <p
+              v-if="
+                detail.instrument.currency !== account.currency && detail.fx
+              "
+              class="stock-detail-fx"
+            >
+              参考汇率 1 {{ detail.fx.base }} =
+              {{ holdingNumber(detail.fx.rate, 4) }} {{ detail.fx.quote }}
+              <span>汇率日期 {{ detail.fx.date }}</span>
+              <span
+                >来源：{{
+                  detail.fx.source.startsWith("Tencent/spot/")
+                    ? "腾讯即期汇率"
+                    : detail.fx.source
+                }}</span
+              >
+            </p>
+            <div class="stock-position-facts">
+              <div>
+                <span>持仓数量</span>
+                <strong>{{ holdingNumber(detail.quantity) }}</strong>
+                <small>股</small>
+              </div>
+              <div>
+                <span>持仓成本</span>
+                <strong>{{ holdingMoney(detail.metrics.cost) }}</strong>
+                <small>{{ detail.instrument.currency }}/股</small>
+              </div>
+              <div>
+                <span>摊薄成本</span>
+                <strong>{{ holdingMoney(detail.metrics.diluted_cost) }}</strong>
+                <small>{{ detail.instrument.currency }}/股</small>
+              </div>
+            </div>
+            <div v-if="detail.channels.length" class="stock-channels">
+              <span class="stock-channels-label">持仓渠道</span>
+              <ul class="stock-channel-list">
+                <li
+                  v-for="row in detail.channels"
+                  :key="row.channel"
+                  class="stock-channel-chip"
+                >
+                  <span>{{ row.channel || "未标注渠道" }}</span>
+                  <strong>{{ holdingNumber(row.quantity) }} 股</strong>
+                </li>
+              </ul>
+            </div>
+            <div class="stock-dividend-summary">
+              <span class="stock-dividend-earned"
+                >累计分红 {{ holdingNumber(detail.metrics.dividends, 2) }}
+                {{ detail.instrument.currency }}</span
+              ><span v-if="/[1-9]/.test(detail.metrics.tax)"
+                >已扣红利税 {{ holdingNumber(detail.metrics.tax, 2) }}
+                {{ detail.instrument.currency }}</span
+              ><span v-if="/[1-9]/.test(detail.metrics.pending_dividend)"
+                >其中待到账 / 待补汇率
+                {{ holdingNumber(detail.metrics.pending_dividend, 2) }}
+                {{ detail.instrument.currency }}</span
+              ><span
+                >累计手续费 {{ holdingNumber(detail.metrics.fees, 2) }}
+                {{ detail.instrument.currency }}</span
+              >
+            </div>
+          </section>
+          <p v-if="detail.opening" class="lp-reference stock-opening">
+            这条旧持仓只有股数，补上买入日期和价格后即可计算成本。<button
+              :disabled="locked || read.loading || !!read.error"
+              @click="open('opening', detail)"
+            >
+              补录初始买入</button
+            ><button
+              class="lp-text-button"
+              :disabled="locked || read.loading || !!read.error"
+              @click="open('clear_opening', detail)"
+            >
+              移除旧持仓
+            </button>
+          </p>
+          <div class="stock-trades-heading">
+            <h3>买卖与分红记录</h3>
+            <div class="stock-actions">
+              <button
+                :disabled="locked || read.loading || !!read.error"
+                @click="open('buy', detail)"
+              >
+                ＋ 加仓</button
+              ><button
+                :disabled="
+                  locked ||
+                  read.loading ||
+                  !!read.error ||
+                  !/[1-9]/.test(detail.quantity)
+                "
+                @click="open('sell', detail)"
+              >
+                － 减仓</button
+              ><button
+                :disabled="locked || read.loading || !!read.error"
+                @click="open('dividend', detail)"
+              >
+                记录分红
+              </button>
+            </div>
+          </div>
+          <p v-if="!entries.length" class="lp-empty">尚无交易记录。</p>
+          <div v-else class="stock-trades">
+            <article
+              v-for="e in entries.slice(0, limit)"
+              :key="e.id"
+              class="stock-trade-row"
+              :class="[`stock-trade-${e.kind}`, { 'stock-voided': e.voided }]"
+            >
+              <div class="stock-trade-type">
+                <strong class="stock-trade-badge">{{
+                  e.subscription ? "申购" : stockLabels[e.kind]
+                }}</strong>
+                <small>{{ e.date }}</small
+                ><small v-if="e.channel" class="stock-channel">{{
+                  e.channel
+                }}</small
+                ><small v-if="e.voided">已删除</small>
+              </div>
+              <div class="stock-trade-values">
+                <template v-if="e.kind !== 'dividend' && e.kind !== 'tax'"
+                  ><strong
+                    >{{ holdingNumber(e.quantity) }}
+                    {{ e.subscription ? "份" : "股" }} ×
+                    {{ holdingNumber(e.price) }}</strong
+                  ><small>手续费 {{ holdingNumber(e.fee, 2) }}</small></template
+                ><template v-else
+                  ><strong>{{
+                    e.kind === "tax" ? "股息红利税扣款" : "现金分红"
+                  }}</strong
+                  ><small v-if="e.event"
+                    >{{ holdingNumber(dividendShares(e) ?? e.quantity) }} 股 ×
+                    {{ holdingNumber(e.event.per_share) }} ·
+                    {{ e.override ? "已手工更正" : "公告金额" }}</small
+                  ><small v-if="e.event"
+                    >{{ e.event.pay_date }} 派息 · {{ settlement(e) }}</small
+                  ></template
+                ><small v-if="e.note && !e.event">{{ e.note }}</small
+                ><small
+                  v-if="
+                    detail.instrument.currency !== account.currency &&
+                    /[1-9]/.test(e.fx)
+                  "
+                  >结算汇率 {{ holdingNumber(e.fx)
+                  }}<template v-if="e.settlement_fx">
+                    · {{ e.settlement_fx.date }}</template
+                  ></small
+                >
+              </div>
+              <div class="stock-trade-total">
+                <strong class="stock-trade-amount"
+                  >{{ e.kind === "tax" ? "−" : ""
+                  }}{{ holdingNumber(e.amount, 2) }}
+                  <small>{{ detail.instrument.currency }}</small></strong
+                >
+                <small v-if="e.kind === 'buy'">{{
+                  e.subscription ? "申购实扣" : "买入支出"
+                }}</small>
+                <small v-else-if="e.kind === 'sell'">卖出净回款</small>
+                <div v-if="!e.voided" class="stock-row-actions">
+                  <button
+                    v-if="!e.subscription"
+                    class="lp-text-button"
+                    :disabled="locked || read.loading || !!read.error"
+                    @click="open(e.kind, detail, e)"
+                    :aria-label="`修改${e.date}${stockLabels[e.kind]}记录`"
+                  >
+                    修改</button
+                  ><button
+                    class="lp-text-button"
+                    :disabled="locked || read.loading || !!read.error"
+                    @click="open('void', detail, e)"
+                    :aria-label="`删除${e.date}${stockLabels[e.kind]}记录`"
+                  >
+                    删除
+                  </button>
+                </div>
+              </div>
+            </article>
+            <button
+              v-if="entries.length > limit"
+              class="stock-load-more"
+              @click="limit += 30"
+            >
+              查看更多记录（{{ entries.length - limit }}）
+            </button>
+          </div>
+          <label class="stock-show-voided"
+            ><input type="checkbox" v-model="showVoided" />显示已删除记录</label
+          >
+          <details class="stock-method">
+            <summary>成本与收益如何计算</summary>
+            <p>
+              本轮指最近一次清仓后的持有周期。持仓成本 = 本轮累计买入支出 ÷
+              本轮累计买入股数；摊薄成本 =（本轮买入支出 − 卖出净回款 −
+              应得分红）÷ 当前股数。
+            </p>
+            <p>
+              持仓盈亏 =（现价 − 持仓成本）×
+              当前股数；持仓盈亏率以当前持仓的成本金额为分母。累计盈亏 = 市值 +
+              历史卖出净回款 + 历史应得分红 −
+              历史买入支出；累计收益率以全部买入支出为分母。金额包含已录入手续费。
+            </p>
+            <p>
+              自动现金分红按取得资格时的股数计算，除息日记录应得金额，派息日增加现金。默认使用公告金额，可手工更正。以上均为单股原币口径。
+            </p>
+          </details>
+        </template>
+        <p v-else class="lp-empty">
+          该持仓已移除。<button @click="selected = ''">返回列表</button>
+        </p>
+        <StockSyncStatus :book="read.data" />
+      </div>
+    </LedgerDialog>
+    <StockClosedDetail
+      v-if="closedDetail"
+      :group="closedDetail"
+      :account-currency="account.currency"
+      @close="selectedClosed = ''"
+    />
+  </template>
+  <StockTradeDialog
+    v-if="editor"
+    :account="account"
+    :book="editor.book"
+    :mode="editor.mode"
+    :item="editor.item"
+    :entry="editor.entry"
+    @close="editor = undefined"
+    @saved="saved"
+  />
 </template>

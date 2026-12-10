@@ -168,11 +168,19 @@ async function submit() {
   box-shadow: 0 12px 44px #29496314;
 }
 .passport-brand {
-  display: flex;
+  display: inline-flex;
   align-items: center;
-  gap: 9px;
+  gap: 10px;
   font-size: 18px;
-  font-weight: 650;
+  font-weight: 700;
+  color: #0f1f38;
+}
+.passport-brand img {
+  display: block;
+  width: 32px;
+  height: 32px;
+  flex-shrink: 0;
+  border-radius: 8px;
 }
 .passport h1 {
   margin: 30px 0 8px;

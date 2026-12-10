@@ -37,7 +37,10 @@ import { useLedgerPrefetch } from "./useLedgerPrefetch";
 import { applyTabOrder, loadTabOrder, saveTabOrder } from "./ledgerTabOrder";
 import { importResultText, type ImportReport } from "./ledgerImport";
 import { appMode } from "./appMode";
+import { privacyHidden, togglePrivacy } from "./appPrivacy";
+import { siteUser } from "./siteAccount";
 import "./ledger.css";
+import "./mobileApp.css";
 
 const emit = defineEmits<{ locked: [value: boolean] }>();
 const accounts = reactive(useLedgerRead<Account[]>());
@@ -66,6 +69,10 @@ const manage = ref(false);
 const managementTab = ref("info");
 const refreshKey = ref(0);
 const records = ref<InstanceType<typeof AccountRecords>>();
+const holdingsRef = ref<InstanceType<typeof LedgerHoldings>>();
+const appTab = ref<"holdings" | "returns" | "records">("holdings");
+const accountSheetOpen = ref(false);
+const quickAddOpen = ref(false);
 const importedAccount = ref("");
 const importReport = shallowRef<ImportReport>();
 const modal = ref<"" | "create" | "edit" | "detail" | "account">("");
@@ -350,8 +357,40 @@ function deleted() {
   refreshKey.value++;
   void loadAccounts(selected.value);
 }
+function selectAppTab(tab: "holdings" | "returns" | "records") {
+  if (navigationLocked.value) return;
+  appTab.value = tab;
+  if (tab === "records") {
+    void nextTick(() => records.value?.open());
+  }
+}
+function handleAppRefresh() {
+  if (navigationLocked.value) return;
+  if (appTab.value === "holdings" && holdingsRef.value) {
+    holdingsRef.value.refreshPrices();
+  } else {
+    refresh();
+  }
+}
+function chooseAccountFromSheet(id: string) {
+  accountSheetOpen.value = false;
+  selectAccount(id);
+  if (appMode && appTab.value === "records") {
+    void nextTick(() => records.value?.open());
+  }
+}
+function openQuickTrade() {
+  quickAddOpen.value = false;
+  appTab.value = "holdings";
+  void nextTick(() => holdingsRef.value?.openTrade("buy"));
+}
+function openQuickRecord() {
+  quickAddOpen.value = false;
+  openRecord("create");
+}
 async function locate(event: { id: string; date: string; accountId: string }) {
   if (locked.value) return;
+  if (appMode) appTab.value = "records";
   await nextTick();
   void records.value?.locate(event);
 }
@@ -391,16 +430,129 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div class="ledger-page">
-    <div v-if="!appMode" class="lp-banner">
-      <strong>个人投资账本</strong><span>当前登录账户的投资记录</span>
-    </div>
-    <ModuleHeader
-      current="ledger"
-      :locked="navigationLocked"
-      :compact="appMode"
-    />
-    <main class="workspace-frame lp-main">
+  <div class="ledger-page" :class="{ 'm-app-shell': appMode }">
+    <template v-if="appMode">
+      <header class="m-topbar">
+        <button
+          type="button"
+          class="m-account-pill"
+          :disabled="navigationLocked || !orderedAccounts.length"
+          aria-haspopup="dialog"
+          @click="accountSheetOpen = true"
+        >
+          <span class="m-account-pill-name">{{
+            account?.name ?? "投资账本"
+          }}</span>
+          <span v-if="account" class="m-account-pill-ccy">{{
+            account.currency
+          }}</span>
+          <svg
+            v-if="orderedAccounts.length > 1"
+            class="m-chevron"
+            viewBox="0 0 16 16"
+            width="14"
+            height="14"
+            fill="none"
+            aria-hidden="true"
+          >
+            <path
+              d="M4 6l4 4 4-4"
+              stroke="currentColor"
+              stroke-width="1.8"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+            />
+          </svg>
+        </button>
+        <div class="m-topbar-actions">
+          <button
+            type="button"
+            class="m-icon-btn"
+            :aria-label="privacyHidden ? '显示金额' : '隐藏金额'"
+            :aria-pressed="privacyHidden"
+            @click="togglePrivacy"
+          >
+            <svg
+              v-if="privacyHidden"
+              viewBox="0 0 24 24"
+              width="20"
+              height="20"
+              fill="none"
+              aria-hidden="true"
+            >
+              <path
+                d="M3 3l18 18M10.6 10.6a2 2 0 0 0 2.8 2.8M9.9 5.1A10.7 10.7 0 0 1 12 5c5 0 9 4.5 10 7a11.3 11.3 0 0 1-3.1 4.2M6.5 6.5A11.4 11.4 0 0 0 2 12c1 2.5 5 7 10 7 1.7 0 3.2-.5 4.6-1.3"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              />
+            </svg>
+            <svg
+              v-else
+              viewBox="0 0 24 24"
+              width="20"
+              height="20"
+              fill="none"
+              aria-hidden="true"
+            >
+              <path
+                d="M2 12s3.8-7 10-7 10 7 10 7-3.8 7-10 7S2 12 2 12z"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              />
+              <circle
+                cx="12"
+                cy="12"
+                r="3"
+                stroke="currentColor"
+                stroke-width="1.8"
+              />
+            </svg>
+          </button>
+          <button
+            type="button"
+            class="m-icon-btn"
+            aria-label="刷新数据"
+            :disabled="navigationLocked"
+            @click="handleAppRefresh"
+          >
+            <svg
+              viewBox="0 0 24 24"
+              width="19"
+              height="19"
+              fill="none"
+              aria-hidden="true"
+            >
+              <path
+                d="M20 12a8 8 0 1 1-2.3-5.6L20 9M20 4v5h-5"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              />
+            </svg>
+          </button>
+          <a
+            v-if="siteUser"
+            href="/account"
+            class="m-avatar-link"
+            :aria-disabled="navigationLocked || undefined"
+            title="我的账户"
+            >{{ siteUser.username.slice(0, 1).toUpperCase() }}</a
+          >
+        </div>
+      </header>
+    </template>
+    <template v-else>
+      <div class="lp-banner">
+        <strong>个人投资账本</strong><span>当前登录账户的投资记录</span>
+      </div>
+      <ModuleHeader current="ledger" :locked="navigationLocked" />
+    </template>
+    <main class="workspace-frame lp-main" :class="{ 'm-main': appMode }">
       <div v-if="!appMode" class="lp-account-heading">
         <h1>投资账本</h1>
         <div class="lp-actions">
@@ -433,7 +585,7 @@ onBeforeUnmount(() => {
           账户组合
         </button>
       </div>
-      <p v-if="returnPortfolio && workspaceView === 'accounts'">
+      <p v-if="!appMode && returnPortfolio && workspaceView === 'accounts'">
         <button
           class="lp-text-button"
           :disabled="navigationLocked"
@@ -443,7 +595,7 @@ onBeforeUnmount(() => {
         </button>
       </p>
       <div
-        v-if="workspaceView === 'accounts' && accounts.data?.length"
+        v-if="!appMode && workspaceView === 'accounts' && accounts.data?.length"
         ref="tablist"
         class="lp-account-tabs lp-reorderable"
         role="tablist"
@@ -504,7 +656,7 @@ onBeforeUnmount(() => {
         :aria-labelledby="`account-tab-${account.id}`"
         :class="{ 'lp-app-body': appMode }"
       >
-        <div class="lp-account-toolbar">
+        <div v-if="!appMode" class="lp-account-toolbar">
           <h2>{{ account.name }}</h2>
           <button
             class="lp-primary"
@@ -515,36 +667,78 @@ onBeforeUnmount(() => {
             ＋ 记一笔
           </button>
         </div>
-        <LedgerOverview
-          :key="account.id"
-          :account="account"
-          :refresh-key="refreshKey"
-          @locate="locate"
-          @ready="readyAccount = $event"
-          @loading="readyAccount = ''"
-        />
-        <LedgerHoldings
-          :key="account.id"
-          :account="account"
-          :accounts="accounts.data ?? []"
-          :instruments="instruments.data ?? []"
-          :instruments-error="instruments.error"
-          :instruments-loading="instruments.loading"
-          :refresh-key="refreshKey"
-          @locked="workspace.externalLock.value = $event"
-          @create="openAccount"
-          @instruments="loadInstruments"
-          @changed="refreshKey++"
-        />
-        <AccountRecords
-          :key="account.id"
-          ref="records"
-          :account="account"
-          :refresh-key="refreshKey"
-          @create="openRecord('create')"
-          @edit="openRecord('edit', $event)"
-          @detail="openRecord('detail', $event)"
-        />
+        <template v-if="appMode">
+          <div v-show="appTab === 'holdings'" class="m-tab-pane">
+            <LedgerHoldings
+              ref="holdingsRef"
+              :key="account.id"
+              :account="account"
+              :accounts="accounts.data ?? []"
+              :instruments="instruments.data ?? []"
+              :instruments-error="instruments.error"
+              :instruments-loading="instruments.loading"
+              :refresh-key="refreshKey"
+              @locked="workspace.externalLock.value = $event"
+              @create="openAccount"
+              @instruments="loadInstruments"
+              @changed="refreshKey++"
+            />
+          </div>
+          <div v-show="appTab === 'returns'" class="m-tab-pane">
+            <LedgerOverview
+              :key="account.id"
+              :account="account"
+              :refresh-key="refreshKey"
+              @locate="locate"
+              @ready="readyAccount = $event"
+              @loading="readyAccount = ''"
+            />
+          </div>
+          <div v-show="appTab === 'records'" class="m-tab-pane">
+            <AccountRecords
+              :key="account.id"
+              ref="records"
+              :account="account"
+              :refresh-key="refreshKey"
+              @create="openRecord('create')"
+              @edit="openRecord('edit', $event)"
+              @detail="openRecord('detail', $event)"
+            />
+          </div>
+        </template>
+        <template v-else>
+          <LedgerOverview
+            :key="account.id"
+            :account="account"
+            :refresh-key="refreshKey"
+            @locate="locate"
+            @ready="readyAccount = $event"
+            @loading="readyAccount = ''"
+          />
+          <LedgerHoldings
+            ref="holdingsRef"
+            :key="account.id"
+            :account="account"
+            :accounts="accounts.data ?? []"
+            :instruments="instruments.data ?? []"
+            :instruments-error="instruments.error"
+            :instruments-loading="instruments.loading"
+            :refresh-key="refreshKey"
+            @locked="workspace.externalLock.value = $event"
+            @create="openAccount"
+            @instruments="loadInstruments"
+            @changed="refreshKey++"
+          />
+          <AccountRecords
+            :key="account.id"
+            ref="records"
+            :account="account"
+            :refresh-key="refreshKey"
+            @create="openRecord('create')"
+            @edit="openRecord('edit', $event)"
+            @detail="openRecord('detail', $event)"
+          />
+        </template>
       </div>
       <section
         v-else-if="workspaceView === 'accounts'"
@@ -558,7 +752,7 @@ onBeforeUnmount(() => {
         </div>
       </section>
       <LedgerPortfolios
-        v-if="portfoliosOpened && accounts.data"
+        v-if="!appMode && portfoliosOpened && accounts.data"
         v-show="workspaceView === 'portfolios'"
         :accounts="accounts.data"
         :refresh-key="refreshKey"
@@ -573,7 +767,7 @@ onBeforeUnmount(() => {
           :aria-labelledby="`account-tab-${a.id}`"
           hidden
       /></template>
-      <footer class="lp-page-footer">
+      <footer v-if="!appMode" class="lp-page-footer">
         <span>观价 · 投资账本</span>
         <div class="lp-actions">
           <span>金额按账户币种记录</span
@@ -587,6 +781,183 @@ onBeforeUnmount(() => {
         </div>
       </footer>
     </main>
+    <nav
+      v-if="appMode && account"
+      class="m-tabbar"
+      aria-label="主导航"
+      data-test="app-tabbar"
+    >
+      <button
+        type="button"
+        class="m-tab-btn"
+        :class="{ 'is-active': appTab === 'holdings' }"
+        :aria-current="appTab === 'holdings' ? 'page' : undefined"
+        :disabled="navigationLocked"
+        @click="selectAppTab('holdings')"
+      >
+        <svg
+          viewBox="0 0 24 24"
+          width="21"
+          height="21"
+          fill="none"
+          aria-hidden="true"
+        >
+          <rect
+            x="3"
+            y="4"
+            width="18"
+            height="16"
+            rx="3"
+            stroke="currentColor"
+            stroke-width="1.8"
+          />
+          <path
+            d="M3 10h18M9 15h6"
+            stroke="currentColor"
+            stroke-width="1.8"
+            stroke-linecap="round"
+          />
+        </svg>
+        <span>持仓</span>
+      </button>
+      <button
+        type="button"
+        class="m-tab-btn"
+        :class="{ 'is-active': appTab === 'returns' }"
+        :aria-current="appTab === 'returns' ? 'page' : undefined"
+        :disabled="navigationLocked"
+        @click="selectAppTab('returns')"
+      >
+        <svg
+          viewBox="0 0 24 24"
+          width="21"
+          height="21"
+          fill="none"
+          aria-hidden="true"
+        >
+          <path
+            d="M4 17l5-5 4 3 7-8"
+            stroke="currentColor"
+            stroke-width="1.8"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+          />
+          <path
+            d="M16 7h4v4"
+            stroke="currentColor"
+            stroke-width="1.8"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+          />
+        </svg>
+        <span>收益</span>
+      </button>
+      <button
+        type="button"
+        class="m-tab-btn"
+        :class="{ 'is-active': appTab === 'records' }"
+        :aria-current="appTab === 'records' ? 'page' : undefined"
+        :disabled="navigationLocked"
+        @click="selectAppTab('records')"
+      >
+        <svg
+          viewBox="0 0 24 24"
+          width="21"
+          height="21"
+          fill="none"
+          aria-hidden="true"
+        >
+          <path
+            d="M8 6h12M8 12h12M8 18h8M4 6h.01M4 12h.01M4 18h.01"
+            stroke="currentColor"
+            stroke-width="2"
+            stroke-linecap="round"
+          />
+        </svg>
+        <span>记录</span>
+      </button>
+      <button
+        type="button"
+        class="m-fab-btn"
+        data-ledger-focus
+        data-test="app-quick-add"
+        :disabled="navigationLocked"
+        @click="quickAddOpen = true"
+      >
+        <svg
+          viewBox="0 0 24 24"
+          width="18"
+          height="18"
+          fill="none"
+          aria-hidden="true"
+        >
+          <path
+            d="M12 5v14M5 12h14"
+            stroke="currentColor"
+            stroke-width="2.4"
+            stroke-linecap="round"
+          />
+        </svg>
+        <span>记一笔</span>
+      </button>
+    </nav>
+    <LedgerDialog
+      v-if="appMode && accountSheetOpen"
+      title="切换账户"
+      class="m-sheet-dialog"
+      :show-write-status="false"
+      @close="accountSheetOpen = false"
+    >
+      <div class="lp-dialog-body m-account-sheet">
+        <button
+          v-for="a in orderedAccounts"
+          :key="a.id"
+          type="button"
+          class="m-account-option"
+          :class="{ 'is-selected': a.id === selected }"
+          @click="chooseAccountFromSheet(a.id)"
+        >
+          <span class="m-account-option-main">
+            <strong>{{ a.name }}</strong>
+            <small>{{ a.currency }} · 始于 {{ a.opening_date }}</small>
+          </span>
+          <span v-if="a.id === selected" class="m-check-mark" aria-hidden="true"
+            >✓</span
+          >
+        </button>
+      </div>
+    </LedgerDialog>
+    <LedgerDialog
+      v-if="appMode && quickAddOpen && account"
+      title="记一笔"
+      :caption="account.name"
+      class="m-sheet-dialog"
+      :show-write-status="false"
+      @close="quickAddOpen = false"
+    >
+      <div class="lp-dialog-body m-quick-actions">
+        <button type="button" class="m-quick-card" @click="openQuickTrade">
+          <span class="m-quick-icon m-quick-icon-trade" aria-hidden="true"
+            >⇄</span
+          >
+          <span class="m-quick-text">
+            <strong>记股票交易</strong>
+            <small>买入、卖出、分红或红利税</small>
+          </span>
+          <span class="m-quick-arrow" aria-hidden="true">›</span>
+        </button>
+        <button type="button" class="m-quick-card" @click="openQuickRecord">
+          <span class="m-quick-icon m-quick-icon-cash" aria-hidden="true"
+            >¥</span
+          >
+          <span class="m-quick-text">
+            <strong>记资金 / 更新总资产</strong>
+            <small>记录转入、转出或最新总资产快照</small>
+          </span>
+          <span class="m-quick-arrow" aria-hidden="true">›</span>
+        </button>
+      </div>
+    </LedgerDialog>
     <LedgerRecordDialog
       v-if="
         account &&

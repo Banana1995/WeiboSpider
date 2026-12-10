@@ -35,6 +35,8 @@ import {
   type Portfolio,
   type PortfolioBasis,
 } from "./ledgerPortfolios";
+import { appMode } from "./appMode";
+import { maskMoney } from "./appPrivacy";
 import {
   accountEncoding,
   benchmarkDash,
@@ -525,9 +527,19 @@ watch([() => props.refreshKey, cacheEpoch], () => {
           <small>{{ account.currency }}</small></span
         >
         <strong>{{
-          money(
-            portfolio ? result?.closing?.assets : summary.data?.latest_assets,
-          )
+          appMode
+            ? maskMoney(
+                money(
+                  portfolio
+                    ? result?.closing?.assets
+                    : summary.data?.latest_assets,
+                ),
+              )
+            : money(
+                portfolio
+                  ? result?.closing?.assets
+                  : summary.data?.latest_assets,
+              )
         }}</strong>
         <small v-if="portfolio">{{
           basis.loading
@@ -552,7 +564,11 @@ watch([() => props.refreshKey, cacheEpoch], () => {
         >
         <strong
           :class="{ 'lp-negative': result?.profit.value?.startsWith('-') }"
-          >{{ metricText(result?.profit, true) }}</strong
+          >{{
+            appMode
+              ? maskMoney(metricText(result?.profit, true))
+              : metricText(result?.profit, true)
+          }}</strong
         ><small>{{
           singleValuation
             ? `唯一估值日 ${singleValuation.date}`

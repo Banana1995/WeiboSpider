@@ -38,6 +38,7 @@ import { applyTabOrder, loadTabOrder, saveTabOrder } from "./ledgerTabOrder";
 import { importResultText, type ImportReport } from "./ledgerImport";
 import { appMode } from "./appMode";
 import { privacyHidden, togglePrivacy } from "./appPrivacy";
+import { useAccountSwipe } from "./useAccountSwipe";
 import { siteUser } from "./siteAccount";
 import "./ledger.css";
 import "./mobileApp.css";
@@ -71,8 +72,10 @@ const refreshKey = ref(0);
 const records = ref<InstanceType<typeof AccountRecords>>();
 const holdingsRef = ref<InstanceType<typeof LedgerHoldings>>();
 const appTab = ref<"holdings" | "returns" | "records">("holdings");
-const accountSheetOpen = ref(false);
-const quickAddOpen = ref(false);
+const mobileAccountStrip = ref<HTMLElement>();
+const activeAccountIndex = computed(() =>
+  orderedAccounts.value.findIndex((a) => a.id === selected.value),
+);
 const importedAccount = ref("");
 const importReport = shallowRef<ImportReport>();
 const modal = ref<"" | "create" | "edit" | "detail" | "account">("");
@@ -357,6 +360,41 @@ function deleted() {
   refreshKey.value++;
   void loadAccounts(selected.value);
 }
+function selectAppAccount(id: string) {
+  if (navigationLocked.value) return;
+  selectAccount(id);
+  void nextTick(() => {
+    mobileAccountStrip.value
+      ?.querySelector<HTMLElement>(`[data-account-id="${CSS.escape(id)}"]`)
+      ?.scrollIntoView?.({
+        behavior: "smooth",
+        block: "nearest",
+        inline: "center",
+      });
+    if (appMode && appTab.value === "records") {
+      records.value?.open();
+    }
+  });
+}
+function stepAppAccount(delta: -1 | 1) {
+  const list = orderedAccounts.value;
+  const idx = activeAccountIndex.value;
+  if (idx < 0) return;
+  const target = list[idx + delta];
+  if (target) selectAppAccount(target.id);
+}
+const accountSwipe = useAccountSwipe({
+  canSwipe: () =>
+    appMode &&
+    !navigationLocked.value &&
+    workspace.dialogs.value === 0 &&
+    orderedAccounts.value.length > 1,
+  hasPrev: () => activeAccountIndex.value > 0,
+  hasNext: () =>
+    activeAccountIndex.value >= 0 &&
+    activeAccountIndex.value < orderedAccounts.value.length - 1,
+  onStep: stepAppAccount,
+});
 function selectAppTab(tab: "holdings" | "returns" | "records") {
   if (navigationLocked.value) return;
   appTab.value = tab;
@@ -371,22 +409,6 @@ function handleAppRefresh() {
   } else {
     refresh();
   }
-}
-function chooseAccountFromSheet(id: string) {
-  accountSheetOpen.value = false;
-  selectAccount(id);
-  if (appMode && appTab.value === "records") {
-    void nextTick(() => records.value?.open());
-  }
-}
-function openQuickTrade() {
-  quickAddOpen.value = false;
-  appTab.value = "holdings";
-  void nextTick(() => holdingsRef.value?.openTrade("buy"));
-}
-function openQuickRecord() {
-  quickAddOpen.value = false;
-  openRecord("create");
 }
 async function locate(event: { id: string; date: string; accountId: string }) {
   if (locked.value) return;
@@ -416,6 +438,7 @@ onMounted(() => {
   document.addEventListener("auxclick", guardLink, true);
 });
 onBeforeUnmount(() => {
+  accountSwipe.cleanup();
   workspace.accountCache.clear();
   workspace.benchmarkCache.clear();
   clearTimeout(noticeTimer);
@@ -433,37 +456,32 @@ onBeforeUnmount(() => {
   <div class="ledger-page" :class="{ 'm-app-shell': appMode }">
     <template v-if="appMode">
       <header class="m-topbar">
-        <button
-          type="button"
-          class="m-account-pill"
-          :disabled="navigationLocked || !orderedAccounts.length"
-          aria-haspopup="dialog"
-          @click="accountSheetOpen = true"
+        <div
+          v-if="orderedAccounts.length"
+          ref="mobileAccountStrip"
+          class="m-account-strip"
+          role="tablist"
+          aria-label="切换账户"
+          data-test="app-account-strip"
         >
-          <span class="m-account-pill-name">{{
-            account?.name ?? "投资账本"
-          }}</span>
-          <span v-if="account" class="m-account-pill-ccy">{{
-            account.currency
-          }}</span>
-          <svg
-            v-if="orderedAccounts.length > 1"
-            class="m-chevron"
-            viewBox="0 0 16 16"
-            width="14"
-            height="14"
-            fill="none"
-            aria-hidden="true"
+          <button
+            v-for="a in orderedAccounts"
+            :key="a.id"
+            type="button"
+            role="tab"
+            class="m-account-chip"
+            :data-account-id="a.id"
+            :aria-selected="selected === a.id"
+            :disabled="navigationLocked"
+            @click="selectAppAccount(a.id)"
           >
-            <path
-              d="M4 6l4 4 4-4"
-              stroke="currentColor"
-              stroke-width="1.8"
-              stroke-linecap="round"
-              stroke-linejoin="round"
-            />
-          </svg>
-        </button>
+            <span class="m-account-chip-name">{{ a.name }}</span>
+            <span v-if="selected === a.id" class="m-account-chip-ccy">{{
+              a.currency
+            }}</span>
+          </button>
+        </div>
+        <span v-else class="m-brand-fallback">投资账本</span>
         <div class="m-topbar-actions">
           <button
             type="button"
@@ -654,8 +672,42 @@ onBeforeUnmount(() => {
         :id="`account-panel-${account.id}`"
         role="tabpanel"
         :aria-labelledby="`account-tab-${account.id}`"
-        :class="{ 'lp-app-body': appMode }"
+        :class="{
+          'lp-app-body': appMode,
+          'm-swipe-stage': appMode,
+          'is-swiping': appMode && accountSwipe.swiping.value,
+          'is-slide-left':
+            appMode && accountSwipe.slideDirection.value === 'left',
+          'is-slide-right':
+            appMode && accountSwipe.slideDirection.value === 'right',
+        }"
+        :style="
+          appMode && accountSwipe.dragX.value !== 0
+            ? { transform: `translateX(${accountSwipe.dragX.value}px)` }
+            : undefined
+        "
+        @touchstart.passive="accountSwipe.onTouchStart"
+        @touchmove.passive="accountSwipe.onTouchMove"
+        @touchend="accountSwipe.onTouchEnd"
+        @touchcancel="accountSwipe.onTouchCancel"
       >
+        <div
+          v-if="appMode && orderedAccounts.length > 1"
+          class="m-swipe-dots"
+          aria-label="左右滑动切换账户"
+          data-test="app-account-dots"
+        >
+          <button
+            v-for="a in orderedAccounts"
+            :key="a.id"
+            type="button"
+            class="m-swipe-dot"
+            :class="{ 'is-active': selected === a.id }"
+            :aria-label="`切换到${a.name}`"
+            :aria-current="selected === a.id ? 'true' : undefined"
+            @click="selectAppAccount(a.id)"
+          />
+        </div>
         <div v-if="!appMode" class="lp-account-toolbar">
           <h2>{{ account.name }}</h2>
           <button
@@ -876,88 +928,7 @@ onBeforeUnmount(() => {
         </svg>
         <span>记录</span>
       </button>
-      <button
-        type="button"
-        class="m-fab-btn"
-        data-ledger-focus
-        data-test="app-quick-add"
-        :disabled="navigationLocked"
-        @click="quickAddOpen = true"
-      >
-        <svg
-          viewBox="0 0 24 24"
-          width="18"
-          height="18"
-          fill="none"
-          aria-hidden="true"
-        >
-          <path
-            d="M12 5v14M5 12h14"
-            stroke="currentColor"
-            stroke-width="2.4"
-            stroke-linecap="round"
-          />
-        </svg>
-        <span>记一笔</span>
-      </button>
     </nav>
-    <LedgerDialog
-      v-if="appMode && accountSheetOpen"
-      title="切换账户"
-      class="m-sheet-dialog"
-      :show-write-status="false"
-      @close="accountSheetOpen = false"
-    >
-      <div class="lp-dialog-body m-account-sheet">
-        <button
-          v-for="a in orderedAccounts"
-          :key="a.id"
-          type="button"
-          class="m-account-option"
-          :class="{ 'is-selected': a.id === selected }"
-          @click="chooseAccountFromSheet(a.id)"
-        >
-          <span class="m-account-option-main">
-            <strong>{{ a.name }}</strong>
-            <small>{{ a.currency }} · 始于 {{ a.opening_date }}</small>
-          </span>
-          <span v-if="a.id === selected" class="m-check-mark" aria-hidden="true"
-            >✓</span
-          >
-        </button>
-      </div>
-    </LedgerDialog>
-    <LedgerDialog
-      v-if="appMode && quickAddOpen && account"
-      title="记一笔"
-      :caption="account.name"
-      class="m-sheet-dialog"
-      :show-write-status="false"
-      @close="quickAddOpen = false"
-    >
-      <div class="lp-dialog-body m-quick-actions">
-        <button type="button" class="m-quick-card" @click="openQuickTrade">
-          <span class="m-quick-icon m-quick-icon-trade" aria-hidden="true"
-            >⇄</span
-          >
-          <span class="m-quick-text">
-            <strong>记股票交易</strong>
-            <small>买入、卖出、分红或红利税</small>
-          </span>
-          <span class="m-quick-arrow" aria-hidden="true">›</span>
-        </button>
-        <button type="button" class="m-quick-card" @click="openQuickRecord">
-          <span class="m-quick-icon m-quick-icon-cash" aria-hidden="true"
-            >¥</span
-          >
-          <span class="m-quick-text">
-            <strong>记资金 / 更新总资产</strong>
-            <small>记录转入、转出或最新总资产快照</small>
-          </span>
-          <span class="m-quick-arrow" aria-hidden="true">›</span>
-        </button>
-      </div>
-    </LedgerDialog>
     <LedgerRecordDialog
       v-if="
         account &&

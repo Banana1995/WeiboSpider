@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, reactive, ref, watch } from "vue";
 import { errorText, LedgerError, query, request, type Account } from "./ledger";
+import { appMode } from "./appMode";
 import { benchmarkDefinitions, type BenchmarkCode } from "./ledgerBenchmark";
 import {
   returnPercent,
@@ -160,6 +161,182 @@ watch(expanded, (open) => {
 
 <template>
   <section
+    v-if="appMode && !portfolio"
+    class="lp-annual m-annual-card"
+    :aria-labelledby="`lp-account-annual-${account.id}`"
+  >
+    <div class="m-annual-head">
+      <h2 :id="`lp-account-annual-${account.id}`">年度对比</h2>
+      <div class="m-annual-tools">
+        <select
+          v-model="code"
+          class="m-annual-select"
+          aria-label="对比指数"
+          :disabled="locked"
+        >
+          <option
+            v-for="definition in benchmarkDefinitions"
+            :key="definition.code"
+            :value="definition.code"
+          >
+            vs {{ definition.name }}
+          </option>
+        </select>
+        <button
+          type="button"
+          class="m-annual-more"
+          :disabled="locked || !read.data"
+          @click="expanded = true"
+        >
+          全部 ›
+        </button>
+      </div>
+    </div>
+
+    <p v-if="read.loading && !read.data" class="m-loading-state" role="status">
+      正在计算年度收益…
+    </p>
+    <p v-else-if="read.error" class="lp-error" role="alert">
+      {{ errorText(read.error) }}
+      <button :disabled="locked || read.loading" @click="load()">重试</button>
+    </p>
+
+    <template v-if="read.data">
+      <p v-if="!read.data.years.length" class="m-empty-inline">
+        记录两天以上总资产后可查看年度收益。
+      </p>
+      <div v-else class="m-annual-list">
+        <div class="m-annual-col-head" aria-hidden="true">
+          <span>周期</span>
+          <span>账户</span>
+          <span>{{ read.data.benchmark_name }}</span>
+        </div>
+        <div
+          v-for="row in shortRows"
+          :key="row.year || title(row)"
+          class="m-annual-row"
+        >
+          <div class="m-annual-period">
+            <strong>{{ title(row) }}</strong>
+            <small v-if="periodVisible(row)">{{ period(row) }}</small>
+          </div>
+          <strong
+            class="m-annual-val"
+            :class="
+              selectedMetric(row).value === null
+                ? 'is-muted'
+                : selectedMetric(row).value?.startsWith('-')
+                  ? 'stock-loss'
+                  : 'stock-gain'
+            "
+            >{{ percent(selectedMetric(row)) }}</strong
+          >
+          <strong
+            class="m-annual-val"
+            :class="
+              row.benchmark.value === null
+                ? 'is-muted'
+                : row.benchmark.value?.startsWith('-')
+                  ? 'stock-loss'
+                  : 'stock-gain'
+            "
+            >{{ percent(row.benchmark) }}</strong
+          >
+        </div>
+      </div>
+    </template>
+
+    <LedgerDialog
+      v-if="expanded"
+      title="全部年度对比"
+      :caption="account.name"
+      :show-write-status="false"
+      @close="expanded = false"
+    >
+      <div class="lp-dialog-body m-sheet-body">
+        <div class="m-annual-sheet-bar">
+          <div class="m-segment" role="group" aria-label="收益视角">
+            <button
+              type="button"
+              class="m-segment-btn"
+              :aria-pressed="modalView === 'personal'"
+              @click="modalView = 'personal'"
+            >
+              个人视角
+            </button>
+            <button
+              type="button"
+              class="m-segment-btn"
+              :aria-pressed="modalView === 'manager'"
+              @click="modalView = 'manager'"
+            >
+              基金经理
+            </button>
+          </div>
+          <select
+            v-model="modalCode"
+            class="m-annual-select"
+            aria-label="对比指数"
+            :disabled="locked"
+          >
+            <option
+              v-for="definition in benchmarkDefinitions"
+              :key="definition.code"
+              :value="definition.code"
+            >
+              {{ definition.name }}
+            </option>
+          </select>
+        </div>
+        <p v-if="modalRead.loading && !modalRead.data" class="m-loading-state">
+          正在计算年度收益…
+        </p>
+        <div v-else-if="modalRead.data" class="m-annual-list">
+          <div class="m-annual-col-head" aria-hidden="true">
+            <span>周期</span>
+            <span>账户</span>
+            <span>{{ modalRead.data.benchmark_name }}</span>
+          </div>
+          <div
+            v-for="row in modalRows"
+            :key="row.year || title(row, modalRead.data)"
+            class="m-annual-row"
+          >
+            <div class="m-annual-period">
+              <strong>{{ title(row, modalRead.data) }}</strong>
+              <small v-if="periodVisible(row, modalRead.data)">{{
+                period(row)
+              }}</small>
+            </div>
+            <strong
+              class="m-annual-val"
+              :class="
+                selectedMetric(row).value === null
+                  ? 'is-muted'
+                  : selectedMetric(row).value?.startsWith('-')
+                    ? 'stock-loss'
+                    : 'stock-gain'
+              "
+              >{{ percent(selectedMetric(row)) }}</strong
+            >
+            <strong
+              class="m-annual-val"
+              :class="
+                row.benchmark.value === null
+                  ? 'is-muted'
+                  : row.benchmark.value?.startsWith('-')
+                    ? 'stock-loss'
+                    : 'stock-gain'
+              "
+              >{{ percent(row.benchmark) }}</strong
+            >
+          </div>
+        </div>
+      </div>
+    </LedgerDialog>
+  </section>
+  <section
+    v-else
     class="lp-annual"
     :aria-labelledby="`lp-${portfolio ? 'portfolio' : 'account'}-annual-${account.id}`"
   >

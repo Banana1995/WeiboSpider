@@ -1,8 +1,11 @@
-import { expect, test } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
 import { randomUUID } from "node:crypto";
 
-// 手机宽度下的账本回归：验证持仓、记录和「记一笔」在 390px 视口内
-// 不横向溢出、关键信息可见。数据来自隔离后端，不会碰生产账本。
+// 移动端 App 完整 E2E 回归（390×844 触控视口，连接真实隔离 Go 后端，不碰生产账本）：
+// 覆盖普通手机网页、App 模式纯 3 Tab 壳层、多账户左右滑动切换与顶部账户条、
+// 防手势误触（纵向滚动 / 渠道横滚 / 曲线拖拽）、横向渠道分布条与渠道详情抽屉、
+// 多币种持仓、排序/筛选、极简个股详情抽屉、已清仓详情、真实多点收益曲线、
+// 移动端年度对比、记录列表与筛选、个人主页（/account）与登录页（/login）、隐私遮罩及全页零横向溢出。
 test.use({
   viewport: { width: 390, height: 844 },
   isMobile: true,
@@ -10,251 +13,586 @@ test.use({
   deviceScaleFactor: 2,
 });
 
-const accounts = "/api/platform/ledger/accounts";
-const write = () => ({ "Idempotency-Key": randomUUID() });
+const accountsAPI = "/api/platform/ledger/accounts";
+const writeHeaders = () => ({ "Idempotency-Key": randomUUID() });
 
-test("ledger stays usable at phone width", async ({ page, request }) => {
-  const { link } = await (
-    await request.post("http://127.0.0.1:17052/setup")
-  ).json();
-  const code = new URLSearchParams(link.split("#")[1]).get("setup");
-  expect(
-    (
-      await page.request.post("/api/platform/auth/activate", {
-        data: { username: "gaomanyi", password: randomUUID(), code },
-      })
-    ).status(),
-  ).toBe(200);
+async function dispatchTouchSwipe(
+  page: Page,
+  selector: string,
+  fromX: number,
+  fromY: number,
+  toX: number,
+  toY: number,
+  steps = 6,
+) {
+  await page.evaluate(
+    ({ sel, x0, y0, x1, y1, n }) => {
+      const el = document.querySelector(sel);
+      if (!el) throw new Error(`Swipe target not found: ${sel}`);
+      const makeTouch = (x: number, y: number) =>
+        new Touch({
+          identifier: 1,
+          target: el,
+          clientX: x,
+          clientY: y,
+          pageX: x,
+          pageY: y,
+        });
+      const fire = (type: string, x: number, y: number, active: boolean) => {
+        const touch = makeTouch(x, y);
+        const event = new TouchEvent(type, {
+          bubbles: true,
+          cancelable: true,
+          touches: active ? [touch] : [],
+          targetTouches: active ? [touch] : [],
+          changedTouches: [touch],
+        });
+        el.dispatchEvent(event);
+      };
+      fire("touchstart", x0, y0, true);
+      for (let i = 1; i <= n; i++) {
+        const t = i / n;
+        fire("touchmove", x0 + (x1 - x0) * t, y0 + (y1 - y0) * t, true);
+      }
+      fire("touchend", x1, y1, false);
+    },
+    { sel: selector, x0: fromX, y0: fromY, x1: toX, y1: toY, n: steps },
+  );
+}
 
-  const accountID = randomUUID();
-  expect(
-    (
-      await page.request.post(accounts, {
-        headers: write(),
-        data: {
-          id: accountID,
-          name: "测试证券账户",
-          currency: "CNY",
-          opening_date: "2024-01-02",
-        },
-      })
-    ).status(),
-  ).toBe(201);
-
-  const book = `${accounts}/${accountID}/stock-book`;
-  let version = "0";
-  const addStock = async (
-    market: string,
-    code: string,
-    name: string,
-    quantity: string,
-    price: string,
-  ) => {
-    const instrument = {
-      id: randomUUID(),
-      market,
-      code,
-      name,
-      currency: "CNY",
-    };
-    const body = {
-      action: "create",
-      id: randomUUID(),
-      expected_version: version,
-      security: instrument,
-      entry: {
-        instrument_id: instrument.id,
-        kind: "buy",
-        date: "2026-01-05",
-        quantity,
-        price,
-        fee: "5.00",
-        amount: "0",
-        fx: "1.00000000",
-        note: "",
-      },
-    };
-    const response = await page.request.post(book, {
-      headers: write(),
-      data: body,
-    });
-    const status = response.status();
-    const payload = await response.text();
-    if (status !== 200)
-      console.log("stock write failed", status, payload, JSON.stringify(body));
-    expect(status, payload).toBe(200);
-    version = JSON.parse(payload).version;
-  };
-  await addStock("SH", "600519", "贵州茅台", "100.000000", "1500.000000");
-  await addStock("SZ", "000858", "五粮液", "200.000000", "130.000000");
-
-  expect(
-    (
-      await page.request.post(book, {
-        headers: write(),
-        data: { action: "cash", expected_version: version, cash: "20000.00" },
-      })
-    ).status(),
-  ).toBe(200);
-
-  expect(
-    (
-      await page.request.post(`${accounts}/${accountID}/records`, {
-        headers: write(),
-        data: {
-          id: "manual-opening",
-          entry: {
-            date: "2024-01-02",
-            kind: "cash_flow",
-            flow: "300000.00",
-            total_assets: "300000.00",
-            note: "期初",
-          },
-        },
-      })
-    ).status(),
-  ).toBe(201);
-
-  await page.goto("/ledger");
-  await expect(page.getByText("测试证券账户").first()).toBeVisible();
-  await page.screenshot({
-    path: "/tmp/ledger-mobile-full.png",
-    fullPage: true,
-  });
-  await page.getByLabel("账户持仓").first().scrollIntoViewIfNeeded();
-  await page.screenshot({
-    path: "/tmp/ledger-mobile-holdings.png",
-    fullPage: false,
-  });
-  await page.getByText("我的持仓").first().click();
-  await page.waitForTimeout(600);
-  await page.screenshot({
-    path: "/tmp/ledger-mobile-positions.png",
-    fullPage: false,
-  });
-  await expect(page.getByText("贵州茅台").first()).toBeVisible();
-
+async function expectNoHorizontalOverflow(page: Page) {
   const overflow = await page.evaluate(() => ({
     doc: document.documentElement.scrollWidth,
     docClient: document.documentElement.clientWidth,
     body: document.body.scrollWidth,
     bodyClient: document.body.clientWidth,
   }));
-  console.log("overflow", JSON.stringify(overflow));
   expect(overflow.doc).toBeLessThanOrEqual(overflow.docClient + 1);
   expect(overflow.body).toBeLessThanOrEqual(overflow.bodyClient + 1);
+}
 
-  await page.screenshot({
-    path: "../frontend/test-results/mobile-ledger-overview.png",
-    fullPage: false,
+const password = randomUUID();
+let cnAccountID = "";
+let hkAccountID = "";
+let emptyAccountID = "";
+
+test.describe.serial("mobile ledger app end-to-end", () => {
+  test.beforeAll(async ({ request }) => {
+    const { link } = await (
+      await request.post("http://127.0.0.1:17052/setup")
+    ).json();
+    const code = new URLSearchParams(link.split("#")[1]).get("setup");
+    expect(
+      (
+        await request.post("/api/platform/auth/activate", {
+          data: { username: "gaomanyi", password, code },
+        })
+      ).status(),
+    ).toBe(200);
+
+    const createAccount = async (
+      id: string,
+      name: string,
+      currency: "CNY" | "HKD" | "USD",
+      openingDate: string,
+    ) => {
+      const res = await request.post(accountsAPI, {
+        headers: writeHeaders(),
+        data: { id, name, currency, opening_date: openingDate },
+      });
+      expect(res.status(), await res.text()).toBe(201);
+      return id;
+    };
+
+    cnAccountID = await createAccount(
+      "acc-1-cn",
+      "A股主账户",
+      "CNY",
+      "2024-01-02",
+    );
+    hkAccountID = await createAccount(
+      "acc-2-hk",
+      "港美股账户",
+      "HKD",
+      "2025-01-02",
+    );
+    emptyAccountID = await createAccount(
+      "acc-3-empty",
+      "空观察账户",
+      "USD",
+      "2026-01-02",
+    );
+
+    const cnBook = `${accountsAPI}/${cnAccountID}/stock-book`;
+    let cnVersion = "0";
+    const writeCnStock = async (
+      security: {
+        id: string;
+        market: string;
+        code: string;
+        name: string;
+        currency: "CNY" | "HKD" | "USD";
+      },
+      entry: {
+        kind: "buy" | "sell";
+        date: string;
+        quantity: string;
+        price: string;
+        fee: string;
+        fx: string;
+        channel?: string;
+      },
+    ) => {
+      const res = await request.post(cnBook, {
+        headers: writeHeaders(),
+        data: {
+          action: "create",
+          id: randomUUID(),
+          expected_version: cnVersion,
+          security,
+          entry: {
+            instrument_id: security.id,
+            kind: entry.kind,
+            date: entry.date,
+            quantity: entry.quantity,
+            price: entry.price,
+            fee: entry.fee,
+            amount: "0",
+            fx: entry.fx,
+            channel: entry.channel ?? "",
+            note: "",
+          },
+        },
+      });
+      const payload = await res.text();
+      expect(res.status(), payload).toBe(200);
+      cnVersion = JSON.parse(payload).version;
+    };
+
+    const maotai = {
+      id: randomUUID(),
+      market: "SH",
+      code: "600519",
+      name: "贵州茅台",
+      currency: "CNY" as const,
+    };
+    const wuliangye = {
+      id: randomUUID(),
+      market: "SZ",
+      code: "000858",
+      name: "五粮液",
+      currency: "CNY" as const,
+    };
+    const tencent = {
+      id: randomUUID(),
+      market: "HK",
+      code: "00700",
+      name: "腾讯控股",
+      currency: "HKD" as const,
+    };
+    const cmb = {
+      id: randomUUID(),
+      market: "SH",
+      code: "600036",
+      name: "招商银行",
+      currency: "CNY" as const,
+    };
+
+    await writeCnStock(maotai, {
+      kind: "buy",
+      date: "2026-01-05",
+      quantity: "100.000000",
+      price: "1500.000000",
+      fee: "5.00",
+      fx: "1.00000000",
+      channel: "华泰",
+    });
+    await writeCnStock(wuliangye, {
+      kind: "buy",
+      date: "2026-01-06",
+      quantity: "200.000000",
+      price: "130.000000",
+      fee: "5.00",
+      fx: "1.00000000",
+      channel: "国金",
+    });
+    await writeCnStock(tencent, {
+      kind: "buy",
+      date: "2026-01-07",
+      quantity: "100.000000",
+      price: "380.000000",
+      fee: "15.00",
+      fx: "0.92000000",
+      channel: "华泰",
+    });
+    await writeCnStock(cmb, {
+      kind: "buy",
+      date: "2025-02-10",
+      quantity: "100.000000",
+      price: "30.000000",
+      fee: "5.00",
+      fx: "1.00000000",
+      channel: "华泰",
+    });
+    await writeCnStock(cmb, {
+      kind: "sell",
+      date: "2025-08-20",
+      quantity: "100.000000",
+      price: "36.000000",
+      fee: "5.00",
+      fx: "1.00000000",
+      channel: "华泰",
+    });
+
+    const cashRes = await request.post(cnBook, {
+      headers: writeHeaders(),
+      data: {
+        action: "cash",
+        expected_version: cnVersion,
+        cash: "20000.00",
+      },
+    });
+    expect(cashRes.status(), await cashRes.text()).toBe(200);
+
+    const addRecord = async (
+      accountID: string,
+      id: string,
+      entry: Record<string, string>,
+    ) => {
+      const res = await request.post(`${accountsAPI}/${accountID}/records`, {
+        headers: writeHeaders(),
+        data: { id, entry },
+      });
+      expect(res.status(), await res.text()).toBe(201);
+    };
+    await addRecord(cnAccountID, "manual-cn-open", {
+      date: "2024-01-02",
+      kind: "cash_flow",
+      flow: "300000.00",
+      total_assets: "300000.00",
+      note: "期初转入",
+    });
+    await addRecord(cnAccountID, "manual-cn-mid", {
+      date: "2024-07-01",
+      kind: "cash_flow",
+      flow: "50000.00",
+      total_assets: "380000.00",
+      note: "年中追加",
+    });
+    await addRecord(cnAccountID, "manual-cn-year-end", {
+      date: "2025-12-31",
+      kind: "asset",
+      total_assets: "460000.00",
+      note: "年末盘点",
+    });
+
+    const hkBook = `${accountsAPI}/${hkAccountID}/stock-book`;
+    const meituan = {
+      id: randomUUID(),
+      market: "HK",
+      code: "03690",
+      name: "美团-W",
+      currency: "HKD" as const,
+    };
+    const hkTrade = await request.post(hkBook, {
+      headers: writeHeaders(),
+      data: {
+        action: "create",
+        id: randomUUID(),
+        expected_version: "0",
+        security: meituan,
+        entry: {
+          instrument_id: meituan.id,
+          kind: "buy",
+          date: "2026-01-10",
+          quantity: "100.000000",
+          price: "150.000000",
+          fee: "10.00",
+          amount: "0",
+          fx: "1.00000000",
+          note: "",
+        },
+      },
+    });
+    const hkPayload = await hkTrade.text();
+    expect(hkTrade.status(), hkPayload).toBe(200);
+    const hkVer = JSON.parse(hkPayload).version;
+    expect(
+      (
+        await request.post(hkBook, {
+          headers: writeHeaders(),
+          data: { action: "cash", expected_version: hkVer, cash: "15000.00" },
+        })
+      ).status(),
+    ).toBe(200);
+    await addRecord(hkAccountID, "manual-hk-open", {
+      date: "2025-01-02",
+      kind: "cash_flow",
+      flow: "100000.00",
+      total_assets: "100000.00",
+      note: "港股初始资金",
+    });
   });
 
-  const record = page.getByRole("button", { name: /记一笔/ });
-  await record.scrollIntoViewIfNeeded();
-  await record.click();
-  const dialog = page.getByRole("dialog");
-  await expect(dialog).toBeVisible();
-  const dialogBox = await dialog.boundingBox();
-  console.log("dialog", JSON.stringify(dialogBox));
-  expect(dialogBox?.x ?? 0).toBeGreaterThanOrEqual(0);
-  expect((dialogBox?.x ?? 0) + (dialogBox?.width ?? 0)).toBeLessThanOrEqual(
-    391,
-  );
+  async function loginPage(page: Page) {
+    expect(
+      (
+        await page.request.post("/api/platform/auth/login", {
+          data: { username: "gaomanyi", password },
+        })
+      ).status(),
+    ).toBe(200);
+  }
 
-  await page.screenshot({
-    path: "../frontend/test-results/mobile-ledger-record.png",
-    fullPage: false,
+  test("web mobile viewport stays usable without horizontal overflow", async ({
+    page,
+  }) => {
+    await loginPage(page);
+    await page.goto("/ledger?app=0");
+    await expect(page.getByText("A股主账户").first()).toBeVisible();
+    await page.getByText("我的持仓").first().click();
+    await expect(page.getByText("贵州茅台").first()).toBeVisible();
+    await expectNoHorizontalOverflow(page);
   });
 
-  // 安装包模式：原生 App 底部 3 Tab + 顶部账户胶囊 + 统一「记一笔」抽屉。
-  await page.goto("/ledger?app=1");
-  await expect(page.getByText("个人投资账本")).toHaveCount(0);
-  await expect(page.getByText("微博管理")).toHaveCount(0);
-  await expect(page.getByText("管理账户")).toHaveCount(0);
-  await expect(page.getByText("账户组合")).toHaveCount(0);
-  await expect(
-    page.getByTestId("app-tabbar").or(page.locator('[data-test="app-tabbar"]')),
-  ).toBeVisible();
-  await expect(page.getByText("账户总资金")).toBeVisible();
-  await expect(page.getByText("贵州茅台").first()).toBeVisible();
-  await expect(page.getByText("五粮液").first()).toBeVisible();
+  test("app mode uses clean 3-tab shell, horizontal broker rail, and swipe account switching", async ({
+    page,
+  }) => {
+    await loginPage(page);
+    await page.goto("/ledger?app=1");
 
-  const appOverflow = await page.evaluate(() => ({
-    doc: document.documentElement.scrollWidth,
-    docClient: document.documentElement.clientWidth,
-  }));
-  expect(appOverflow.doc).toBeLessThanOrEqual(appOverflow.docClient + 1);
+    // 精简壳层：隐藏网页元素，且底部只有纯粹 3 Tab，无单独记一笔按钮
+    await expect(page.getByText("个人投资账本")).toHaveCount(0);
+    await expect(page.getByText("微博管理")).toHaveCount(0);
+    await expect(page.getByText("管理账户")).toHaveCount(0);
+    await expect(page.getByText("账户组合")).toHaveCount(0);
+    const tabbar = page.locator('[data-test="app-tabbar"]');
+    await expect(tabbar.locator("button")).toHaveCount(3);
+    await expect(tabbar.getByRole("button", { name: "记一笔" })).toHaveCount(0);
 
-  await page.screenshot({
-    path: "/tmp/ledger-app-holdings.png",
-    fullPage: false,
+    // 首屏同时可见 Hero 卡、紧凑横向渠道分布条与持仓第一行（不再被巨型渠道卡顶出首屏）
+    const maotaiRow = page.getByRole("button", {
+      name: "查看贵州茅台持仓详情",
+    });
+    await expect(maotaiRow).toBeVisible();
+    const maotaiBox = await maotaiRow.boundingBox();
+    expect(maotaiBox).not.toBeNull();
+    expect(maotaiBox!.y).toBeLessThan(680);
+    await expectNoHorizontalOverflow(page);
+
+    await page.screenshot({
+      path: "/tmp/ledger-v2-holdings.png",
+      fullPage: false,
+    });
+
+    const strip = page.locator('[data-test="app-account-strip"]');
+    // 在横向渠道条内部滑动不应误触账户切换
+    await dispatchTouchSwipe(page, ".m-ch-rail", 280, 320, 90, 322);
+    await expect(strip.getByRole("tab", { name: /A股主账户/ })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
+
+    // 主区域左滑切换到港美股账户 -> 空观察账户 -> 右滑切回
+    await dispatchTouchSwipe(page, ".m-swipe-stage", 310, 200, 80, 204);
+    await expect(
+      strip.getByRole("tab", { name: /港美股账户/ }),
+    ).toHaveAttribute("aria-selected", "true");
+    await expect(page.getByText("美团-W").first()).toBeVisible();
+
+    await dispatchTouchSwipe(page, ".m-swipe-stage", 310, 200, 80, 202);
+    await expect(
+      strip.getByRole("tab", { name: /空观察账户/ }),
+    ).toHaveAttribute("aria-selected", "true");
+    await expect(page.getByText("当前账户暂无股票持仓。")).toBeVisible();
+
+    await dispatchTouchSwipe(page, ".m-swipe-stage", 80, 200, 310, 204);
+    await expect(
+      strip.getByRole("tab", { name: /港美股账户/ }),
+    ).toHaveAttribute("aria-selected", "true");
+
+    // 纵向滚动不误触
+    await dispatchTouchSwipe(page, ".m-swipe-stage", 200, 480, 186, 220);
+    await expect(
+      strip.getByRole("tab", { name: /港美股账户/ }),
+    ).toHaveAttribute("aria-selected", "true");
+
+    // 顶部账户条直切回 A股主账户
+    await strip.getByRole("tab", { name: /A股主账户/ }).click();
+    await expect(strip.getByRole("tab", { name: /A股主账户/ })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
   });
 
-  // 隐私开关隐藏金额，再恢复。
-  await page.getByRole("button", { name: "隐藏金额" }).click();
-  await expect(page.locator(".m-hero-figure")).toContainText("••••");
-  await page.screenshot({
-    path: "/tmp/ledger-app-privacy.png",
-    fullPage: false,
-  });
-  await page.getByRole("button", { name: "显示金额" }).click();
+  test("broker detail sheet, stock detail sheet, sorting, and closed holdings work cleanly", async ({
+    page,
+  }) => {
+    await loginPage(page);
+    await page.goto("/ledger?app=1");
+    await expect(page.getByText("贵州茅台").first()).toBeVisible();
 
-  // 点击单只股票打开底部持仓详情抽屉。
-  await page.getByRole("button", { name: "查看贵州茅台持仓详情" }).click();
-  const detailDialog = page.getByRole("dialog");
-  await expect(detailDialog).toBeVisible();
-  await expect(
-    detailDialog.getByText("持仓成本", { exact: true }),
-  ).toBeVisible();
-  await page.screenshot({
-    path: "/tmp/ledger-app-detail.png",
-    fullPage: false,
-  });
-  await detailDialog.getByRole("button", { name: "关闭弹窗" }).click();
+    // 点击渠道小卡打开渠道详情抽屉
+    await page
+      .locator(".m-ch-rail button")
+      .filter({ hasText: "华泰" })
+      .first()
+      .click();
+    const channelSheet = page.getByRole("dialog");
+    await expect(channelSheet).toBeVisible();
+    await expect(channelSheet.getByText("贵州茅台")).toBeVisible();
+    await expect(channelSheet.getByText("腾讯控股")).toBeVisible();
+    await page.screenshot({
+      path: "/tmp/ledger-v2-channel.png",
+      fullPage: false,
+    });
+    await channelSheet.getByRole("button", { name: "关闭弹窗" }).click();
 
-  // 切换到底部「收益」与「记录」Tab。
-  const tabbar = page.locator('[data-test="app-tabbar"]');
-  await tabbar.getByRole("button", { name: "收益" }).click();
-  await expect(page.locator(".lp-income").first()).toBeVisible();
-  await page.screenshot({
-    path: "/tmp/ledger-app-returns.png",
-    fullPage: false,
+    // 排序与筛选
+    await page.getByLabel("排序依据").selectOption("total_profit");
+    await expect(page.locator(".m-list-head")).toContainText("累计盈亏");
+    await page.getByRole("button", { name: /切换.*排序方向/ }).click();
+    await expect(page.locator(".m-sort-dir")).toHaveText("↑");
+
+    // 已清仓列表与详情抽屉
+    await page
+      .getByRole("group", { name: "持仓筛选" })
+      .getByRole("button", { name: /清仓/ })
+      .click();
+    await expect(page.getByText("招商银行").first()).toBeVisible();
+    await page.getByRole("button", { name: "查看招商银行已清仓详情" }).click();
+    const closedSheet = page.getByRole("dialog");
+    await expect(closedSheet).toBeVisible();
+    await closedSheet.getByRole("button", { name: "关闭弹窗" }).click();
+
+    // 切回持仓并打开贵州茅台原生个股详情抽屉（无加减仓录入噪点）
+    await page
+      .getByRole("group", { name: "持仓筛选" })
+      .getByRole("button", { name: /^持仓/ })
+      .click();
+    await page.getByRole("button", { name: "查看贵州茅台持仓详情" }).click();
+    const stockSheet = page.getByRole("dialog");
+    await expect(stockSheet).toBeVisible();
+    await expect(
+      stockSheet.getByText("持仓成本", { exact: true }),
+    ).toBeVisible();
+    await expect(
+      stockSheet.getByText("摊薄成本", { exact: true }),
+    ).toBeVisible();
+    await expect(stockSheet.getByRole("button", { name: /加仓/ })).toHaveCount(
+      0,
+    );
+    await page.screenshot({
+      path: "/tmp/ledger-v2-stock-detail.png",
+      fullPage: false,
+    });
+    await stockSheet.getByRole("button", { name: "关闭弹窗" }).click();
   });
 
-  await tabbar.getByRole("button", { name: "记录" }).click();
-  await expect(
-    page.locator('[data-test="account-records"]').getByText("期初"),
-  ).toBeVisible();
-  await page.screenshot({
-    path: "/tmp/ledger-app-records.png",
-    fullPage: false,
+  test("returns tab and annual comparison render natively without overflow or chart swipe conflict", async ({
+    page,
+  }) => {
+    await loginPage(page);
+    await page.goto("/ledger?app=1");
+
+    const tabbar = page.locator('[data-test="app-tabbar"]');
+    const strip = page.locator('[data-test="app-account-strip"]');
+    await tabbar.getByRole("button", { name: "收益" }).click();
+
+    await expect(page.locator(".m-returns-card")).toBeVisible();
+    await expect(page.locator(".lp-chart canvas").first()).toBeVisible();
+    await expect(page.locator(".m-annual-card")).toBeVisible();
+    await expectNoHorizontalOverflow(page);
+
+    await page.screenshot({
+      path: "/tmp/ledger-v2-returns.png",
+      fullPage: false,
+    });
+
+    // 拖动曲线画布不应切走账户
+    await dispatchTouchSwipe(page, ".lp-chart", 280, 340, 100, 342);
+    await expect(strip.getByRole("tab", { name: /A股主账户/ })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
+
+    // 切换视角、区间、指标和查看全部年度对比抽屉
+    await page.getByRole("button", { name: "基金经理视角" }).click();
+    await page.getByRole("button", { name: "累计收益" }).click();
+    await page.getByRole("button", { name: "全部 ›" }).click();
+    const annualSheet = page.getByRole("dialog");
+    await expect(annualSheet).toBeVisible();
+    await annualSheet.getByRole("button", { name: "关闭弹窗" }).click();
+    await expectNoHorizontalOverflow(page);
   });
 
-  // 右下角「记一笔」打开快捷菜单 -> 记股票交易，且手续费不预填 0。
-  await tabbar.getByRole("button", { name: "记一笔" }).click();
-  const quickSheet = page.getByRole("dialog");
-  await expect(quickSheet.getByText("记股票交易")).toBeVisible();
-  await page.screenshot({
-    path: "/tmp/ledger-app-quickadd.png",
-    fullPage: false,
-  });
-  await quickSheet.getByRole("button", { name: /记股票交易/ }).click();
+  test("records tab, native mobile profile (/account), privacy persistence, and native login (/login)", async ({
+    page,
+  }) => {
+    await loginPage(page);
+    await page.goto("/ledger?app=1");
 
-  const tradeDialog = page.getByRole("dialog");
-  await tradeDialog.getByPlaceholder("如 600519、茅台").fill("600519");
-  const result = tradeDialog
-    .locator("button")
-    .filter({ hasText: "贵州茅台" })
-    .first();
-  await expect(result).toBeVisible();
-  await result.click();
-  await expect(tradeDialog.locator('input[name="fee"]')).toHaveValue("");
-  await expect(tradeDialog.locator('input[name="fee"]')).toHaveAttribute(
-    "placeholder",
-    "无费用填 0",
-  );
-  await page.screenshot({
-    path: "/tmp/ledger-app-trade.png",
-    fullPage: false,
+    const tabbar = page.locator('[data-test="app-tabbar"]');
+    await tabbar.getByRole("button", { name: "记录" }).click();
+    const recordsSection = page.locator('[data-test="account-records"]');
+    await expect(recordsSection.getByText("年末盘点")).toBeVisible();
+    await expect(recordsSection.getByText("期初转入")).toBeVisible();
+    await expect(
+      recordsSection.getByRole("button", { name: /新增/ }),
+    ).toHaveCount(0);
+    await expectNoHorizontalOverflow(page);
+
+    await page.screenshot({
+      path: "/tmp/ledger-v2-records.png",
+      fullPage: false,
+    });
+
+    // 筛选与清除
+    await recordsSection.getByRole("button", { name: "筛选" }).click();
+    const filterForm = recordsSection.locator(".m-filter-panel");
+    await filterForm.locator("input.ld-input").first().fill("2025-01-01");
+    await filterForm.getByRole("button", { name: "应用筛选" }).click();
+    await expect(recordsSection.getByText("年末盘点")).toBeVisible();
+    await expect(recordsSection.getByText("期初转入")).toHaveCount(0);
+    await recordsSection
+      .locator(".m-active-filter")
+      .getByRole("button", { name: "清除" })
+      .click();
+    await expect(recordsSection.getByText("期初转入")).toBeVisible();
+
+    // 在记录 Tab 下左滑切换账户，自动载入新账户流水
+    await dispatchTouchSwipe(page, ".m-swipe-stage", 310, 320, 80, 324);
+    await expect(recordsSection.getByText("港股初始资金")).toBeVisible();
+
+    // 点击右上角头像进入原生个人主页 (/account)
+    await page.locator(".m-avatar-link").click();
+    await expect(page.locator(".m-profile-page")).toBeVisible();
+    await expect(page.getByRole("heading", { name: "我的" })).toBeVisible();
+    await expect(page.getByRole("link", { name: "返回账本" })).toHaveAttribute(
+      "href",
+      "/ledger?app=1",
+    );
+    await expectNoHorizontalOverflow(page);
+    await page.screenshot({
+      path: "/tmp/ledger-v2-profile.png",
+      fullPage: false,
+    });
+
+    // 在个人主页开启隐私遮罩，返回账本后自动生效
+    await page.getByRole("switch", { name: "切换隐私遮罩模式" }).click();
+    await page.getByRole("link", { name: "返回账本" }).click();
+    await expect(page.locator(".m-hero-figure")).toContainText("••••");
+    await page.getByRole("button", { name: "显示金额" }).click();
+    await expect(page.locator(".m-hero-figure")).not.toContainText("••••");
+
+    // 登出后检查原生移动登录页
+    await page.locator(".m-avatar-link").click();
+    await page.getByRole("button", { name: "退出登录" }).click();
+    await expect(page.locator(".m-auth-page")).toBeVisible();
+    await expectNoHorizontalOverflow(page);
+    await page.screenshot({
+      path: "/tmp/ledger-v2-login.png",
+      fullPage: false,
+    });
   });
 });

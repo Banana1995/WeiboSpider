@@ -3,6 +3,8 @@ import { computed, ref, useId, watch } from "vue";
 import LedgerDialog from "./LedgerDialog.vue";
 import { useLedgerWorkspace } from "./useLedgerWorkspace";
 import { holdingMoney, holdingNumber } from "./holdings";
+import { appMode } from "./appMode";
+import { maskMoney } from "./appPrivacy";
 import {
   stockTone,
   type StockBook,
@@ -86,7 +88,73 @@ const share = (channel: string) => {
 </script>
 
 <template>
-  <section class="stock-channel-summary" :aria-labelledby="`${id}-heading`">
+  <section
+    v-if="appMode"
+    class="m-ch-section"
+    :aria-labelledby="`${id}-heading`"
+  >
+    <div class="m-ch-head">
+      <h3 :id="`${id}-heading`">渠道分布</h3>
+      <span>{{ rows.length }} 个渠道 · {{ book.currency }}</span>
+    </div>
+    <div
+      v-if="visibleComposition.length && rows.length > 1"
+      class="m-ch-bar"
+      aria-hidden="true"
+    >
+      <span
+        v-for="part in visibleComposition"
+        :key="part.channel"
+        class="m-ch-bar-seg"
+        :style="{ background: part.color, flexGrow: part.share }"
+      />
+    </div>
+    <div class="m-ch-rail" data-no-account-swipe>
+      <button
+        v-for="(row, index) in rows"
+        :key="row.channel"
+        type="button"
+        class="m-ch-card"
+        aria-haspopup="dialog"
+        :disabled="locked"
+        @click="selectedChannel = row.channel"
+      >
+        <span class="m-ch-card-top">
+          <i class="m-ch-dot" :style="{ background: tone(index) }" />
+          <strong class="m-ch-name">{{ row.name }}</strong>
+          <span v-if="share(row.channel)" class="m-ch-share">{{
+            share(row.channel)
+          }}</span>
+        </span>
+        <strong class="m-ch-amount">{{
+          maskMoney(
+            holdingMoney(
+              row.total_assets !== null
+                ? row.total_assets
+                : row.positions_value,
+            ),
+          )
+        }}</strong>
+        <span class="m-ch-sub">
+          <template v-if="row.holdings.length">
+            <span>{{ row.holdings.length }} 只</span>
+            <span
+              v-if="row.profit !== null"
+              class="m-ch-pnl"
+              :class="stockTone(row.profit)"
+              >{{ maskMoney(signed(row.profit)) }}</span
+            >
+          </template>
+          <template v-else>仅现金</template>
+        </span>
+      </button>
+    </div>
+  </section>
+  <section
+    v-else
+    class="stock-channel-summary"
+    :aria-labelledby="`${id}-heading`"
+  >
     <header class="stock-section-head stock-channel-heading">
       <h3 :id="`${id}-heading`">渠道汇总</h3>
       <small>{{ rows.length }} 个券商渠道，金额折合 {{ book.currency }}</small>
@@ -158,7 +226,97 @@ const share = (channel: string) => {
   </section>
 
   <LedgerDialog
-    v-if="detail"
+    v-if="detail && appMode"
+    class="stock-detail-dialog m-channel-sheet"
+    :title="detail.name"
+    :caption="`${detail.holdings.length ? `${detail.holdings.length} 只持仓` : '仅现金'} · ${book.currency}`"
+    :show-write-status="false"
+    @close="selectedChannel = null"
+  >
+    <div class="lp-dialog-body m-sheet-body">
+      <div class="m-detail-kpis">
+        <div class="m-detail-kpi">
+          <span>持仓市值</span>
+          <strong>{{ maskMoney(holdingMoney(detail.positions_value)) }}</strong>
+        </div>
+        <div class="m-detail-kpi">
+          <span>现金余额</span>
+          <strong v-if="detail.cash.length">{{
+            maskMoney(
+              detail.cash
+                .map((c) => `${holdingMoney(c.amount)} ${c.currency}`)
+                .join(" / "),
+            )
+          }}</strong>
+          <strong v-else>{{
+            detail.cash_value === null
+              ? "未登记"
+              : maskMoney(holdingMoney(detail.cash_value))
+          }}</strong>
+        </div>
+        <div class="m-detail-kpi">
+          <span>持仓盈亏</span>
+          <strong :class="stockTone(detail.profit)">{{
+            detail.profit === null ? "—" : maskMoney(signed(detail.profit))
+          }}</strong>
+        </div>
+      </div>
+
+      <p v-if="!detail.holdings.length" class="m-empty-inline">
+        该渠道暂无持仓。
+      </p>
+      <div v-else class="m-sheet-list">
+        <div class="m-sheet-list-head">
+          <span>股票 / 成本</span>
+          <span>市值 / 盈亏</span>
+        </div>
+        <div
+          v-for="h in detail.holdings"
+          :key="h.instrument_id"
+          class="m-sheet-holding"
+        >
+          <div class="m-holding-left">
+            <span class="m-holding-title-line">
+              <strong class="m-holding-name">{{
+                h.item.instrument.name
+              }}</strong>
+              <span class="m-market-tag"
+                >{{ h.item.instrument.market }}
+                {{ h.item.instrument.code }}</span
+              >
+            </span>
+            <span class="m-holding-sub">
+              <span>{{
+                h.quantity === null
+                  ? "股数待核对"
+                  : `${holdingNumber(h.quantity)} 股`
+              }}</span>
+              <span class="m-dot" aria-hidden="true">·</span>
+              <span
+                >现 {{ holdingNumber(h.item.price) }} / 本
+                {{ h.cost === null ? "—" : holdingNumber(h.cost) }}</span
+              >
+            </span>
+          </div>
+          <div class="m-holding-right">
+            <strong class="m-holding-val"
+              >{{ maskMoney(holdingMoney(h.market_value))
+              }}<small
+                v-if="h.item.instrument.currency !== book.currency"
+                class="m-val-ccy"
+                >{{ h.item.instrument.currency }}</small
+              ></strong
+            >
+            <span class="m-holding-pnl" :class="stockTone(h.profit)">{{
+              h.profit === null ? "—" : maskMoney(signed(h.profit))
+            }}</span>
+          </div>
+        </div>
+      </div>
+    </div>
+  </LedgerDialog>
+  <LedgerDialog
+    v-else-if="detail"
     class="stock-detail-dialog stock-channel-dialog"
     :title="`${detail.name} · 持仓明细`"
     :show-write-status="false"

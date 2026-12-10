@@ -272,15 +272,6 @@ onBeforeUnmount(() => {
         >
           筛选<span v-if="hasActiveFilter" class="m-pill-dot" />
         </button>
-        <button
-          type="button"
-          class="m-pill-btn is-primary"
-          data-test="records-add"
-          :disabled="locked"
-          @click="emit('create')"
-        >
-          ＋ 新增
-        </button>
       </div>
     </header>
 
@@ -411,21 +402,11 @@ onBeforeUnmount(() => {
             </span>
           </span>
         </button>
-        <div v-if="!r.voided" class="m-record-actions">
-          <button
-            type="button"
-            class="m-record-edit"
-            :disabled="locked"
-            @click="emit('edit', r.id)"
-          >
-            编辑
-          </button>
-        </div>
       </article>
     </div>
 
     <div v-else-if="!rows.loading && !rows.error" class="m-empty-card">
-      <p>没有符合条件的记录，点右下角「记一笔」添加转入、转出或总资产。</p>
+      <p>当前条件下暂无资金或总资产记录。</p>
     </div>
 
     <footer

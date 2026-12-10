@@ -462,446 +462,687 @@ watch([() => props.refreshKey, cacheEpoch], () => {
 </script>
 
 <template>
-  <div
-    v-if="portfolio"
-    class="lp-segment lp-analysis-tabs"
-    aria-label="组合分析内容"
-  >
-    <button :aria-pressed="section === 'overall'" @click="section = 'overall'">
-      整体表现
-    </button>
-    <button :aria-pressed="section === 'members'" @click="section = 'members'">
-      账户贡献
-    </button>
-  </div>
-  <section class="lp-income" :aria-labelledby="titleID">
-    <div class="lp-section-title">
-      <h2 :id="titleID">
-        {{
-          portfolio
-            ? section === "members"
-              ? "账户贡献"
-              : "组合表现"
-            : "收益曲线"
-        }}
-      </h2>
-      <div class="lp-title-tools">
-        <div class="lp-segment" aria-label="收益视角">
+  <template v-if="appMode && !portfolio">
+    <section class="lp-income m-returns-card" :aria-labelledby="titleID">
+      <div class="m-returns-head">
+        <div class="m-segment" role="group" aria-label="收益视角">
           <button
+            type="button"
+            class="m-segment-btn"
             :aria-pressed="view === 'personal'"
             @click="view = 'personal'"
           >
             个人视角
           </button>
-          <button :aria-pressed="view === 'manager'" @click="view = 'manager'">
+          <button
+            type="button"
+            class="m-segment-btn"
+            :aria-pressed="view === 'manager'"
+            @click="view = 'manager'"
+          >
             基金经理视角
           </button>
         </div>
-        <div v-if="portfolioData?.fx.length" class="lp-fx-badge">
-          <span class="lp-fx-mark" tabindex="0" aria-label="汇率折算说明"
-            >汇率</span
+        <span class="m-returns-range">{{
+          singleValuation
+            ? singleValuation.date
+            : result?.effective_from && result?.effective_to
+              ? `${result.effective_from} ~ ${result.effective_to}`
+              : "暂无区间"
+        }}</span>
+      </div>
+
+      <h2 :id="titleID" class="sr-only">收益曲线</h2>
+
+      <div class="m-returns-hero">
+        <div class="m-returns-primary">
+          <span class="m-kv-label">{{
+            view === "personal" ? "资金加权收益率" : "时间加权收益率"
+          }}</span>
+          <strong
+            class="m-returns-rate"
+            :class="
+              rate?.value
+                ? rate.value.startsWith('-')
+                  ? 'stock-loss'
+                  : 'stock-gain'
+                : ''
+            "
+            >{{ metricText(rate) }}</strong
           >
-          <div
-            class="lp-fx-tip lp-reference"
-            role="tooltip"
-            data-test="portfolio-fx"
+        </div>
+        <div class="m-returns-annual" data-test="annual-return">
+          <span class="m-kv-label">{{
+            view === "personal" ? "XIRR 年化" : "TWR 年化"
+          }}</span>
+          <strong
+            :class="
+              annual?.value
+                ? annual.value.startsWith('-')
+                  ? 'stock-loss'
+                  : 'stock-gain'
+                : ''
+            "
+            >{{ metricText(annual) }}</strong
           >
-            <p>
-              金额统一折算为
-              {{
-                account.currency
-              }}；历史资产、资金流使用本次最新可用汇率，不计历史汇率波动收益。
-            </p>
-            <p v-for="fx in portfolioData.fx" :key="fx.base">
-              1 {{ fx.base }} = {{ fx.rate }} {{ fx.quote }} · 汇率日期
-              {{ fx.date }} · {{ fx.source }}
-            </p>
-          </div>
         </div>
       </div>
-    </div>
-    <div v-if="section === 'overall'" class="lp-overview">
-      <div class="lp-assets">
-        <span
-          >{{ portfolio ? "组合期末资产" : "账本总资产" }}
-          <small>{{ account.currency }}</small></span
-        >
-        <strong>{{
-          appMode
-            ? maskMoney(
-                money(
-                  portfolio
-                    ? result?.closing?.assets
-                    : summary.data?.latest_assets,
-                ),
-              )
-            : money(
-                portfolio
-                  ? result?.closing?.assets
-                  : summary.data?.latest_assets,
-              )
-        }}</strong>
-        <small v-if="portfolio">{{
-          basis.loading
-            ? "正在读取"
-            : result?.effective_to
-              ? `截至 ${result.effective_to}，汇总所选成员资产`
-              : "尚无可计算资产"
-        }}</small>
-        <small v-else>{{
-          summary.loading && !summary.data
-            ? "正在读取"
-            : !portfolio && account.opening_date
-              ? `账本从 ${account.opening_date} 开始记账`
-              : summary.error
-                ? "读取失败"
-                : "尚未记录总资产"
-        }}</small>
+
+      <div class="m-returns-sub">
+        <div class="lp-assets">
+          <span>账本总资产 ({{ account.currency }})</span>
+          <strong>{{ maskMoney(money(summary.data?.latest_assets)) }}</strong>
+        </div>
+        <div>
+          <span>区间收益 ({{ account.currency }})</span>
+          <strong
+            :class="
+              result?.profit.value
+                ? result.profit.value.startsWith('-')
+                  ? 'stock-loss'
+                  : 'stock-gain'
+                : ''
+            "
+            >{{ maskMoney(metricText(result?.profit, true)) }}</strong
+          >
+        </div>
       </div>
-      <div>
-        <span
-          >区间收益 <small>{{ account.currency }}</small></span
-        >
-        <strong
-          :class="{ 'lp-negative': result?.profit.value?.startsWith('-') }"
-          >{{
-            appMode
-              ? maskMoney(metricText(result?.profit, true))
-              : metricText(result?.profit, true)
-          }}</strong
-        ><small>{{
-          singleValuation
-            ? `唯一估值日 ${singleValuation.date}`
-            : effectiveRange
-        }}</small>
-        <small v-if="result && result.days > 0" data-test="period-days"
-          >统计时长 {{ result.period_days }} 天</small
-        >
-      </div>
-      <div>
-        <span>{{
-          view === "personal" ? "资金加权收益率" : "时间加权收益率"
-        }}</span>
-        <strong :class="{ 'lp-negative': rate?.value?.startsWith('-') }">{{
-          metricText(rate)
-        }}</strong>
-        <small>{{ view === "personal" ? "Modified Dietz" : "TWR" }}</small>
-      </div>
-      <div data-test="annual-return">
-        <span>{{
-          portfolio
-            ? "年化收益率"
-            : view === "personal"
-              ? "XIRR年化收益率"
-              : "TWR年化收益率"
-        }}</span
-        ><strong :class="{ 'lp-negative': annual?.value?.startsWith('-') }">{{
-          metricText(annual)
-        }}</strong>
-        <small>{{
-          view === "personal" ? "XIRR · 个人年化" : "TWR · 复合年化"
-        }}</small>
-        <small
-          v-if="annual && annual.status === 'unavailable'"
-          class="lp-metric-status"
-          >{{ statusText(annual) }}</small
-        >
-      </div>
-    </div>
-    <p v-if="summary.error" class="lp-error" role="alert">
-      {{ errorText(summary.error) }}
-      <button :disabled="locked || summary.loading" @click="loadSummary">
-        重试读取资产
-      </button>
-    </p>
-    <div class="lp-chart-toolbar">
-      <div class="lp-range" aria-label="收益区间">
-        <button
-          v-for="item in [
-            ['all', portfolio ? '全部记录' : '成立以来'],
-            ['year1', '近1年'],
-            ['year', '今年'],
-            ['custom', '自定义'],
-          ]"
-          :key="item[0]"
-          :disabled="locked"
-          :aria-pressed="range === item[0]"
-          @click="range = item[0]!"
-        >
-          {{ item[1] }}
+
+      <p v-if="summary.error" class="lp-error" role="alert">
+        {{ errorText(summary.error) }}
+        <button :disabled="locked || summary.loading" @click="loadSummary">
+          重试
         </button>
+      </p>
+
+      <div class="m-chart-controls">
+        <div class="m-range-tabs" aria-label="收益区间">
+          <button
+            v-for="item in [
+              ['all', '成立以来'],
+              ['year1', '近1年'],
+              ['year', '今年'],
+              ['custom', '自定义'],
+            ]"
+            :key="item[0]"
+            type="button"
+            class="m-range-tab"
+            :disabled="locked"
+            :aria-pressed="range === item[0]"
+            @click="range = item[0]!"
+          >
+            {{ item[1] }}
+          </button>
+        </div>
+        <div class="m-mode-pills" aria-label="曲线指标">
+          <button
+            type="button"
+            class="m-mode-pill"
+            :aria-pressed="chartMode === 'rate'"
+            @click="chartMode = 'rate'"
+          >
+            收益率
+          </button>
+          <button
+            type="button"
+            class="m-mode-pill"
+            :aria-pressed="chartMode === 'profit'"
+            @click="chartMode = 'profit'"
+          >
+            累计收益
+          </button>
+        </div>
+      </div>
+
+      <div v-if="range === 'custom'" class="m-custom-dates">
+        <label
+          ><span>开始</span
+          ><LedgerDate v-model="customFrom" :max="today" :disabled="locked"
+        /></label>
+        <label
+          ><span>结束</span
+          ><LedgerDate v-model="customTo" :max="today" :disabled="locked"
+        /></label>
+      </div>
+
+      <p v-if="rangeError || basis.error" class="lp-error" role="alert">
+        {{ errorText(rangeError || basis.error) }}
+        <button
+          v-if="basis.error && !rangeError"
+          :disabled="locked || basis.loading"
+          @click="loadAnalysis"
+        >
+          重试
+        </button>
+      </p>
+
+      <div
+        v-if="basis.loading && !basis.data && !rangeError"
+        class="m-loading-state"
+        role="status"
+      >
+        正在读取收益记录…
       </div>
       <div
-        v-if="section === 'overall'"
-        class="lp-segment"
-        aria-label="曲线指标"
+        v-else-if="
+          !rangeError && result && result.days > 0 && plottedSamples.length
+        "
+        class="lp-chart m-chart-wrap"
       >
-        <button
-          :aria-pressed="chartMode === 'rate'"
-          @click="chartMode = 'rate'"
-        >
-          收益率曲线
-        </button>
-        <button
-          :aria-pressed="chartMode === 'profit'"
-          @click="chartMode = 'profit'"
-        >
-          累计收益曲线
-        </button>
-        <button
-          v-if="portfolio"
-          :aria-pressed="chartMode === 'assets'"
-          @click="chartMode = 'assets'"
-        >
-          资产曲线
-        </button>
-      </div>
-    </div>
-    <div v-if="range === 'custom'" class="lp-date-range">
-      <label
-        >收益开始日期<LedgerDate
-          v-model="customFrom"
-          :max="today"
-          :disabled="locked" /></label
-      ><span>至</span>
-      <label
-        >收益结束日期<LedgerDate
-          v-model="customTo"
-          :max="today"
-          :disabled="locked"
-      /></label>
-    </div>
-    <p v-if="rangeError || basis.error" class="lp-error" role="alert">
-      {{ errorText(rangeError || basis.error) }}
-      <button
-        v-if="basis.error && !rangeError"
-        :disabled="locked || basis.loading"
-        @click="loadAnalysis"
-      >
-        重试读取收益
-      </button>
-    </p>
-    <div
-      v-if="basis.loading && !basis.data && !rangeError"
-      class="lp-empty lp-chart-empty"
-      role="status"
-    >
-      正在读取收益记录…
-    </div>
-    <LedgerPortfolioContributions
-      v-else-if="!rangeError && portfolioData && section === 'members'"
-      :basis="portfolioData"
-      :view="view"
-      @account="emit('account', $event)"
-    />
-    <div
-      v-else-if="
-        !rangeError &&
-        result &&
-        (result.days > 0 || chartMode === 'assets') &&
-        plottedSamples.length
-      "
-      class="lp-chart"
-    >
-      <LedgerReturnChart
-        :mode="chartMode"
-        :from="result.effective_from"
-        :samples="samples"
-        :flows="flows"
-        :benchmarks="activeBenchmarks"
-        :series-name="portfolio ? '组合' : '账户'"
-        :markers="joinMarkers"
-        @locate="locate"
-      />
-      <div class="lp-chart-footer">
-        <div class="lp-legend" aria-label="图例">
+        <LedgerReturnChart
+          :mode="chartMode"
+          :from="result.effective_from"
+          :samples="samples"
+          :flows="flows"
+          :benchmarks="activeBenchmarks"
+          series-name="账户"
+          :markers="joinMarkers"
+          @locate="locate"
+        />
+        <div class="m-legend-rail" aria-label="图例" data-no-account-swipe>
           <template v-if="chartMode === 'profit'">
-            <span><i class="lp-in" />转入</span
-            ><span><i class="lp-out" />转出</span>
+            <span class="m-legend-chip"><i class="lp-in" />转入</span>
+            <span class="m-legend-chip"><i class="lp-out" />转出</span>
           </template>
-          <template v-else-if="chartMode === 'rate'">
-            <span class="lp-account-legend">
-              <svg
-                class="lp-swatch"
-                viewBox="0 0 34 12"
-                aria-hidden="true"
-                focusable="false"
-              >
-                <line
-                  x1="1"
-                  y1="6"
-                  x2="33"
-                  y2="6"
-                  :stroke="accountEncoding.color"
-                  stroke-width="1.8"
-                />
-              </svg>
-              {{ portfolio ? "组合" : "账户" }}
+          <template v-else>
+            <span class="m-legend-chip is-account">
+              <i :style="{ background: accountEncoding.color }" />账户
             </span>
             <button
               v-for="definition in benchmarkDefinitions"
               :key="definition.code"
               type="button"
-              class="lp-benchmark"
+              class="m-legend-chip"
               :aria-pressed="isBenchmarkSelected(definition.code)"
               :disabled="locked"
-              :title="`叠加${definition.name}（${definition.source}，${definition.currency}）`"
               @click="toggleBenchmark(definition.code)"
             >
-              <svg
-                class="lp-swatch"
-                viewBox="0 0 34 12"
-                aria-hidden="true"
-                focusable="false"
-              >
-                <line
-                  x1="1"
-                  y1="6"
-                  x2="33"
-                  y2="6"
-                  :stroke="benchmarkEncodings[definition.code].color"
-                  stroke-width="1.5"
-                  :stroke-dasharray="benchmarkDash(definition.code)"
-                />
-              </svg>
-              {{ definition.name }}
-              <small v-if="benchmarkReads[definition.code].loading"
-                >读取中…</small
-              >
+              <i
+                :style="{
+                  background: benchmarkEncodings[definition.code].color,
+                }"
+              />{{ definition.name }}
             </button>
           </template>
-          <span v-else>组合总资产，成员未更新期间按资产与净转入沿用</span>
         </div>
       </div>
-      <p
-        v-for="item in benchmarkErrors"
-        :key="item.code"
-        class="lp-error"
-        role="alert"
+      <div v-else-if="!rangeError && !basis.error" class="m-chart-empty">
+        <strong>{{
+          singleValuation
+            ? "只有一个估值日，暂无法绘制曲线"
+            : "当前区间暂无足够估值数据"
+        }}</strong>
+        <p v-if="singleValuation">
+          截至 {{ singleValuation.date }} 累计净投入
+          {{ maskMoney(money(singleValuation.net)) }}
+          {{ account.currency }}，记录两次以上不同日期的总资产后即可生成走势。
+        </p>
+        <p v-else>调整时间区间或补充不同日期的总资产记录后可查看走势。</p>
+      </div>
+      <p v-if="warnings.length" class="m-returns-warn">
+        {{ warnings.join(" ") }}
+      </p>
+    </section>
+    <LedgerAnnualReturns
+      :account="account"
+      :refresh-key="refreshKey"
+      :view="view"
+      @view="view = $event"
+    />
+  </template>
+  <template v-else>
+    <div
+      v-if="portfolio"
+      class="lp-segment lp-analysis-tabs"
+      aria-label="组合分析内容"
+    >
+      <button
+        :aria-pressed="section === 'overall'"
+        @click="section = 'overall'"
       >
-        {{ item.name }}：{{ errorText(item.error) }}
-        <button
-          :disabled="locked || benchmarkReads[item.code].loading"
-          @click="retryBenchmark(item.code)"
-        >
-          重试读取指数
+        整体表现
+      </button>
+      <button
+        :aria-pressed="section === 'members'"
+        @click="section = 'members'"
+      >
+        账户贡献
+      </button>
+    </div>
+    <section class="lp-income" :aria-labelledby="titleID">
+      <div class="lp-section-title">
+        <h2 :id="titleID">
+          {{
+            portfolio
+              ? section === "members"
+                ? "账户贡献"
+                : "组合表现"
+              : "收益曲线"
+          }}
+        </h2>
+        <div class="lp-title-tools">
+          <div class="lp-segment" aria-label="收益视角">
+            <button
+              :aria-pressed="view === 'personal'"
+              @click="view = 'personal'"
+            >
+              个人视角
+            </button>
+            <button
+              :aria-pressed="view === 'manager'"
+              @click="view = 'manager'"
+            >
+              基金经理视角
+            </button>
+          </div>
+          <div v-if="portfolioData?.fx.length" class="lp-fx-badge">
+            <span class="lp-fx-mark" tabindex="0" aria-label="汇率折算说明"
+              >汇率</span
+            >
+            <div
+              class="lp-fx-tip lp-reference"
+              role="tooltip"
+              data-test="portfolio-fx"
+            >
+              <p>
+                金额统一折算为
+                {{
+                  account.currency
+                }}；历史资产、资金流使用本次最新可用汇率，不计历史汇率波动收益。
+              </p>
+              <p v-for="fx in portfolioData.fx" :key="fx.base">
+                1 {{ fx.base }} = {{ fx.rate }} {{ fx.quote }} · 汇率日期
+                {{ fx.date }} · {{ fx.source }}
+              </p>
+            </div>
+          </div>
+        </div>
+      </div>
+      <div v-if="section === 'overall'" class="lp-overview">
+        <div class="lp-assets">
+          <span
+            >{{ portfolio ? "组合期末资产" : "账本总资产" }}
+            <small>{{ account.currency }}</small></span
+          >
+          <strong>{{
+            appMode
+              ? maskMoney(
+                  money(
+                    portfolio
+                      ? result?.closing?.assets
+                      : summary.data?.latest_assets,
+                  ),
+                )
+              : money(
+                  portfolio
+                    ? result?.closing?.assets
+                    : summary.data?.latest_assets,
+                )
+          }}</strong>
+          <small v-if="portfolio">{{
+            basis.loading
+              ? "正在读取"
+              : result?.effective_to
+                ? `截至 ${result.effective_to}，汇总所选成员资产`
+                : "尚无可计算资产"
+          }}</small>
+          <small v-else>{{
+            summary.loading && !summary.data
+              ? "正在读取"
+              : !portfolio && account.opening_date
+                ? `账本从 ${account.opening_date} 开始记账`
+                : summary.error
+                  ? "读取失败"
+                  : "尚未记录总资产"
+          }}</small>
+        </div>
+        <div>
+          <span
+            >区间收益 <small>{{ account.currency }}</small></span
+          >
+          <strong
+            :class="{ 'lp-negative': result?.profit.value?.startsWith('-') }"
+            >{{
+              appMode
+                ? maskMoney(metricText(result?.profit, true))
+                : metricText(result?.profit, true)
+            }}</strong
+          ><small>{{
+            singleValuation
+              ? `唯一估值日 ${singleValuation.date}`
+              : effectiveRange
+          }}</small>
+          <small v-if="result && result.days > 0" data-test="period-days"
+            >统计时长 {{ result.period_days }} 天</small
+          >
+        </div>
+        <div>
+          <span>{{
+            view === "personal" ? "资金加权收益率" : "时间加权收益率"
+          }}</span>
+          <strong :class="{ 'lp-negative': rate?.value?.startsWith('-') }">{{
+            metricText(rate)
+          }}</strong>
+          <small>{{ view === "personal" ? "Modified Dietz" : "TWR" }}</small>
+        </div>
+        <div data-test="annual-return">
+          <span>{{
+            portfolio
+              ? "年化收益率"
+              : view === "personal"
+                ? "XIRR年化收益率"
+                : "TWR年化收益率"
+          }}</span
+          ><strong :class="{ 'lp-negative': annual?.value?.startsWith('-') }">{{
+            metricText(annual)
+          }}</strong>
+          <small>{{
+            view === "personal" ? "XIRR · 个人年化" : "TWR · 复合年化"
+          }}</small>
+          <small
+            v-if="annual && annual.status === 'unavailable'"
+            class="lp-metric-status"
+            >{{ statusText(annual) }}</small
+          >
+        </div>
+      </div>
+      <p v-if="summary.error" class="lp-error" role="alert">
+        {{ errorText(summary.error) }}
+        <button :disabled="locked || summary.loading" @click="loadSummary">
+          重试读取资产
         </button>
       </p>
-    </div>
-    <div
-      v-else-if="!rangeError && !basis.error"
-      class="lp-empty lp-chart-empty"
-    >
-      <template v-if="singleValuation">
-        <h3>只有一个估值日，还画不出收益曲线</h3>
-        <p>
-          截至 {{ singleValuation.date }}，共
-          {{ singleValuation.flowCount }} 笔资金流水，累计净投入
-          {{ money(singleValuation.net) }} {{ account.currency }}。
-        </p>
-        <p>
-          当日总资产 {{ money(singleValuation.assets) }}
-          {{ account.currency }}，与净投入的差额为
-          {{ money(singleValuation.difference) }}
-          {{ account.currency }}。在期初资产核实前，这个差额不能当作收益。
-        </p>
-        <p>
-          补一条更早的、统计范围相同的总资产记录，就能计算两次估值之间的收益。要看中途涨跌，还需要中间日期的估值。
-        </p>
-      </template>
-      <h3 v-else>这个区间还画不出曲线</h3>
-      <p v-if="!singleValuation">
-        {{
-          result?.profit.reason === "missing_opening"
-            ? range === "all"
-              ? "先用“记一笔”记录总资产；两个不同日期的资产记录可形成收益区间。"
-              : "缺少期初总资产，请补充开始日期之前的总资产，或选择成立以来。"
-            : result?.days === 0
-              ? "需要两个不同日期的有效总资产记录，才能形成收益区间。"
-              : "请调整收益区间或补充总资产记录。缺失金额不会按零计算。"
-        }}
-      </p>
-    </div>
-    <p v-if="warnings.length" class="lp-reference">{{ warnings.join(" ") }}</p>
-  </section>
-  <LedgerAnnualReturns
-    v-if="!portfolio"
-    :account="account"
-    :refresh-key="refreshKey"
-    :view="view"
-    @view="view = $event"
-  />
-  <template v-else-if="section === 'overall'">
-    <details
-      class="lp-portfolio-details"
-      @toggle="annualOpened = ($event.target as HTMLDetailsElement).open"
-    >
-      <summary>年度收益对比</summary>
-      <LedgerAnnualReturns
-        v-if="annualOpened"
-        :key="portfolio.version"
-        :account="account"
-        portfolio
-        hide-heading
-        :refresh-key="refreshKey"
-        :view="view"
-        @view="view = $event"
-      />
-    </details>
-    <details ref="basisDetails" class="lp-portfolio-details">
-      <summary>计算依据与资金记录</summary>
-      <div class="lp-portfolio-basis">
-        <p>
-          组合从最早的成员记录开始；成员首次出现时补足期初资产带入，并扣除当日已记录的净转入。明确总资产包含当日全部出入金；两次更新之间按无投资涨跌处理。
-        </p>
-        <p>
-          资金加权收益率采用 Modified Dietz，年化采用
-          XIRR。以下列出所选区间的原始资金流和分析中的期初带入；计算收益时，统计起点当日的资金已包含在期初资产中。
-        </p>
-        <div
-          v-for="entry in entryRows"
-          :id="`portfolio-entry-${entry.id}`"
-          :key="entry.id"
-          class="lp-portfolio-entry"
-        >
-          <span
-            >{{ entry.date }} · {{ memberNames.get(entry.account_id) }}</span
-          >
-          <span
-            >{{
-              entry.kind === "opening"
-                ? "期初资产带入"
-                : entry.amount.startsWith("-")
-                  ? "转出"
-                  : "转入"
-            }}
-            {{ money(entry.amount) }} {{ account.currency }}</span
-          >
+      <div class="lp-chart-toolbar">
+        <div class="lp-range" aria-label="收益区间">
           <button
-            v-if="entry.record_id"
-            class="lp-text-button"
-            @click="locate({ id: entry.id, date: entry.date })"
+            v-for="item in [
+              ['all', portfolio ? '全部记录' : '成立以来'],
+              ['year1', '近1年'],
+              ['year', '今年'],
+              ['custom', '自定义'],
+            ]"
+            :key="item[0]"
+            :disabled="locked"
+            :aria-pressed="range === item[0]"
+            @click="range = item[0]!"
           >
-            查看原始记录
+            {{ item[1] }}
           </button>
         </div>
-        <p v-if="!entryRows.length" class="lp-muted">此区间没有资金记录。</p>
         <div
-          v-if="portfolioData && portfolioData.entries.length > 20"
-          class="lp-dialog-footer"
+          v-if="section === 'overall'"
+          class="lp-segment"
+          aria-label="曲线指标"
         >
-          <button :disabled="entryPage === 0" @click="entryPage--">
-            上一页
-          </button>
-          <span>第 {{ entryPage + 1 }} 页</span>
           <button
-            :disabled="(entryPage + 1) * 20 >= portfolioData.entries.length"
-            @click="entryPage++"
+            :aria-pressed="chartMode === 'rate'"
+            @click="chartMode = 'rate'"
           >
-            下一页
+            收益率曲线
+          </button>
+          <button
+            :aria-pressed="chartMode === 'profit'"
+            @click="chartMode = 'profit'"
+          >
+            累计收益曲线
+          </button>
+          <button
+            v-if="portfolio"
+            :aria-pressed="chartMode === 'assets'"
+            @click="chartMode = 'assets'"
+          >
+            资产曲线
           </button>
         </div>
       </div>
-    </details>
+      <div v-if="range === 'custom'" class="lp-date-range">
+        <label
+          >收益开始日期<LedgerDate
+            v-model="customFrom"
+            :max="today"
+            :disabled="locked" /></label
+        ><span>至</span>
+        <label
+          >收益结束日期<LedgerDate
+            v-model="customTo"
+            :max="today"
+            :disabled="locked"
+        /></label>
+      </div>
+      <p v-if="rangeError || basis.error" class="lp-error" role="alert">
+        {{ errorText(rangeError || basis.error) }}
+        <button
+          v-if="basis.error && !rangeError"
+          :disabled="locked || basis.loading"
+          @click="loadAnalysis"
+        >
+          重试读取收益
+        </button>
+      </p>
+      <div
+        v-if="basis.loading && !basis.data && !rangeError"
+        class="lp-empty lp-chart-empty"
+        role="status"
+      >
+        正在读取收益记录…
+      </div>
+      <LedgerPortfolioContributions
+        v-else-if="!rangeError && portfolioData && section === 'members'"
+        :basis="portfolioData"
+        :view="view"
+        @account="emit('account', $event)"
+      />
+      <div
+        v-else-if="
+          !rangeError &&
+          result &&
+          (result.days > 0 || chartMode === 'assets') &&
+          plottedSamples.length
+        "
+        class="lp-chart"
+      >
+        <LedgerReturnChart
+          :mode="chartMode"
+          :from="result.effective_from"
+          :samples="samples"
+          :flows="flows"
+          :benchmarks="activeBenchmarks"
+          :series-name="portfolio ? '组合' : '账户'"
+          :markers="joinMarkers"
+          @locate="locate"
+        />
+        <div class="lp-chart-footer">
+          <div class="lp-legend" aria-label="图例">
+            <template v-if="chartMode === 'profit'">
+              <span><i class="lp-in" />转入</span
+              ><span><i class="lp-out" />转出</span>
+            </template>
+            <template v-else-if="chartMode === 'rate'">
+              <span class="lp-account-legend">
+                <svg
+                  class="lp-swatch"
+                  viewBox="0 0 34 12"
+                  aria-hidden="true"
+                  focusable="false"
+                >
+                  <line
+                    x1="1"
+                    y1="6"
+                    x2="33"
+                    y2="6"
+                    :stroke="accountEncoding.color"
+                    stroke-width="1.8"
+                  />
+                </svg>
+                {{ portfolio ? "组合" : "账户" }}
+              </span>
+              <button
+                v-for="definition in benchmarkDefinitions"
+                :key="definition.code"
+                type="button"
+                class="lp-benchmark"
+                :aria-pressed="isBenchmarkSelected(definition.code)"
+                :disabled="locked"
+                :title="`叠加${definition.name}（${definition.source}，${definition.currency}）`"
+                @click="toggleBenchmark(definition.code)"
+              >
+                <svg
+                  class="lp-swatch"
+                  viewBox="0 0 34 12"
+                  aria-hidden="true"
+                  focusable="false"
+                >
+                  <line
+                    x1="1"
+                    y1="6"
+                    x2="33"
+                    y2="6"
+                    :stroke="benchmarkEncodings[definition.code].color"
+                    stroke-width="1.5"
+                    :stroke-dasharray="benchmarkDash(definition.code)"
+                  />
+                </svg>
+                {{ definition.name }}
+                <small v-if="benchmarkReads[definition.code].loading"
+                  >读取中…</small
+                >
+              </button>
+            </template>
+            <span v-else>组合总资产，成员未更新期间按资产与净转入沿用</span>
+          </div>
+        </div>
+        <p
+          v-for="item in benchmarkErrors"
+          :key="item.code"
+          class="lp-error"
+          role="alert"
+        >
+          {{ item.name }}：{{ errorText(item.error) }}
+          <button
+            :disabled="locked || benchmarkReads[item.code].loading"
+            @click="retryBenchmark(item.code)"
+          >
+            重试读取指数
+          </button>
+        </p>
+      </div>
+      <div
+        v-else-if="!rangeError && !basis.error"
+        class="lp-empty lp-chart-empty"
+      >
+        <template v-if="singleValuation">
+          <h3>只有一个估值日，还画不出收益曲线</h3>
+          <p>
+            截至 {{ singleValuation.date }}，共
+            {{ singleValuation.flowCount }} 笔资金流水，累计净投入
+            {{ money(singleValuation.net) }} {{ account.currency }}。
+          </p>
+          <p>
+            当日总资产 {{ money(singleValuation.assets) }}
+            {{ account.currency }}，与净投入的差额为
+            {{ money(singleValuation.difference) }}
+            {{ account.currency }}。在期初资产核实前，这个差额不能当作收益。
+          </p>
+          <p>
+            补一条更早的、统计范围相同的总资产记录，就能计算两次估值之间的收益。要看中途涨跌，还需要中间日期的估值。
+          </p>
+        </template>
+        <h3 v-else>这个区间还画不出曲线</h3>
+        <p v-if="!singleValuation">
+          {{
+            result?.profit.reason === "missing_opening"
+              ? range === "all"
+                ? "先用“记一笔”记录总资产；两个不同日期的资产记录可形成收益区间。"
+                : "缺少期初总资产，请补充开始日期之前的总资产，或选择成立以来。"
+              : result?.days === 0
+                ? "需要两个不同日期的有效总资产记录，才能形成收益区间。"
+                : "请调整收益区间或补充总资产记录。缺失金额不会按零计算。"
+          }}
+        </p>
+      </div>
+      <p v-if="warnings.length" class="lp-reference">
+        {{ warnings.join(" ") }}
+      </p>
+    </section>
+    <LedgerAnnualReturns
+      v-if="!portfolio"
+      :account="account"
+      :refresh-key="refreshKey"
+      :view="view"
+      @view="view = $event"
+    />
+    <template v-else-if="section === 'overall'">
+      <details
+        class="lp-portfolio-details"
+        @toggle="annualOpened = ($event.target as HTMLDetailsElement).open"
+      >
+        <summary>年度收益对比</summary>
+        <LedgerAnnualReturns
+          v-if="annualOpened"
+          :key="portfolio.version"
+          :account="account"
+          portfolio
+          hide-heading
+          :refresh-key="refreshKey"
+          :view="view"
+          @view="view = $event"
+        />
+      </details>
+      <details ref="basisDetails" class="lp-portfolio-details">
+        <summary>计算依据与资金记录</summary>
+        <div class="lp-portfolio-basis">
+          <p>
+            组合从最早的成员记录开始；成员首次出现时补足期初资产带入，并扣除当日已记录的净转入。明确总资产包含当日全部出入金；两次更新之间按无投资涨跌处理。
+          </p>
+          <p>
+            资金加权收益率采用 Modified Dietz，年化采用
+            XIRR。以下列出所选区间的原始资金流和分析中的期初带入；计算收益时，统计起点当日的资金已包含在期初资产中。
+          </p>
+          <div
+            v-for="entry in entryRows"
+            :id="`portfolio-entry-${entry.id}`"
+            :key="entry.id"
+            class="lp-portfolio-entry"
+          >
+            <span
+              >{{ entry.date }} · {{ memberNames.get(entry.account_id) }}</span
+            >
+            <span
+              >{{
+                entry.kind === "opening"
+                  ? "期初资产带入"
+                  : entry.amount.startsWith("-")
+                    ? "转出"
+                    : "转入"
+              }}
+              {{ money(entry.amount) }} {{ account.currency }}</span
+            >
+            <button
+              v-if="entry.record_id"
+              class="lp-text-button"
+              @click="locate({ id: entry.id, date: entry.date })"
+            >
+              查看原始记录
+            </button>
+          </div>
+          <p v-if="!entryRows.length" class="lp-muted">此区间没有资金记录。</p>
+          <div
+            v-if="portfolioData && portfolioData.entries.length > 20"
+            class="lp-dialog-footer"
+          >
+            <button :disabled="entryPage === 0" @click="entryPage--">
+              上一页
+            </button>
+            <span>第 {{ entryPage + 1 }} 页</span>
+            <button
+              :disabled="(entryPage + 1) * 20 >= portfolioData.entries.length"
+              @click="entryPage++"
+            >
+              下一页
+            </button>
+          </div>
+        </div>
+      </details>
+    </template>
   </template>
 </template>

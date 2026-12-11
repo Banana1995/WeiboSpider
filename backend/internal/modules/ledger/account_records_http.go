@@ -133,7 +133,7 @@ func (h Handler) accountRecords(w http.ResponseWriter, r *http.Request) {
 		args = append(args, date, n)
 	}
 	result := accountRecordPage{listJSON: listJSON[AccountRecord]{Items: []AccountRecord{}}}
-	err = h.Store.db.WithTx(r.Context(), func(tx *sql.Tx) error {
+	err = h.Store.db.WithReadTx(r.Context(), func(tx *sql.Tx) error {
 		info, err := scanAccountInfo(r.Context(), tx.QueryRowContext(r.Context(), accountInfoSelect+` WHERE id=?`, id))
 		if err != nil {
 			return err
@@ -168,7 +168,7 @@ func (h Handler) accountRecords(w http.ResponseWriter, r *http.Request) {
 		h.fail(w, r, err)
 		return
 	}
-	httpapi.Write(w, 200, result)
+	httpapi.WriteConditional(w, r, 200, result)
 }
 func (h Handler) accountRecord(w http.ResponseWriter, r *http.Request) {
 	if !method(w, r, "GET", "HEAD", "PUT", "DELETE") {
@@ -224,7 +224,7 @@ func (h Handler) accountRecordRevisions(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	result := listJSON[AccountRecordRevision]{Items: []AccountRecordRevision{}}
-	err = h.Store.db.WithTx(r.Context(), func(tx *sql.Tx) error {
+	err = h.Store.db.WithReadTx(r.Context(), func(tx *sql.Tx) error {
 		current, err := scanAccountRecord(tx.QueryRowContext(r.Context(), accountRecordSelect+` WHERE account_id=? AND id=?`, r.PathValue("id"), r.PathValue("recordID")))
 		if err != nil {
 			return err
@@ -294,7 +294,7 @@ func (h Handler) accountRecordRevisions(w http.ResponseWriter, r *http.Request) 
 	if len(result.Items) == limit {
 		result.NextCursor = result.Items[len(result.Items)-1].Record.Version
 	}
-	httpapi.Write(w, 200, result)
+	httpapi.WriteConditional(w, r, 200, result)
 }
 func (h Handler) effectiveSummary(w http.ResponseWriter, r *http.Request) {
 	if !method(w, r, "GET", "HEAD") {
@@ -309,5 +309,5 @@ func (h Handler) effectiveSummary(w http.ResponseWriter, r *http.Request) {
 		h.fail(w, r, err)
 		return
 	}
-	httpapi.Write(w, 200, result)
+	httpapi.WriteConditional(w, r, 200, result)
 }

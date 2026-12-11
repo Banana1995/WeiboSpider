@@ -63,6 +63,7 @@ func (h Handler) Register(mux *http.ServeMux) {
 		"/accounts/{id}/current-holdings":             h.currentHoldings,
 		"/accounts/{id}/holdings":                     h.holdings,
 		"/accounts/{id}/stock-book":                   h.stockBook,
+		"/accounts/{id}/stock-book/quotes":            h.stockBookQuotes,
 		"/accounts/{id}/stock-book/refresh-prices":    h.refreshStockPrices,
 		"/accounts/{id}/valuation":                    h.valuation,
 		"/accounts/{id}/valuations":                   h.valuations,
@@ -240,7 +241,7 @@ func (h Handler) accounts(w http.ResponseWriter, r *http.Request) {
 	if len(accounts) == limit {
 		result.NextCursor = accounts[len(accounts)-1].ID
 	}
-	httpapi.Write(w, 200, result)
+	httpapi.WriteConditional(w, r, 200, result)
 }
 func (h Handler) account(w http.ResponseWriter, r *http.Request) {
 	if !method(w, r, "GET", "HEAD", "DELETE", "PATCH") {
@@ -364,7 +365,7 @@ func (h Handler) benchmark(w http.ResponseWriter, r *http.Request) {
 	if result.Items == nil {
 		result.Items = []BenchmarkItem{}
 	}
-	httpapi.Write(w, 200, result)
+	httpapi.WriteConditional(w, r, 200, result)
 }
 
 func (h Handler) benchmarkStatus(w http.ResponseWriter, r *http.Request) {

@@ -8,7 +8,19 @@ import {
   ref,
   watch,
 } from "vue";
-import { all, errorText, LedgerError, type Account } from "./ledger";
+import {
+  errorText,
+  LedgerError,
+  query,
+  requestConditional,
+  type Account,
+  type Page,
+} from "./ledger";
+import {
+  hydrateLedgerPersist,
+  peekPersisted,
+  putPersisted,
+} from "./ledgerPersistCache";
 import { validPortfolio, type Portfolio } from "./ledgerPortfolios";
 import { useLedgerRead } from "./useLedgerRead";
 import { useLedgerWorkspace } from "./useLedgerWorkspace";
@@ -25,7 +37,8 @@ const emit = defineEmits<{
     event: { id: string; date: string; accountId: string; portfolio: string },
   ];
 }>();
-const { navigationLocked, locked, dialogs } = useLedgerWorkspace();
+const { navigationLocked, locked, dialogs, invalidateWrites } =
+  useLedgerWorkspace();
 const list = reactive(useLedgerRead<Portfolio[]>());
 const selected = ref("");
 const mobilePortfolioStrip = ref<HTMLElement>();
@@ -37,16 +50,75 @@ const modal = ref<"" | "create" | "edit" | "delete">("");
 const actions = ref<HTMLDetailsElement>();
 let generation = 0;
 
+const PORTFOLIOS_CACHE_KEY = "list:portfolios";
+function validPortfolioList(items: Portfolio[]): boolean {
+  return (
+    !items.some((p) => !validPortfolio(p)) &&
+    new Set(items.map((p) => p.id)).size === items.length
+  );
+}
 async function load(preferred = selected.value) {
   const currentGeneration = ++generation;
   selected.value = preferred;
+  await hydrateLedgerPersist();
+  if (currentGeneration !== generation) return;
+  const cached = peekPersisted<Portfolio[]>(PORTFOLIOS_CACHE_KEY);
+  if (cached?.value && validPortfolioList(cached.value)) {
+    list.data = cached.value;
+    selected.value = cached.value.some((p) => p.id === preferred)
+      ? preferred
+      : (cached.value[0]?.id ?? "");
+  }
   await list.load(async (signal) => {
-    const items = await all<Portfolio>("/portfolios", signal);
+    const first = await requestConditional<Page<Portfolio>>(
+      `/portfolios${query({ limit: "100" })}`,
+      { signal, etag: cached?.etag || "" },
+    );
+    if (first.notModified && cached?.value) {
+      return cached.value;
+    }
+    if (first.notModified) throw new LedgerError("invalid_response");
+    const page = first.data;
     if (
-      items.some((p) => !validPortfolio(p)) ||
-      new Set(items.map((p) => p.id)).size !== items.length
+      !page ||
+      !Array.isArray(page.items) ||
+      page.items.length > 100 ||
+      (page.next_cursor !== undefined && typeof page.next_cursor !== "string")
     )
       throw new LedgerError("invalid_response");
+    const items = [...page.items];
+    let cursor = page.next_cursor ?? "";
+    const cursors = new Set<string>([""]);
+    while (cursor) {
+      if (signal.aborted) throw new LedgerError("request_canceled");
+      if (cursors.has(cursor) || cursors.size >= 100)
+        throw new Error(
+          "记录较多或分页发生变化，无法完整读取。请重新加载，不展示部分合计。",
+        );
+      cursors.add(cursor);
+      const next = await requestConditional<Page<Portfolio>>(
+        `/portfolios${query({ limit: "100", cursor })}`,
+        { signal },
+      );
+      if (next.notModified) throw new LedgerError("invalid_response");
+      const nextPage = next.data;
+      if (
+        !nextPage ||
+        !Array.isArray(nextPage.items) ||
+        nextPage.items.length > 100 ||
+        (nextPage.next_cursor !== undefined &&
+          typeof nextPage.next_cursor !== "string")
+      )
+        throw new LedgerError("invalid_response");
+      items.push(...nextPage.items);
+      cursor = nextPage.next_cursor ?? "";
+    }
+    if (!validPortfolioList(items)) throw new LedgerError("invalid_response");
+    putPersisted(
+      PORTFOLIOS_CACHE_KEY,
+      items,
+      !page.next_cursor ? first.etag : "",
+    );
     return items;
   });
   if (currentGeneration !== generation || !list.data || list.error) return;
@@ -147,6 +219,7 @@ onBeforeUnmount(() => {
 });
 function reload() {
   modal.value = "";
+  invalidateWrites();
   void load();
 }
 const memberName = (id: string) =>

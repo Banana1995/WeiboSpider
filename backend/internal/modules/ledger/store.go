@@ -31,6 +31,7 @@ const (
 type Store struct {
 	db               *database.DB
 	now              func() time.Time
+	cache            *ledgerReadCache
 	marketUpdates    chan struct{}        // serializes market-data writers, never ledger readers/writers
 	marketRetryAfter map[string]time.Time // guarded by marketUpdates
 }
@@ -39,7 +40,7 @@ func NewStore(db *database.DB, now func() time.Time) *Store {
 	if now == nil {
 		now = time.Now
 	}
-	return &Store{db: db, now: now, marketUpdates: make(chan struct{}, 1), marketRetryAfter: make(map[string]time.Time)}
+	return &Store{db: db, now: now, cache: newLedgerReadCache(), marketUpdates: make(chan struct{}, 1), marketRetryAfter: make(map[string]time.Time)}
 }
 
 func (s *Store) cutoff() (string, string, error) {

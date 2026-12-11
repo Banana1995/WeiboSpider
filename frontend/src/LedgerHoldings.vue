@@ -17,6 +17,7 @@ const emit = defineEmits<{
   create: [];
   instruments: [];
   changed: [];
+  ready: [id: string];
 }>();
 const { locked } = useLedgerWorkspace();
 const stockHoldings = ref<InstanceType<typeof StockHoldings>>();
@@ -46,6 +47,7 @@ defineExpose({ openTrade, refreshPrices });
           emit('changed');
           emit('instruments');
         "
+        @ready="emit('ready', $event)"
       />
     </template>
     <div v-else class="lp-empty">

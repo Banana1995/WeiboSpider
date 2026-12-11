@@ -1,10 +1,14 @@
-import { LedgerError } from "./ledger";
+import { LedgerError, type ConditionalResult } from "./ledger";
 import type { LedgerReadCache } from "./ledgerReadCache";
 import { useLedgerRead } from "./useLedgerRead";
 
 export interface CachedLedgerRequest<T> {
   key: string;
   read: (signal: AbortSignal) => Promise<T>;
+  readConditional?: (
+    signal: AbortSignal,
+    etag: string,
+  ) => Promise<ConditionalResult<T>>;
 }
 
 export function useLedgerCachedRead<T>(cache: LedgerReadCache) {
@@ -22,6 +26,14 @@ export function useLedgerCachedRead<T>(cache: LedgerReadCache) {
     }
     return state.load(async (signal) => {
       try {
+        if (request.readConditional) {
+          return await cache.fetchConditional(
+            request.key,
+            request.readConditional,
+            signal,
+            revalidate,
+          );
+        }
         return await cache.fetch(request.key, request.read, signal, revalidate);
       } catch (error) {
         // Fail closed on deletion, identity/validation errors and rejected reads.

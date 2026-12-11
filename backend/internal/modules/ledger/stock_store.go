@@ -1028,36 +1028,159 @@ type StockBook struct {
 	SyncMessage        string                `json:"sync_message"`
 }
 
+type StockItemQuote struct {
+	InstrumentID       string       `json:"instrument_id"`
+	Quantity           Quantity     `json:"quantity"`
+	Price              *Price       `json:"price"`
+	MarketValue        *Money       `json:"market_value"`
+	AccountMarketValue *Money       `json:"account_market_value"`
+	Weight             *string      `json:"weight"`
+	QuoteStatus        string       `json:"quote_status"`
+	Quote              *Quote       `json:"quote"`
+	FX                 *FXQuote     `json:"fx"`
+	Metrics            StockMetrics `json:"metrics"`
+}
+
+type StockBookQuotes struct {
+	AccountID        string                `json:"account_id"`
+	Currency         Currency              `json:"currency"`
+	Version          string                `json:"version"`
+	AsOf             string                `json:"as_of"`
+	Cash             Money                 `json:"cash"`
+	CashDate         string                `json:"cash_date"`
+	PositionsValue   *Money                `json:"positions_value"`
+	TotalAssets      *Money                `json:"total_assets"`
+	Complete         bool                  `json:"complete"`
+	Items            []StockItemQuote      `json:"items"`
+	ChannelSummaries []StockChannelSummary `json:"channel_summaries,omitempty"`
+	SyncCheckedAt    string                `json:"sync_checked_at"`
+	SyncMessage      string                `json:"sync_message"`
+}
+
 func (h Handler) stockBookView(ctx context.Context, id string) (StockBook, error) {
 	return h.pricedStockBook(ctx, id, false)
 }
 
+func (h Handler) pricedStockBookQuotes(ctx context.Context, id string) (StockBookQuotes, error) {
+	book, err := h.pricedStockBook(ctx, id, false)
+	if err != nil {
+		return StockBookQuotes{}, err
+	}
+	items := make([]StockItemQuote, 0, len(book.Items))
+	for _, row := range book.Items {
+		items = append(items, StockItemQuote{
+			InstrumentID:       row.Instrument.ID,
+			Quantity:           row.Quantity,
+			Price:              row.Price,
+			MarketValue:        row.MarketValue,
+			AccountMarketValue: row.AccountMarketValue,
+			Weight:             row.Weight,
+			QuoteStatus:        row.QuoteStatus,
+			Quote:              row.Quote,
+			FX:                 row.FX,
+			Metrics:            row.Metrics,
+		})
+	}
+	return StockBookQuotes{
+		AccountID:        book.AccountID,
+		Currency:         book.Currency,
+		Version:          book.Version,
+		AsOf:             book.AsOf,
+		Cash:             book.Cash,
+		CashDate:         book.CashDate,
+		PositionsValue:   book.PositionsValue,
+		TotalAssets:      book.TotalAssets,
+		Complete:         book.Complete,
+		Items:            items,
+		ChannelSummaries: book.ChannelSummaries,
+		SyncCheckedAt:    book.SyncCheckedAt,
+		SyncMessage:      book.SyncMessage,
+	}, nil
+}
+
+func (s *Store) stockBookBase(ctx context.Context, id, today string) (cachedStockBase, error) {
+	return s.cachedStockBookBase(ctx, id, today, func(fctx context.Context) (cachedStockBase, error) {
+		var base cachedStockBase
+		base.closed = []ClosedItem{}
+		err := s.db.WithReadTx(fctx, func(tx *sql.Tx) error {
+			var err error
+			base.state, err = readStockState(fctx, tx, id)
+			if err != nil {
+				return err
+			}
+			err = tx.QueryRowContext(fctx, `SELECT checked_at,message FROM stock_dividend_status WHERE account_id=?`, id).Scan(&base.syncCheckedAt, &base.syncMessage)
+			if errors.Is(err, sql.ErrNoRows) {
+				return nil
+			}
+			return err
+		})
+		if err != nil {
+			return base, err
+		}
+		positions, err := replayStocks(base.state.journal, base.state.entries, today)
+		if err != nil {
+			return base, err
+		}
+		base.positions = positions
+		for _, e := range base.state.entries {
+			if e.Voided || e.Kind != "closed" || e.Closed == nil {
+				continue
+			}
+			i, ok := base.state.instruments[e.InstrumentID]
+			if !ok {
+				continue
+			}
+			base.closed = append(base.closed, ClosedItem{instrumentJSON{i.ID, i.Market, i.Code, i.Name, i.Currency}, e})
+		}
+		auto, err := derivedClosedRounds(base.state.journal, base.state.entries, today, base.state.instruments)
+		if err != nil {
+			return base, err
+		}
+		for _, item := range auto {
+			if slices.ContainsFunc(base.closed, func(c ClosedItem) bool {
+				return c.Instrument.ID == item.Instrument.ID && c.Closed.ClosedOn == item.Closed.ClosedOn
+			}) {
+				continue
+			}
+			base.closed = append(base.closed, item)
+		}
+		slices.SortFunc(base.closed, func(a, b ClosedItem) int {
+			if a.Closed.ClosedOn != b.Closed.ClosedOn {
+				return strings.Compare(b.Closed.ClosedOn, a.Closed.ClosedOn)
+			}
+			return int(b.Sequence - a.Sequence)
+		})
+		base.ids = make([]string, 0, len(positions))
+		for iid := range positions {
+			base.ids = append(base.ids, iid)
+		}
+		slices.Sort(base.ids)
+		base.instruments = make([]Instrument, 0, len(base.ids))
+		for _, iid := range base.ids {
+			i := base.state.instruments[iid]
+			base.instruments = append(base.instruments, i)
+			if positions[iid].quantity > 0 {
+				base.held = append(base.held, i)
+			}
+		}
+		return base, nil
+	})
+}
+
 func (h Handler) pricedStockBook(ctx context.Context, id string, refresh bool) (StockBook, error) {
 	out := StockBook{AccountID: id, Items: []StockItem{}, Entries: []StockEntry{}, Closed: []ClosedItem{}}
-	var st stockState
-	var err error
-	err = h.Store.db.WithTx(ctx, func(tx *sql.Tx) error {
-		st, err = readStockState(ctx, tx, id)
-		if err != nil {
-			return err
-		}
-		err = tx.QueryRowContext(ctx, `SELECT checked_at,message FROM stock_dividend_status WHERE account_id=?`, id).Scan(&out.SyncCheckedAt, &out.SyncMessage)
-		if errors.Is(err, sql.ErrNoRows) {
-			return nil
-		}
-		return err
-	})
-	if err != nil {
-		return out, err
-	}
 	today, _, err := h.Store.cutoff()
 	if err != nil {
 		return out, err
 	}
-	positions, err := replayStocks(st.journal, st.entries, today)
+	base, err := h.Store.stockBookBase(ctx, id, today)
 	if err != nil {
 		return out, err
 	}
+	st := base.state
+	positions := base.positions
+	out.SyncCheckedAt = base.syncCheckedAt
+	out.SyncMessage = base.syncMessage
 	out.Currency = st.account.Currency
 	if st.journal.Cash != nil {
 		out.SettlementCurrency = st.journal.Cash.Currency
@@ -1065,34 +1188,7 @@ func (h Handler) pricedStockBook(ctx context.Context, id string, refresh bool) (
 	out.Version = st.version()
 	out.AsOf = today
 	out.Entries = st.entries
-	for _, e := range st.entries {
-		if e.Voided || e.Kind != "closed" || e.Closed == nil {
-			continue
-		}
-		i, ok := st.instruments[e.InstrumentID]
-		if !ok {
-			continue
-		}
-		out.Closed = append(out.Closed, ClosedItem{instrumentJSON{i.ID, i.Market, i.Code, i.Name, i.Currency}, e})
-	}
-	auto, err := derivedClosedRounds(st.journal, st.entries, today, st.instruments)
-	if err != nil {
-		return out, err
-	}
-	for _, item := range auto {
-		if slices.ContainsFunc(out.Closed, func(c ClosedItem) bool {
-			return c.Instrument.ID == item.Instrument.ID && c.Closed.ClosedOn == item.Closed.ClosedOn
-		}) {
-			continue
-		}
-		out.Closed = append(out.Closed, item)
-	}
-	slices.SortFunc(out.Closed, func(a, b ClosedItem) int {
-		if a.Closed.ClosedOn != b.Closed.ClosedOn {
-			return strings.Compare(b.Closed.ClosedOn, a.Closed.ClosedOn)
-		}
-		return int(b.Sequence - a.Sequence)
-	})
+	out.Closed = base.closed
 	if st.current.Snapshot != nil {
 		out.Cash = st.current.Snapshot.Cash
 		out.CashBalances = st.current.Snapshot.CashBalances
@@ -1102,22 +1198,14 @@ func (h Handler) pricedStockBook(ctx context.Context, id string, refresh bool) (
 	} else if len(st.journal.CashBalances) > 0 {
 		out.CashDate = st.journal.earliestCash().Date
 	}
-	ids := []string{}
-	for id := range positions {
-		ids = append(ids, id)
+	ids := base.ids
+	view := HoldingsView{Configured: true, Currency: out.Currency, AsOf: today, Cash: &out.Cash, CashBalances: out.CashBalances, Items: make([]HoldingItem, 0, len(ids))}
+	for _, iid := range ids {
+		i := st.instruments[iid]
+		view.Items = append(view.Items, HoldingItem{Instrument: instrumentJSON{i.ID, i.Market, i.Code, i.Name, i.Currency}, Quantity: positions[iid].quantity})
 	}
-	slices.Sort(ids)
-	view := HoldingsView{Configured: true, Currency: out.Currency, AsOf: today, Cash: &out.Cash, CashBalances: out.CashBalances, Items: []HoldingItem{}}
-	instruments := []Instrument{}
-	var held []Instrument
-	for _, id := range ids {
-		i := st.instruments[id]
-		view.Items = append(view.Items, HoldingItem{Instrument: instrumentJSON{i.ID, i.Market, i.Code, i.Name, i.Currency}, Quantity: positions[id].quantity})
-		instruments = append(instruments, i)
-		if positions[id].quantity > 0 {
-			held = append(held, i)
-		}
-	}
+	instruments := base.instruments
+	held := base.held
 	var quotes savedStockQuotes
 	var rates savedStockFX
 	if refresh {

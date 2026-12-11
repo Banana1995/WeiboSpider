@@ -359,97 +359,99 @@ type EffectiveSummary struct {
 }
 
 func (s *Store) EffectiveSummary(ctx context.Context, id string) (EffectiveSummary, error) {
-	var summary EffectiveSummary
 	today, _, err := s.cutoff()
 	if err != nil {
-		return summary, err
+		return EffectiveSummary{}, err
 	}
-	flows := map[string]*big.Int{}
-	incoming, outgoing := new(big.Int), new(big.Int)
-	err = s.db.WithTx(ctx, func(tx *sql.Tx) error {
-		info, err := scanAccountInfo(ctx, tx.QueryRowContext(ctx, accountInfoSelect+` WHERE id=?`, id))
-		if err != nil {
-			return err
-		}
-		rows, err := tx.QueryContext(ctx, accountRecordSelect+` WHERE account_id=? ORDER BY business_date DESC,CAST(stable_sequence AS INTEGER) DESC`, id)
-		if err != nil {
-			return err
-		}
-		defer rows.Close()
-		for rows.Next() {
-			r, err := scanAccountRecord(rows)
+	return s.cachedEffectiveSummary(ctx, id, today, func(fctx context.Context) (EffectiveSummary, error) {
+		var summary EffectiveSummary
+		flows := map[string]*big.Int{}
+		incoming, outgoing := new(big.Int), new(big.Int)
+		err := s.db.WithReadTx(fctx, func(tx *sql.Tx) error {
+			info, err := scanAccountInfo(fctx, tx.QueryRowContext(fctx, accountInfoSelect+` WHERE id=?`, id))
 			if err != nil {
 				return err
 			}
-			if r.Voided {
-				summary.VoidedCount++
-				continue
-			}
-			r, err = reportingRecord(ctx, tx, r, info.Currency)
+			rows, err := tx.QueryContext(fctx, accountRecordSelect+` WHERE account_id=? ORDER BY business_date DESC,CAST(stable_sequence AS INTEGER) DESC`, id)
 			if err != nil {
 				return err
 			}
-			r.AccountEntry = r.baseEntry()
-			summary.RowCount++
-			date := r.Date
-			if summary.To == nil {
-				summary.To = &date
-			}
-			summary.From = &date
-			switch r.Kind {
-			case "asset":
-				summary.AssetCount++
-			case "cash_flow":
-				summary.FlowCount++
-			case "log":
-				summary.LogCount++
-			}
-			if r.Flow != nil {
-				n := big.NewInt(int64(*r.Flow))
-				if r.Date <= today {
-					if flows[r.Date] == nil {
-						flows[r.Date] = new(big.Int)
+			defer rows.Close()
+			for rows.Next() {
+				r, err := scanAccountRecord(rows)
+				if err != nil {
+					return err
+				}
+				if r.Voided {
+					summary.VoidedCount++
+					continue
+				}
+				r, err = reportingRecord(fctx, tx, r, info.Currency)
+				if err != nil {
+					return err
+				}
+				r.AccountEntry = r.baseEntry()
+				summary.RowCount++
+				date := r.Date
+				if summary.To == nil {
+					summary.To = &date
+				}
+				summary.From = &date
+				switch r.Kind {
+				case "asset":
+					summary.AssetCount++
+				case "cash_flow":
+					summary.FlowCount++
+				case "log":
+					summary.LogCount++
+				}
+				if r.Flow != nil {
+					n := big.NewInt(int64(*r.Flow))
+					if r.Date <= today {
+						if flows[r.Date] == nil {
+							flows[r.Date] = new(big.Int)
+						}
+						flows[r.Date].Add(flows[r.Date], n)
 					}
-					flows[r.Date].Add(flows[r.Date], n)
+					if n.Sign() >= 0 {
+						incoming.Add(incoming, n)
+					} else {
+						outgoing.Sub(outgoing, n)
+					}
 				}
-				if n.Sign() >= 0 {
-					incoming.Add(incoming, n)
-				} else {
-					outgoing.Sub(outgoing, n)
+				if r.Date <= today && r.TotalAssets != nil && (r.CarriedFrom == nil || r.ManualAssertion) && (summary.LatestAssetDate == nil || *summary.LatestAssetDate == r.Date) {
+					summary.LatestAssetDate = &date
+					summary.LatestAssetCount++
+					if summary.LatestAssetCount == 1 {
+						summary.LatestAssets = r.TotalAssets
+					}
 				}
 			}
-			if r.Date <= today && r.TotalAssets != nil && (r.CarriedFrom == nil || r.ManualAssertion) && (summary.LatestAssetDate == nil || *summary.LatestAssetDate == r.Date) {
-				summary.LatestAssetDate = &date
-				summary.LatestAssetCount++
-				if summary.LatestAssetCount == 1 {
-					summary.LatestAssets = r.TotalAssets
+			return rows.Err()
+		})
+		if err == nil && summary.LatestAssets != nil {
+			assets := big.NewInt(int64(*summary.LatestAssets))
+			for date, net := range flows {
+				if date > *summary.LatestAssetDate {
+					assets.Add(assets, net)
 				}
 			}
+			var projected Money
+			raw, _ := json.Marshal(centsString(assets))
+			if e := json.Unmarshal(raw, &projected); e != nil {
+				return summary, e
+			}
+			summary.LatestAssets = &projected
 		}
-		return rows.Err()
+		format := func(n *big.Int) string {
+			whole, rem := new(big.Int), new(big.Int)
+			whole.QuoRem(n, big.NewInt(100), rem)
+			return whole.String() + "." + fmtTwo(rem.Int64())
+		}
+		summary.TotalIn = format(incoming)
+		summary.TotalOut = format(outgoing)
+		return summary, err
 	})
-	if err == nil && summary.LatestAssets != nil {
-		assets := big.NewInt(int64(*summary.LatestAssets))
-		for date, net := range flows {
-			if date > *summary.LatestAssetDate {
-				assets.Add(assets, net)
-			}
-		}
-		var projected Money
-		raw, _ := json.Marshal(centsString(assets))
-		if e := json.Unmarshal(raw, &projected); e != nil {
-			return summary, e
-		}
-		summary.LatestAssets = &projected
-	}
-	format := func(n *big.Int) string {
-		whole, rem := new(big.Int), new(big.Int)
-		whole.QuoRem(n, big.NewInt(100), rem)
-		return whole.String() + "." + fmtTwo(rem.Int64())
-	}
-	summary.TotalIn = format(incoming)
-	summary.TotalOut = format(outgoing)
-	return summary, err
 }
 func fmtTwo(n int64) string {
 	if n < 10 {

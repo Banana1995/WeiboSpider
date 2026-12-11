@@ -15,23 +15,30 @@ import (
 // Frozen Go-writer JSON must have its exact shape: no missing/unknown fields,
 // alternate numeric representations or identity substitutions.
 func decodeReceipt[T any](payload string, out *T) error {
-	shape := json.NewDecoder(bytes.NewReader([]byte(payload)))
-	shape.UseNumber()
-	if uniqueJSON(shape, 0, true) != nil {
-		return ErrCorrupt
-	}
-	if json.Unmarshal([]byte(payload), out) != nil {
+	raw := []byte(payload)
+	if json.Unmarshal(raw, out) != nil {
 		return ErrCorrupt
 	}
 	encoded, err := json.Marshal(out)
 	if err != nil {
 		return ErrCorrupt
 	}
+	// Fast path: Go's canonical encoding contains no duplicate keys, no unknown
+	// fields, and canonical formatting. Byte-for-byte equality proves integrity
+	// without re-decoding into generic maps or running reflect.DeepEqual.
+	if bytes.Equal(bytes.TrimSpace(raw), encoded) {
+		return nil
+	}
+	shape := json.NewDecoder(bytes.NewReader(raw))
+	shape.UseNumber()
+	if uniqueJSON(shape, 0, true) != nil {
+		return ErrCorrupt
+	}
 	// SQLite's JSON writer and Go's writer escape HTML differently. Compare
 	// exact JSON shapes/values with json.Number, never float64, without rewriting
 	// either frozen byte string. Missing and unknown fields remain distinguishable.
 	var original, canonical any
-	a := json.NewDecoder(bytes.NewReader([]byte(payload)))
+	a := json.NewDecoder(bytes.NewReader(raw))
 	a.UseNumber()
 	b := json.NewDecoder(bytes.NewReader(encoded))
 	b.UseNumber()

@@ -6,7 +6,19 @@ export interface SiteUser {
 }
 export const siteUser = shallowRef<SiteUser>();
 export const sessionSignal = "site.session.changed";
+const sessionListeners = new Set<() => void>();
+export function onSessionChange(listener: () => void) {
+  sessionListeners.add(listener);
+  return () => sessionListeners.delete(listener);
+}
 export function notifySessionChange() {
+  for (const listener of sessionListeners) {
+    try {
+      listener();
+    } catch {
+      /* Ignore listener errors. */
+    }
+  }
   try {
     localStorage.setItem(sessionSignal, crypto.randomUUID());
   } catch {

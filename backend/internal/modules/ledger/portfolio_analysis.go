@@ -233,49 +233,76 @@ func (s *Store) PortfolioAnalysis(ctx context.Context, id, from, to string, prov
 	if !validID(id) || !validDate(to) || to > today || from != "" && (!validDate(from) || from > to || from == "0001-01-01") {
 		return out, ErrQuery
 	}
-	var members []portfolioMember
-	latest := ""
-	err = s.db.WithTx(ctx, func(tx *sql.Tx) error {
-		p, err := scanPortfolio(tx.QueryRowContext(ctx, portfolioSelect+` WHERE id=?`, id))
-		if err != nil {
-			return err
-		}
-		out.Portfolio = p
-		count := 0
-		for _, accountID := range p.AccountIDs {
-			info, err := scanAccountInfo(ctx, tx.QueryRowContext(ctx, accountInfoSelect+` WHERE id=?`, accountID))
-			if errors.Is(err, ErrNotFound) {
-				return ErrPortfolioMember
-			}
+	snap, err := s.cachedPortfolioSnapshot(ctx, id, to, today, func(fctx context.Context) (cachedPortfolioSnapshot, error) {
+		var result cachedPortfolioSnapshot
+		verBefore, verErr := s.db.ChangeVersion(fctx)
+		err := s.db.WithReadTx(fctx, func(tx *sql.Tx) error {
+			p, err := scanPortfolio(tx.QueryRowContext(fctx, portfolioSelect+` WHERE id=?`, id))
 			if err != nil {
 				return err
 			}
-			b, err := s.analysisBasis(ctx, tx, accountID, "", today, 0)
-			if err != nil {
-				return err
-			}
-			count += len(b.Points)
-			if count > 10000 {
-				return ErrQuery
-			}
-			// Determine the actual overall endpoint before clipping a historical
-			// query. A custom Dec 31 and its annual row must use the same carry.
-			cut := len(b.Points)
-			for i, point := range b.Points {
-				if point.Selected && (point.Assets != nil || point.Flow != nil) && point.Date > latest {
-					latest = point.Date
+			result.portfolio = p
+			count := 0
+			for _, accountID := range p.AccountIDs {
+				info, err := scanAccountInfo(fctx, tx.QueryRowContext(fctx, accountInfoSelect+` WHERE id=?`, accountID))
+				if errors.Is(err, ErrNotFound) {
+					return ErrPortfolioMember
 				}
-				if point.Date > to && i < cut {
-					cut = i
+				if err != nil {
+					return err
 				}
+				var b AnalysisBasis
+				var hit bool
+				if verErr == nil && s.cache != nil {
+					if verNow, e := s.db.ChangeVersion(fctx); e == nil && verNow == verBefore {
+						s.cache.mu.Lock()
+						if s.cache.valid && s.cache.version == verBefore {
+							if cached, ok := s.cache.basis[accountID+"||"+today+"|0"]; ok {
+								b = cached
+								hit = true
+							}
+						}
+						s.cache.mu.Unlock()
+					}
+				}
+				if !hit {
+					b, err = s.analysisBasis(fctx, tx, accountID, "", today, 0)
+					if err != nil {
+						return err
+					}
+				}
+				count += len(b.Points)
+				if count > 10000 {
+					return ErrQuery
+				}
+				// Determine the actual overall endpoint before clipping a historical
+				// query. A custom Dec 31 and its annual row must use the same carry.
+				cut := len(b.Points)
+				for i, point := range b.Points {
+					if point.Selected && (point.Assets != nil || point.Flow != nil) && point.Date > result.latest {
+						result.latest = point.Date
+					}
+					if point.Date > to && i < cut {
+						cut = i
+					}
+				}
+				b.Points = b.Points[:cut]
+				result.members = append(result.members, portfolioMember{info: info, basis: b})
 			}
-			b.Points = b.Points[:cut]
-			members = append(members, portfolioMember{info: info, basis: b})
-		}
-		return nil
+			return nil
+		})
+		return result, err
 	})
 	if err != nil {
 		return out, err
+	}
+	out.Portfolio = snap.portfolio
+	latest := snap.latest
+	members := make([]portfolioMember, len(snap.members))
+	for i, m := range snap.members {
+		m.basis.Points = slices.Clone(m.basis.Points)
+		m.days = nil
+		members[i] = m
 	}
 	// Fetch only after releasing the SQLite snapshot. One rate per currency is
 	// used for the entire history; this is a display conversion, not FX returns.

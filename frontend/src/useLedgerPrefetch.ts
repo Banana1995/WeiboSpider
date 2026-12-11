@@ -10,6 +10,7 @@ export function useLedgerPrefetch(
     ready: string;
     paused: boolean;
     epoch: number;
+    holdingsOnly?: boolean;
   },
   accounts: LedgerReadCache,
   benchmarks: LedgerReadCache,
@@ -36,12 +37,22 @@ export function useLedgerPrefetch(
       for (const account of candidates) {
         if (controller.signal.aborted || document.hidden) break;
         try {
-          await prefetchAccount(
-            account,
-            accounts,
-            benchmarks,
-            controller.signal,
-          );
+          if (current.holdingsOnly) {
+            await prefetchAccount(
+              account,
+              accounts,
+              benchmarks,
+              controller.signal,
+              { holdingsOnly: true },
+            );
+          } else {
+            await prefetchAccount(
+              account,
+              accounts,
+              benchmarks,
+              controller.signal,
+            );
+          }
         } catch {
           // Never spin/retry or surface speculative errors in the active view.
           if (controller.signal.aborted) break;

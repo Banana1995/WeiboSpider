@@ -366,6 +366,85 @@ export function validateStockBook(
   }
   return b;
 }
+export interface StockItemQuote {
+  instrument_id: string;
+  quantity: string;
+  price: string | null;
+  market_value: string | null;
+  account_market_value: string | null;
+  weight: string | null;
+  quote_status: "current" | "prior_date" | "unavailable" | "closed";
+  quote: StockQuote | null;
+  fx: FXQuote | null;
+  metrics: StockMetrics;
+}
+export interface StockBookQuotes {
+  account_id: string;
+  currency: Currency;
+  version: string;
+  as_of: string;
+  cash: string;
+  cash_date: string;
+  positions_value: string | null;
+  total_assets: string | null;
+  complete: boolean;
+  items: StockItemQuote[];
+  channel_summaries?: StockChannelSummary[];
+  sync_checked_at: string;
+  sync_message: string;
+}
+export function applyStockBookQuotes(
+  book: StockBook,
+  quotes: StockBookQuotes,
+  account: Pick<Account, "id" | "currency">,
+): StockBook | null {
+  if (
+    !quotes ||
+    quotes.account_id !== book.account_id ||
+    quotes.currency !== book.currency ||
+    quotes.version !== book.version ||
+    quotes.as_of !== book.as_of ||
+    quotes.cash !== book.cash ||
+    quotes.cash_date !== book.cash_date ||
+    !Array.isArray(quotes.items) ||
+    quotes.items.length !== book.items.length
+  ) {
+    return null;
+  }
+  const byID = new Map<string, StockItemQuote>();
+  for (const row of quotes.items) {
+    if (!row || !opaqueID(row.instrument_id) || byID.has(row.instrument_id))
+      return null;
+    byID.set(row.instrument_id, row);
+  }
+  const nextItems: StockItem[] = [];
+  for (const item of book.items) {
+    const q = byID.get(item.instrument.id);
+    if (!q || q.quantity !== item.quantity) return null;
+    nextItems.push({
+      ...item,
+      price: q.price,
+      market_value: q.market_value,
+      account_market_value: q.account_market_value,
+      weight: q.weight,
+      quote_status: q.quote_status,
+      quote: q.quote,
+      fx: q.fx,
+      metrics: q.metrics,
+    });
+  }
+  const merged: StockBook = {
+    ...book,
+    positions_value: quotes.positions_value,
+    total_assets: quotes.total_assets,
+    complete: quotes.complete,
+    items: nextItems,
+    channel_summaries: quotes.channel_summaries,
+    sync_checked_at: quotes.sync_checked_at,
+    sync_message: quotes.sync_message,
+  };
+  return validateStockBook(merged, account);
+}
 export const stockTone = (value: string | null) =>
   value == null || !/[1-9]/.test(value)
     ? ""

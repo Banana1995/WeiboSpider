@@ -181,12 +181,14 @@ export function query(values: Record<string, string>) {
     if (value) params.set(key, value);
   return params.size ? `?${params}` : "";
 }
+const decimalPatterns = new Map<number, RegExp>();
 export function decimal(value: string, digits: number): boolean {
-  if (
-    value.length > 32 ||
-    !new RegExp(`^-?\\d+(?:\\.\\d{1,${digits}})?$`).test(value)
-  )
-    return false;
+  let pattern = decimalPatterns.get(digits);
+  if (!pattern) {
+    pattern = new RegExp(`^-?\\d+(?:\\.\\d{1,${digits}})?$`);
+    decimalPatterns.set(digits, pattern);
+  }
+  if (value.length > 32 || !pattern.test(value)) return false;
   const [whole, fraction = ""] = value.replace("-", "").split(".");
   const scaled = BigInt(whole! + fraction.padEnd(digits, "0"));
   return (
@@ -194,22 +196,35 @@ export function decimal(value: string, digits: number): boolean {
     (value.startsWith("-") ? 9223372036854775808n : 9223372036854775807n)
   );
 }
-export async function request<T>(
+export type ConditionalResult<T> =
+  | { notModified: true; etag: string }
+  | { notModified: false; data: T; etag: string };
+
+export async function requestConditional<T>(
   path: string,
-  options: RequestInit = {},
+  options: RequestInit & { etag?: string } = {},
   timeout = 15000,
-): Promise<T> {
+): Promise<ConditionalResult<T>> {
   const controller = new AbortController();
   const abort = () => controller.abort();
   options.signal?.addEventListener("abort", abort, { once: true });
   if (options.signal?.aborted) abort();
   const timer = setTimeout(abort, timeout);
+  const { etag, headers: rawHeaders, ...rest } = options;
+  const headers = new Headers(rawHeaders);
+  if (etag) headers.set("If-None-Match", etag);
   try {
     const response = await fetch(`/api/platform/ledger${path}`, {
-      ...options,
+      ...rest,
+      headers,
       cache: "no-store",
       signal: controller.signal,
     });
+    const nextEtag = response.headers.get("ETag") ?? "";
+    if (response.status === 304) {
+      if (controller.signal.aborted) throw new LedgerError("request_timeout");
+      return { notModified: true, etag: nextEtag || etag || "" };
+    }
     const data = await response.json();
     if (!response.ok)
       throw new LedgerError(
@@ -220,7 +235,7 @@ export async function request<T>(
         data.column,
       );
     if (controller.signal.aborted) throw new LedgerError("request_timeout");
-    return data as T;
+    return { notModified: false, data: data as T, etag: nextEtag };
   } catch (e) {
     if (e instanceof LedgerError) throw e;
     throw new LedgerError(
@@ -230,6 +245,16 @@ export async function request<T>(
     clearTimeout(timer);
     options.signal?.removeEventListener("abort", abort);
   }
+}
+
+export async function request<T>(
+  path: string,
+  options: RequestInit = {},
+  timeout = 15000,
+): Promise<T> {
+  const result = await requestConditional<T>(path, options, timeout);
+  if (result.notModified) throw new LedgerError("invalid_response");
+  return result.data;
 }
 export async function all<T>(path: string, signal: AbortSignal): Promise<T[]> {
   const items: T[] = [];

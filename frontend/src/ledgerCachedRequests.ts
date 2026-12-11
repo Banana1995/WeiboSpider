@@ -1,4 +1,10 @@
-import { LedgerError, query, request, type Account } from "./ledger";
+import {
+  LedgerError,
+  query,
+  request,
+  requestConditional,
+  type Account,
+} from "./ledger";
 import type { EffectiveSummary } from "./accountRecords";
 import {
   todayShanghai,
@@ -17,6 +23,7 @@ import {
   type Benchmark,
   type BenchmarkCode,
 } from "./ledgerBenchmark";
+import { validateStockBook, type StockBook } from "./stockBook";
 import { LedgerReadCache } from "./ledgerReadCache";
 import type { CachedLedgerRequest } from "./useLedgerCachedRead";
 
@@ -24,12 +31,36 @@ type AccountIdentity = Pick<Account, "id" | "currency">;
 
 export const defaultBenchmarks: BenchmarkCode[] = ["H00300", "usINX"];
 
+export function stockBookCacheKey(a: AccountIdentity): string {
+  return `stock-book|${a.id}|${a.currency}`;
+}
+
+export function stockBookRequest(
+  a: AccountIdentity,
+): CachedLedgerRequest<StockBook> {
+  const path = `/accounts/${encodeURIComponent(a.id)}/stock-book`;
+  return {
+    key: stockBookCacheKey(a),
+    read: async (signal) =>
+      validateStockBook(await request<StockBook>(path, { signal }), a),
+    readConditional: async (signal, etag) => {
+      const res = await requestConditional<StockBook>(path, { signal, etag });
+      if (res.notModified) return res;
+      return {
+        notModified: false,
+        data: validateStockBook(res.data, a),
+        etag: res.etag,
+      };
+    },
+  };
+}
+
 export function accountBasisRequest(
   a: AccountIdentity,
   from: string,
   to: string,
 ): CachedLedgerRequest<AnalysisBasis> {
-  const path = `/accounts/${encodeURIComponent(a.id)}/analysis-basis${query({ from, to })}`;
+  const path = `/accounts/${encodeURIComponent(a.id)}/analysis-basis${query({ from, to, include_changes: "0" })}`;
   return {
     key: `${a.currency}|${path}`,
     read: async (signal) =>
@@ -39,6 +70,18 @@ export function accountBasisRequest(
         from,
         to,
       ),
+    readConditional: async (signal, etag) => {
+      const res = await requestConditional<AnalysisBasis>(path, {
+        signal,
+        etag,
+      });
+      if (res.notModified) return res;
+      return {
+        notModified: false,
+        data: validateBasis(res.data, a, from, to),
+        etag: res.etag,
+      };
+    },
   };
 }
 
@@ -53,6 +96,15 @@ export function accountSummaryRequest(
       if (!validSummary(data)) throw new LedgerError("invalid_response");
       return data;
     },
+    readConditional: async (signal, etag) => {
+      const res = await requestConditional<EffectiveSummary>(path, {
+        signal,
+        etag,
+      });
+      if (res.notModified) return res;
+      if (!validSummary(res.data)) throw new LedgerError("invalid_response");
+      return { notModified: false, data: res.data, etag: res.etag };
+    },
   };
 }
 
@@ -61,19 +113,29 @@ export function annualReturnsRequest(
   code: BenchmarkCode,
 ): CachedLedgerRequest<AnnualReturns> {
   const path = `/accounts/${encodeURIComponent(a.id)}/annual-returns${query({ benchmark: code })}`;
+  const validate = (raw: AnnualReturns) => {
+    try {
+      return validateAnnualReturns(raw, a, code);
+    } catch (error) {
+      if (error instanceof LedgerError) throw error;
+      throw new LedgerError("invalid_response");
+    }
+  };
   return {
     key: `${todayShanghai()}|${a.currency}|${path}`,
-    read: async (signal) => {
-      try {
-        return validateAnnualReturns(
-          await request<AnnualReturns>(path, { signal }),
-          a,
-          code,
-        );
-      } catch (error) {
-        if (error instanceof LedgerError) throw error;
-        throw new LedgerError("invalid_response");
-      }
+    read: async (signal) =>
+      validate(await request<AnnualReturns>(path, { signal })),
+    readConditional: async (signal, etag) => {
+      const res = await requestConditional<AnnualReturns>(path, {
+        signal,
+        etag,
+      });
+      if (res.notModified) return res;
+      return {
+        notModified: false,
+        data: validate(res.data),
+        etag: res.etag,
+      };
     },
   };
 }
@@ -143,19 +205,20 @@ export async function readBenchmark(
       }
     }
   }
-  const value = await cache.fetch(
+  const value = await cache.fetchConditional(
     benchmarkKey(code, first, last),
-    async (sharedSignal) => {
-      const data = await request<unknown>(
+    async (sharedSignal, etag) => {
+      const res = await requestConditional<unknown>(
         `/benchmark${query({ code, from: first, to: last })}`,
-        { signal: sharedSignal },
+        { signal: sharedSignal, etag },
       );
+      if (res.notModified) return res;
       if (
-        !validBenchmark(data, code, first, last) ||
-        data.items.some((item) => item.date < first || item.date > last)
+        !validBenchmark(res.data, code, first, last) ||
+        res.data.items.some((item) => item.date < first || item.date > last)
       )
         throw new LedgerError("invalid_response");
-      return data;
+      return { notModified: false, data: res.data, etag: res.etag };
     },
     signal,
     force,
@@ -170,18 +233,37 @@ export async function prefetchAccount(
   accounts: LedgerReadCache,
   benchmarks: LedgerReadCache,
   signal: AbortSignal,
+  options?: { holdingsOnly?: boolean },
 ) {
+  const stock = stockBookRequest(account);
+  await accounts.fetchConditional(
+    stock.key,
+    stock.readConditional!,
+    signal,
+    false,
+  );
+  if (options?.holdingsOnly || signal.aborted) return;
   const basisRequest = accountBasisRequest(account, "", todayShanghai());
-  const basis = await accounts.fetch(
+  const basis = await accounts.fetchConditional(
     basisRequest.key,
-    basisRequest.read,
+    basisRequest.readConditional!,
     signal,
     false,
   );
   const summary = accountSummaryRequest(account);
-  await accounts.fetch(summary.key, summary.read, signal, false);
+  await accounts.fetchConditional(
+    summary.key,
+    summary.readConditional!,
+    signal,
+    false,
+  );
   const annual = annualReturnsRequest(account, "H00300");
-  await accounts.fetch(annual.key, annual.read, signal, false);
+  await accounts.fetchConditional(
+    annual.key,
+    annual.readConditional!,
+    signal,
+    false,
+  );
   const { effective_from: from, effective_to: to } = basis.returns;
   if (!from || !to || signal.aborted) return;
   for (const code of defaultBenchmarks) {

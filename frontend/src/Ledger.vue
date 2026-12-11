@@ -25,9 +25,17 @@ import {
   all,
   errorText,
   LedgerError,
+  query,
+  requestConditional,
   type Account,
   type Instrument,
+  type Page,
 } from "./ledger";
+import {
+  hydrateLedgerPersist,
+  peekPersisted,
+  putPersisted,
+} from "./ledgerPersistCache";
 import { opaqueID, validDay, versionString } from "./ledgerView";
 import {
   createLedgerWorkspace,
@@ -63,6 +71,8 @@ let tabDrag: {
 } | null = null;
 const workspaceView = ref<"accounts" | "portfolios">("accounts");
 const portfoliosOpened = ref(false);
+const returnsOpened = ref(!appMode);
+const recordsOpened = ref(!appMode);
 const returnPortfolio = ref("");
 const account = computed(() =>
   accounts.data?.find((a) => a.id === selected.value),
@@ -107,8 +117,10 @@ useLedgerPrefetch(
     paused:
       navigationLocked.value ||
       manage.value ||
-      workspaceView.value !== "accounts",
+      workspaceView.value !== "accounts" ||
+      (appMode && appTab.value === "portfolios"),
     epoch: workspace.cacheEpoch.value,
+    holdingsOnly: appMode && !returnsOpened.value,
   }),
   workspace.accountCache,
   workspace.benchmarkCache,
@@ -128,26 +140,85 @@ watch(notice, (value) => {
     : undefined;
 });
 let accountRequest = 0;
+const ACCOUNTS_CACHE_KEY = "list:accounts";
+function validAccountsList(items: Account[]): boolean {
+  return (
+    !items.some(
+      (a) =>
+        !a ||
+        !opaqueID(a.id) ||
+        typeof a.name !== "string" ||
+        !["CNY", "HKD", "USD"].includes(a.currency) ||
+        a.current_holdings_input !== "manual_snapshot" ||
+        !validDay(a.opening_date) ||
+        !versionString(a.version),
+    ) && new Set(items.map((a) => a.id)).size === items.length
+  );
+}
 async function loadAccounts(preferred = selected.value) {
   const generation = ++accountRequest;
   selected.value = preferred;
-  accounts.clear();
+  await hydrateLedgerPersist();
+  if (generation !== accountRequest) return;
+  const cached = peekPersisted<Account[]>(ACCOUNTS_CACHE_KEY);
+  if (cached?.value && validAccountsList(cached.value)) {
+    accounts.data = cached.value;
+    selected.value = cached.value.some((a) => a.id === preferred)
+      ? preferred
+      : (orderedAccounts.value[0]?.id ?? "");
+  } else {
+    accounts.clear();
+  }
   await accounts.load(async (signal) => {
-    const items = await all<Account>("/accounts", signal);
+    const first = await requestConditional<Page<Account>>(
+      `/accounts${query({ limit: "100" })}`,
+      { signal, etag: cached?.etag || "" },
+    );
+    if (first.notModified && cached?.value) {
+      return cached.value;
+    }
+    if (first.notModified) throw new LedgerError("invalid_response");
+    const page = first.data;
     if (
-      items.some(
-        (a) =>
-          !a ||
-          !opaqueID(a.id) ||
-          typeof a.name !== "string" ||
-          !["CNY", "HKD", "USD"].includes(a.currency) ||
-          a.current_holdings_input !== "manual_snapshot" ||
-          !validDay(a.opening_date) ||
-          !versionString(a.version),
-      ) ||
-      new Set(items.map((a) => a.id)).size !== items.length
+      !page ||
+      !Array.isArray(page.items) ||
+      page.items.length > 100 ||
+      (page.next_cursor !== undefined && typeof page.next_cursor !== "string")
     )
       throw new LedgerError("invalid_response");
+    const items = [...page.items];
+    let cursor = page.next_cursor ?? "";
+    const cursors = new Set<string>([""]);
+    while (cursor) {
+      if (signal.aborted) throw new LedgerError("request_canceled");
+      if (cursors.has(cursor) || cursors.size >= 100)
+        throw new Error(
+          "记录较多或分页发生变化，无法完整读取。请重新加载，不展示部分合计。",
+        );
+      cursors.add(cursor);
+      const next = await requestConditional<Page<Account>>(
+        `/accounts${query({ limit: "100", cursor })}`,
+        { signal },
+      );
+      if (next.notModified) throw new LedgerError("invalid_response");
+      const nextPage = next.data;
+      if (
+        !nextPage ||
+        !Array.isArray(nextPage.items) ||
+        nextPage.items.length > 100 ||
+        (nextPage.next_cursor !== undefined &&
+          typeof nextPage.next_cursor !== "string")
+      )
+        throw new LedgerError("invalid_response");
+      items.push(...nextPage.items);
+      cursor = nextPage.next_cursor ?? "";
+    }
+    if (!validAccountsList(items)) throw new LedgerError("invalid_response");
+    putPersisted(
+      ACCOUNTS_CACHE_KEY,
+      items,
+      !page.next_cursor ? first.etag : "",
+    );
     return items;
   });
   if (generation === accountRequest && accounts.data) {
@@ -189,6 +260,13 @@ function loadInstruments() {
       throw new LedgerError("invalid_response");
     return result;
   });
+}
+function onHoldingsReady(id: string) {
+  if (appTab.value === "holdings") readyAccount.value = id;
+}
+function onDataChanged() {
+  workspace.invalidateWrites();
+  refreshKey.value++;
 }
 function refresh() {
   if (navigationLocked.value) return;
@@ -358,6 +436,7 @@ async function imported(result: ImportReport) {
   manage.value = false;
   importReport.value = result;
   notice.value = importResultText(result);
+  workspace.invalidateWrites();
   refreshKey.value++;
   importedAccount.value = result.accountID;
   await loadAccounts(result.accountID);
@@ -365,15 +444,18 @@ async function imported(result: ImportReport) {
 function created(id: string) {
   managementTab.value = "info";
   manage.value = false;
+  workspace.invalidateWrites();
   void loadAccounts(id);
 }
 async function accountUpdated() {
+  workspace.invalidateWrites();
   refreshKey.value++;
   await loadAccounts(selected.value);
 }
 function deleted() {
   managementTab.value = "info";
   importedAccount.value = "";
+  workspace.invalidateWrites();
   refreshKey.value++;
   void loadAccounts(selected.value);
 }
@@ -458,6 +540,10 @@ function selectAppTab(tab: AppTab) {
   if (tab === "portfolios") {
     portfoliosOpened.value = true;
     clearDrillBack();
+  } else if (tab === "returns") {
+    returnsOpened.value = true;
+  } else if (tab === "records") {
+    recordsOpened.value = true;
   } else if (tab === "holdings" || tab === "profile") {
     clearDrillBack();
   }
@@ -483,7 +569,10 @@ function jumpToAccountFromProfile(id: string) {
 }
 async function locate(event: { id: string; date: string; accountId: string }) {
   if (locked.value) return;
-  if (appMode) appTab.value = "records";
+  if (appMode) {
+    recordsOpened.value = true;
+    appTab.value = "records";
+  }
   await nextTick();
   void records.value?.locate(event);
 }
@@ -503,7 +592,7 @@ function guardLink(event: MouseEvent) {
 }
 onMounted(() => {
   void loadAccounts();
-  loadInstruments();
+  if (!appMode) loadInstruments();
   window.addEventListener("beforeunload", beforeUnload);
   document.addEventListener("click", guardLink, true);
   document.addEventListener("auxclick", guardLink, true);
@@ -693,10 +782,14 @@ onBeforeUnmount(() => {
         <p>原始内容和账户已锁定，请保留此页，不要刷新或重复录入。</p>
         <button :disabled="busy" @click="retry">按原请求重试确认</button>
       </div>
-      <p v-if="accounts.loading" class="lp-empty" role="status">
+      <p
+        v-if="accounts.loading && !accounts.data"
+        class="lp-empty"
+        role="status"
+      >
         正在读取账户…
       </p>
-      <div v-else-if="accounts.error" class="lp-empty">
+      <div v-else-if="accounts.error && !accounts.data" class="lp-empty">
         <p class="lp-error" role="alert">{{ errorText(accounts.error) }}</p>
         <button :disabled="locked" @click="loadAccounts()">重新读取账户</button>
       </div>
@@ -798,11 +891,13 @@ onBeforeUnmount(() => {
               @locked="workspace.externalLock.value = $event"
               @create="openAccount"
               @instruments="loadInstruments"
-              @changed="refreshKey++"
+              @ready="onHoldingsReady"
+              @changed="onDataChanged"
             />
           </div>
           <div v-show="appTab === 'returns'" class="m-tab-pane">
             <LedgerOverview
+              v-if="returnsOpened"
               :key="account.id"
               :account="account"
               :refresh-key="refreshKey"
@@ -813,6 +908,7 @@ onBeforeUnmount(() => {
           </div>
           <div v-show="appTab === 'records'" class="m-tab-pane">
             <AccountRecords
+              v-if="recordsOpened"
               :key="account.id"
               ref="records"
               :account="account"
@@ -851,7 +947,7 @@ onBeforeUnmount(() => {
             @locked="workspace.externalLock.value = $event"
             @create="openAccount"
             @instruments="loadInstruments"
-            @changed="refreshKey++"
+            @changed="onDataChanged"
           />
           <AccountRecords
             :key="account.id"
@@ -1103,7 +1199,7 @@ onBeforeUnmount(() => {
           @create="openAccount"
           @imported="imported"
           @instruments="loadInstruments"
-          @changed="refreshKey++"
+          @changed="onDataChanged"
           @deleted="deleted"
           @updated="accountUpdated"
         />

@@ -1,7 +1,14 @@
 <script setup lang="ts">
 import LedgerDate from "./LedgerDate.vue";
 import { computed, nextTick, reactive, ref, watch } from "vue";
-import { errorText, LedgerError, query, request, type Account } from "./ledger";
+import {
+  errorText,
+  LedgerError,
+  query,
+  request,
+  requestConditional,
+  type Account,
+} from "./ledger";
 import type { EffectiveSummary } from "./accountRecords";
 import {
   returnPercent,
@@ -405,18 +412,28 @@ function loadAnalysis() {
   emit("loading", a.id);
   if (props.portfolio) {
     const portfolio = props.portfolio;
+    const path = `/portfolios/${encodeURIComponent(a.id)}/analysis-basis${query({ from, to })}`;
     void basis.load({
       key: `portfolio|${portfolio.id}|${portfolio.version}|${portfolio.currency}|${from}|${to}`,
       read: async (signal) =>
         validatePortfolioBasis(
-          await request<PortfolioBasis>(
-            `/portfolios/${encodeURIComponent(a.id)}/analysis-basis${query({ from, to })}`,
-            { signal },
-          ),
+          await request<PortfolioBasis>(path, { signal }),
           portfolio,
           from,
           to,
         ),
+      readConditional: async (signal, etag) => {
+        const res = await requestConditional<PortfolioBasis>(path, {
+          signal,
+          etag,
+        });
+        if (res.notModified) return res;
+        return {
+          notModified: false,
+          data: validatePortfolioBasis(res.data, portfolio, from, to),
+          etag: res.etag,
+        };
+      },
     });
     return;
   }

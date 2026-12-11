@@ -212,7 +212,7 @@ func (h Handler) writeAnnualReturns(w http.ResponseWriter, r *http.Request, port
 			out.Years[i].Benchmark = returnUnavailable(reason)
 		}
 	}
-	httpapi.Write(w, 200, out)
+	httpapi.WriteConditional(w, r, 200, out)
 }
 
 const benchmarkLookbackDays = 30

@@ -1,6 +1,13 @@
 <script setup lang="ts">
 import { computed, reactive, ref, watch } from "vue";
-import { errorText, LedgerError, query, request, type Account } from "./ledger";
+import {
+  errorText,
+  LedgerError,
+  query,
+  request,
+  requestConditional,
+  type Account,
+} from "./ledger";
 import { appMode } from "./appMode";
 import { benchmarkDefinitions, type BenchmarkCode } from "./ledgerBenchmark";
 import {
@@ -98,7 +105,7 @@ function requestFor(
   const account = props.account;
   return props.portfolio
     ? {
-        key: `portfolio-annual|${account.id}|${account.currency}|${props.refreshKey}|${selected}|${todayShanghai()}`,
+        key: `portfolio-annual|${account.id}|${account.currency}|${selected}|${todayShanghai()}`,
         read: async (signal: AbortSignal) => {
           const data = await request<AnnualReturns>(
             `/portfolios/${encodeURIComponent(account.id)}/annual-returns${query({ benchmark: selected })}`,
@@ -106,6 +113,22 @@ function requestFor(
           );
           try {
             return validateAnnualReturns(data, account, selected);
+          } catch {
+            throw new LedgerError("invalid_response");
+          }
+        },
+        readConditional: async (signal: AbortSignal, etag: string) => {
+          const res = await requestConditional<AnnualReturns>(
+            `/portfolios/${encodeURIComponent(account.id)}/annual-returns${query({ benchmark: selected })}`,
+            { signal, etag },
+          );
+          if (res.notModified) return res;
+          try {
+            return {
+              notModified: false,
+              data: validateAnnualReturns(res.data, account, selected),
+              etag: res.etag,
+            };
           } catch {
             throw new LedgerError("invalid_response");
           }

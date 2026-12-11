@@ -47,31 +47,37 @@ func (s *Store) readStockPrices(ctx context.Context, instruments []Instrument, c
 		return quotes, rates, nil
 	}
 	arg, _ := json.Marshal(keys)
-	rows, err := s.db.QueryContext(ctx, `SELECT symbol,payload FROM stock_market_marks WHERE symbol IN (SELECT value FROM json_each(?))`, string(arg))
+	err := s.db.WithReadTx(ctx, func(tx *sql.Tx) error {
+		rows, err := tx.QueryContext(ctx, `SELECT symbol,payload FROM stock_market_marks WHERE symbol IN (SELECT value FROM json_each(?))`, string(arg))
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var key, payload string
+			if err := rows.Scan(&key, &payload); err != nil {
+				return err
+			}
+			if strings.HasPrefix(key, "fx:") {
+				var q FXQuote
+				if json.Unmarshal([]byte(payload), &q) != nil || stockFXKey(q.Base, q.Quote) != key {
+					return ErrCorrupt
+				}
+				rates[FXRequest{Base: q.Base, Quote: q.Quote, Mode: "latest"}] = q
+			} else {
+				var q Quote
+				if json.Unmarshal([]byte(payload), &q) != nil || q.Symbol != key {
+					return ErrCorrupt
+				}
+				quotes[key] = &q
+			}
+		}
+		return rows.Err()
+	})
 	if err != nil {
 		return nil, nil, err
 	}
-	defer rows.Close()
-	for rows.Next() {
-		var key, payload string
-		if err := rows.Scan(&key, &payload); err != nil {
-			return nil, nil, err
-		}
-		if strings.HasPrefix(key, "fx:") {
-			var q FXQuote
-			if json.Unmarshal([]byte(payload), &q) != nil || stockFXKey(q.Base, q.Quote) != key {
-				return nil, nil, ErrCorrupt
-			}
-			rates[FXRequest{Base: q.Base, Quote: q.Quote, Mode: "latest"}] = q
-		} else {
-			var q Quote
-			if json.Unmarshal([]byte(payload), &q) != nil || q.Symbol != key {
-				return nil, nil, ErrCorrupt
-			}
-			quotes[key] = &q
-		}
-	}
-	return quotes, rates, rows.Err()
+	return quotes, rates, nil
 }
 
 func (s *Store) saveStockPrices(ctx context.Context, quotes savedStockQuotes, rates savedStockFX) error {

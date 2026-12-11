@@ -14,18 +14,32 @@ import StockSyncStatus from "./StockSyncStatus.vue";
 import StockFxReference from "./StockFxReference.vue";
 import StockClosedDetail from "./StockClosedDetail.vue";
 import StockChannelSummaryList from "./StockChannelSummaryList.vue";
-import { errorText, request, type Account } from "./ledger";
+import {
+  errorText,
+  LedgerError,
+  request,
+  requestConditional,
+  type Account,
+} from "./ledger";
 import { holdingMoney, holdingNumber } from "./holdings";
 import { cashByCurrency } from "./cashBalances";
 import { groupClosed } from "./closedPositions";
 import {
+  applyStockBookQuotes,
   stockLabels,
   stockTone,
   validateStockBook,
   type StockBook,
+  type StockBookQuotes,
   type StockEntry,
   type StockItem,
 } from "./stockBook";
+import {
+  dropPersisted,
+  peekPersisted,
+  putPersisted,
+} from "./ledgerPersistCache";
+import { stockBookRequest } from "./ledgerCachedRequests";
 import { useLedgerRead } from "./useLedgerRead";
 import { useLedgerWorkspace } from "./useLedgerWorkspace";
 import { appMode } from "./appMode";
@@ -33,8 +47,8 @@ import { maskMoney } from "./appPrivacy";
 import "./stockBook.css";
 
 const props = defineProps<{ account: Account; refreshKey: number }>();
-const emit = defineEmits<{ changed: [] }>();
-const { locked } = useLedgerWorkspace();
+const emit = defineEmits<{ changed: []; ready: [id: string] }>();
+const { locked, accountCache, invalidateWrites } = useLedgerWorkspace();
 const read = reactive(useLedgerRead<StockBook>());
 const expanded = ref(appMode);
 const cashTotals = computed(() =>
@@ -227,6 +241,8 @@ let cacheTimer: ReturnType<typeof setInterval> | undefined;
 let lastRead = 0;
 const manual = ref(false);
 const priceNotice = ref("");
+const quotesEtagKey = (account: Pick<Account, "id" | "currency">) =>
+  `stock-quotes-etag|${account.id}|${account.currency}`;
 function load() {
   return loadBook(false);
 }
@@ -234,30 +250,81 @@ async function loadBook(refresh: boolean) {
   manual.value = refresh;
   priceNotice.value = "";
   lastRead = Date.now();
-  await read.load(async (signal) =>
-    validateStockBook(
-      await request<StockBook>(
-        `/accounts/${props.account.id}/stock-book${refresh ? "/refresh-prices" : ""}`,
-        {
-          ...(refresh
-            ? {
-                method: "POST",
-                headers: { "Content-Type": "application/json" },
-                body: "{}",
-              }
-            : {}),
-          signal,
-        },
-      ),
-      props.account,
-    ),
-  );
+  const account = props.account;
+  const req = stockBookRequest(account);
+  const cached = accountCache.peek<StockBook>(req.key);
+  if (cached && !read.data) {
+    read.data = cached;
+  }
+  await read.load(async (signal) => {
+    if (refresh) {
+      const fresh = validateStockBook(
+        await request<StockBook>(
+          `/accounts/${encodeURIComponent(account.id)}/stock-book/refresh-prices`,
+          {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: "{}",
+            signal,
+          },
+        ),
+        account,
+      );
+      accountCache.seed(req.key, fresh);
+      dropPersisted(quotesEtagKey(account));
+      return fresh;
+    }
+    if (cached) {
+      try {
+        const qKey = quotesEtagKey(account);
+        const storedEtag = peekPersisted<string>(qKey)?.value || "";
+        const res = await requestConditional<StockBookQuotes>(
+          `/accounts/${encodeURIComponent(account.id)}/stock-book/quotes`,
+          { signal, etag: storedEtag },
+        );
+        if (res.notModified) {
+          return cached;
+        }
+        const merged = applyStockBookQuotes(cached, res.data, account);
+        if (merged) {
+          accountCache.seed(req.key, merged);
+          if (res.etag) putPersisted(qKey, res.etag);
+          return merged;
+        }
+        dropPersisted(qKey);
+      } catch (e) {
+        if (signal.aborted) throw e;
+        if (!(
+          e instanceof LedgerError &&
+          (e.status === 404 || e.code === "invalid_response")
+        )) {
+          throw e;
+        }
+      }
+    }
+    const fresh = await accountCache.fetchConditional(
+      req.key,
+      req.readConditional!,
+      signal,
+      true,
+    );
+    dropPersisted(quotesEtagKey(account));
+    return fresh;
+  });
   if (refresh && manual.value && !read.loading) {
     manual.value = false;
     if (!read.error)
       priceNotice.value = read.data?.refresh_misses
         ? `${read.data.refresh_misses} 只持仓未取得报价，保留已有价格`
         : "已按行情源最新报价刷新";
+  }
+  if (
+    !read.loading &&
+    !read.error &&
+    read.data &&
+    props.account.id === account.id
+  ) {
+    emit("ready", account.id);
   }
 }
 // Open pages reread the stock book. The server handles scheduled price
@@ -288,6 +355,7 @@ function open(mode: Mode, item?: StockItem, entry?: StockEntry) {
   editor.value = { mode, item, entry, book: read.data };
 }
 function saved() {
+  invalidateWrites();
   load();
   emit("changed");
   clearTimeout(refreshTimer);
@@ -432,7 +500,9 @@ defineExpose({ load, openAction, refreshPrices });
           class="m-hero-status"
           role="status"
           aria-label="正在读取持仓"
-          >{{ manual ? "刷新报价中…" : "读取中…" }}</span
+          >{{
+            manual ? "刷新报价中…" : read.data ? "更新行情…" : "读取中…"
+          }}</span
         >
         <span v-else-if="priceNotice" class="m-hero-status" role="status">{{
           priceNotice

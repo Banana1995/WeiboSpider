@@ -44,6 +44,24 @@ func (h Handler) stockBook(w http.ResponseWriter, r *http.Request) {
 	h.serveStockBook(w, r, false)
 }
 
+func (h Handler) stockBookQuotes(w http.ResponseWriter, r *http.Request) {
+	if !method(w, r, "GET", "HEAD") {
+		return
+	}
+	if !validID(r.PathValue("id")) || r.URL.RawQuery != "" || r.URL.ForceQuery {
+		h.fail(w, r, ErrQuery)
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), valuationTimeout)
+	defer cancel()
+	out, err := h.pricedStockBookQuotes(ctx, r.PathValue("id"))
+	if err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	httpapi.WriteConditional(w, r, 200, out)
+}
+
 func (h Handler) serveStockBook(w http.ResponseWriter, r *http.Request, refresh bool) {
 	if !validID(r.PathValue("id")) || r.URL.RawQuery != "" || r.URL.ForceQuery {
 		h.fail(w, r, ErrQuery)
@@ -56,5 +74,9 @@ func (h Handler) serveStockBook(w http.ResponseWriter, r *http.Request, refresh 
 		h.fail(w, r, err)
 		return
 	}
-	httpapi.Write(w, 200, out)
+	if refresh {
+		httpapi.Write(w, 200, out)
+		return
+	}
+	httpapi.WriteConditional(w, r, 200, out)
 }

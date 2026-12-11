@@ -812,4 +812,110 @@ test.describe.serial("mobile ledger app end-to-end", () => {
       fullPage: false,
     });
   });
+
+  test("mobile defers returns/charts on holdings landing and revalidates cached reload via 304 and lightweight quotes", async ({
+    page,
+  }) => {
+    await loginPage(page);
+    const firstVisit: { url: string; status: number }[] = [];
+    page.on("response", (res) => {
+      firstVisit.push({ url: res.url(), status: res.status() });
+    });
+
+    await page.goto("/ledger?app=1");
+    await expect(page.getByText("贵州茅台").first()).toBeVisible();
+    // Wait briefly for any eager requests to settle (must NOT fire returns/instruments).
+    await page.waitForTimeout(300);
+
+    expect(firstVisit.some((r) => r.url.includes("/analysis-basis"))).toBe(
+      false,
+    );
+    expect(firstVisit.some((r) => r.url.includes("/annual-returns"))).toBe(
+      false,
+    );
+    expect(firstVisit.some((r) => r.url.includes("/instruments"))).toBe(false);
+    expect(
+      firstVisit.some((r) => r.url.includes("installCanvasRenderer")),
+    ).toBe(false);
+    expect(
+      firstVisit.some((r) => r.url.endsWith("/stock-book") && r.status === 200),
+    ).toBe(true);
+
+    // Reload: IndexedDB cache renders immediately and background revalidation
+    // uses 304 for /accounts and lightweight /stock-book/quotes instead of full /stock-book.
+    const secondVisit: { url: string; status: number }[] = [];
+    const onSecond = (res: { url(): string; status(): number }) => {
+      secondVisit.push({ url: res.url(), status: res.status() });
+    };
+    page.on("response", onSecond);
+    await page.reload();
+    await expect(page.getByText("贵州茅台").first()).toBeVisible();
+    await expect
+      .poll(() =>
+        secondVisit.some(
+          (r) =>
+            r.url.includes("/api/platform/ledger/accounts?limit=100") &&
+            r.status === 304,
+        ),
+      )
+      .toBe(true);
+    await expect
+      .poll(() =>
+        secondVisit.some(
+          (r) =>
+            r.url.includes("/stock-book/quotes") &&
+            (r.status === 200 || r.status === 304),
+        ),
+      )
+      .toBe(true);
+    expect(secondVisit.some((r) => r.url.endsWith("/stock-book"))).toBe(false);
+
+    // Opening returns tab lazily requests analysis-basis with include_changes=0.
+    await page
+      .locator('[data-test="app-tabbar"]')
+      .getByRole("button", { name: "收益" })
+      .click();
+    await expect(page.locator(".m-returns-card")).toBeVisible();
+    await expect
+      .poll(() =>
+        secondVisit.some(
+          (r) =>
+            r.url.includes("/analysis-basis") &&
+            r.url.includes("include_changes=0") &&
+            r.status === 200,
+        ),
+      )
+      .toBe(true);
+
+    // Third reload + switching to returns hits 304 Not Modified on analysis-basis.
+    const thirdVisit: { url: string; status: number }[] = [];
+    page.off("response", onSecond);
+    page.on("response", (res) => {
+      thirdVisit.push({ url: res.url(), status: res.status() });
+    });
+    await page.reload();
+    await expect(page.getByText("贵州茅台").first()).toBeVisible();
+    await page
+      .locator('[data-test="app-tabbar"]')
+      .getByRole("button", { name: "收益" })
+      .click();
+    await expect(page.locator(".m-returns-card")).toBeVisible();
+    await expect
+      .poll(() =>
+        thirdVisit.some(
+          (r) =>
+            r.url.includes("/analysis-basis") &&
+            r.url.includes("include_changes=0") &&
+            r.status === 304,
+        ),
+      )
+      .toBe(true);
+    await expect
+      .poll(() =>
+        thirdVisit.some(
+          (r) => r.url.includes("/stock-book/quotes") && r.status === 304,
+        ),
+      )
+      .toBe(true);
+  });
 });

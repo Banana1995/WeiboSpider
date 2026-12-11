@@ -7,6 +7,7 @@ www.gaomanyi.site {
 }
 
 gaomanyi.site {
+	encode zstd gzip
 	header Strict-Transport-Security "max-age=2592000"
 	header X-Frame-Options "SAMEORIGIN"
 	reverse_proxy market-entry:8080

@@ -1,12 +1,32 @@
 import { computed, inject, ref, shallowRef, type InjectionKey } from "vue";
 import { failure, LedgerError, type PendingWrite } from "./ledger";
 import { LedgerReadCache } from "./ledgerReadCache";
+import { clearAllPersisted, clearPersistedEtags } from "./ledgerPersistCache";
 
 export function createLedgerWorkspace(changed: () => void) {
-  const accountCache = new LedgerReadCache();
-  const benchmarkCache = new LedgerReadCache(5 * 60_000, 12, 2 * 1024 * 1024);
+  const accountCache = new LedgerReadCache(
+    5 * 60_000,
+    32,
+    12 * 1024 * 1024,
+    Date.now,
+    "acct:",
+  );
+  const benchmarkCache = new LedgerReadCache(
+    5 * 60_000,
+    16,
+    4 * 1024 * 1024,
+    Date.now,
+    "bm:",
+  );
   const cacheEpoch = ref(0);
   function invalidateReads() {
+    clearPersistedEtags();
+    accountCache.clear();
+    benchmarkCache.clear();
+    cacheEpoch.value++;
+  }
+  function invalidateWrites() {
+    void clearAllPersisted();
     accountCache.clear();
     benchmarkCache.clear();
     cacheEpoch.value++;
@@ -49,7 +69,7 @@ export function createLedgerWorkspace(changed: () => void) {
     const done = completed;
     completed = undefined;
     validate = undefined;
-    invalidateReads();
+    invalidateWrites();
     done?.();
     changed();
   }
@@ -60,7 +80,7 @@ export function createLedgerWorkspace(changed: () => void) {
     done?: () => void,
   ) {
     if (locked.value) return;
-    invalidateReads();
+    invalidateWrites();
     pending.value = write;
     label.value = operation;
     notice.value = "";
@@ -79,6 +99,7 @@ export function createLedgerWorkspace(changed: () => void) {
     benchmarkCache,
     cacheEpoch,
     invalidateReads,
+    invalidateWrites,
     pending,
     busy,
     error,

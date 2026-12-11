@@ -1,9 +1,16 @@
-// A bounded, page-lifetime cache. Values are validated before being stored and
-// treated as immutable by consumers. No localStorage, disk or service worker.
+import type { ConditionalResult } from "./ledger";
+import {
+  peekPersisted,
+  peekPersistedMatch,
+  putPersisted,
+} from "./ledgerPersistCache";
+
+// A bounded read cache with optional user-scoped IndexedDB persistence.
+// Values are validated before being stored and treated as immutable by consumers.
 export class LedgerReadCache {
   private entries = new Map<
     string,
-    { value: unknown; until: number; bytes: number }
+    { value: unknown; etag: string; until: number; bytes: number }
   >();
   private flights = new Map<
     string,
@@ -21,18 +28,32 @@ export class LedgerReadCache {
     private maxEntries = 24,
     private maxBytes = 8 * 1024 * 1024,
     private now = Date.now,
+    private persistPrefix = "",
   ) {}
 
   peek<T>(key: string): T | undefined {
     const entry = this.entries.get(key);
-    if (!entry) return;
-    if (entry.until <= this.now()) {
-      this.drop(key);
-      return;
+    if (entry) {
+      if (entry.until <= this.now()) {
+        this.drop(key);
+      } else {
+        this.entries.delete(key);
+        this.entries.set(key, entry);
+        return entry.value as T;
+      }
     }
-    this.entries.delete(key);
-    this.entries.set(key, entry);
-    return entry.value as T;
+    if (this.persistPrefix) {
+      return peekPersisted<T>(this.persistPrefix + key)?.value;
+    }
+  }
+
+  peekEtag(key: string): string {
+    const entry = this.entries.get(key);
+    if (entry && entry.until > this.now() && entry.etag) return entry.etag;
+    if (this.persistPrefix) {
+      return peekPersisted(this.persistPrefix + key)?.etag ?? "";
+    }
+    return "";
   }
 
   find<T>(
@@ -43,6 +64,20 @@ export class LedgerReadCache {
       const value = this.peek<T>(key);
       if (value !== undefined) return { key, value };
     }
+    if (this.persistPrefix) {
+      const prefix = this.persistPrefix;
+      const found = peekPersistedMatch<T>(
+        (logicalKey) =>
+          logicalKey.startsWith(prefix) &&
+          matches(logicalKey.slice(prefix.length)),
+      );
+      if (found) {
+        return {
+          key: found.logicalKey.slice(prefix.length),
+          value: found.value,
+        };
+      }
+    }
   }
 
   private drop(key: string) {
@@ -51,8 +86,15 @@ export class LedgerReadCache {
     this.entries.delete(key);
   }
 
-  private put<T>(key: string, value: T) {
+  seed<T>(key: string, value: T, etag = "") {
+    this.put(key, value, etag);
+  }
+
+  private put<T>(key: string, value: T, etag = "") {
     this.drop(key);
+    if (this.persistPrefix) {
+      putPersisted(this.persistPrefix + key, value, etag);
+    }
     const bytes = new TextEncoder().encode(JSON.stringify(value)).length;
     if (bytes > this.maxBytes) return;
     while (
@@ -60,7 +102,7 @@ export class LedgerReadCache {
       this.bytes + bytes > this.maxBytes
     )
       this.drop(this.entries.keys().next().value!);
-    this.entries.set(key, { value, bytes, until: this.now() + this.ttl });
+    this.entries.set(key, { value, etag, bytes, until: this.now() + this.ttl });
     this.bytes += bytes;
   }
 
@@ -77,6 +119,27 @@ export class LedgerReadCache {
     signal: AbortSignal,
     revalidate = true,
   ): Promise<T> {
+    return this.fetchConditional(
+      key,
+      async (sharedSignal) => ({
+        notModified: false,
+        data: await reader(sharedSignal),
+        etag: "",
+      }),
+      signal,
+      revalidate,
+    );
+  }
+
+  async fetchConditional<T>(
+    key: string,
+    reader: (
+      signal: AbortSignal,
+      etag: string,
+    ) => Promise<ConditionalResult<T>>,
+    signal: AbortSignal,
+    revalidate = true,
+  ): Promise<T> {
     if (signal.aborted) throw new DOMException("Read canceled", "AbortError");
     if (!revalidate) {
       const value = this.peek<T>(key);
@@ -84,6 +147,8 @@ export class LedgerReadCache {
     }
     let flight = this.flights.get(key);
     if (!flight) {
+      const existing = this.peek<T>(key);
+      const etag = existing !== undefined ? this.peekEtag(key) : "";
       const current = {
         controller: new AbortController(),
         promise: Promise.resolve<unknown>(undefined),
@@ -93,19 +158,28 @@ export class LedgerReadCache {
       flight = current;
       this.flights.set(key, current);
       current.promise = Promise.resolve()
-        .then(() => {
+        .then(async () => {
           if (current.controller.signal.aborted)
             throw new DOMException("Read canceled", "AbortError");
-          return reader(current.controller.signal);
+          let res = await reader(current.controller.signal, etag);
+          if (res.notModified) {
+            if (existing !== undefined) {
+              return { value: existing, etag: res.etag || etag };
+            }
+            res = await reader(current.controller.signal, "");
+            if (res.notModified)
+              throw new Error("Unexpected 304 without cached value");
+          }
+          return { value: res.data, etag: res.etag };
         })
-        .then((value) => {
+        .then(({ value, etag: nextEtag }) => {
           // A canceled prefetch or pre-write request cannot repopulate the cache.
           if (
             current.controller.signal.aborted ||
             this.flights.get(key) !== current
           )
             throw new DOMException("Read superseded", "AbortError");
-          this.put(key, value);
+          this.put(key, value, nextEtag);
           return value;
         })
         .catch((error) => {

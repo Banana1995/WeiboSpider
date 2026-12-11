@@ -573,3 +573,76 @@ func TestBackup_RejectsExistingEmptyFileDirectoryAndDanglingSymlink(t *testing.T
 		})
 	}
 }
+
+func TestChangeVersionAndConcurrentReadTx(t *testing.T) {
+	db := openDB(t, "example")
+	v0, err := db.ChangeVersion(t.Context())
+	require.NoError(t, err)
+	v0Again, err := db.ChangeVersion(t.Context())
+	require.NoError(t, err)
+	require.Equal(t, v0, v0Again)
+
+	_, err = db.ExecContext(t.Context(), `CREATE TABLE items (id INTEGER PRIMARY KEY, val TEXT)`)
+	require.NoError(t, err)
+	v1, err := db.ChangeVersion(t.Context())
+	require.NoError(t, err)
+	require.NotEqual(t, v0, v1)
+
+	require.NoError(t, db.WithTx(t.Context(), func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(t.Context(), `INSERT INTO items VALUES (1, 'aaa')`)
+		return err
+	}))
+	v2, err := db.ChangeVersion(t.Context())
+	require.NoError(t, err)
+	require.NotEqual(t, v1, v2)
+
+	// Same-length in-place UPDATE must also advance ChangeVersion.
+	_, err = db.ExecContext(t.Context(), `UPDATE items SET val='bbb' WHERE id=1`)
+	require.NoError(t, err)
+	v3, err := db.ChangeVersion(t.Context())
+	require.NoError(t, err)
+	require.NotEqual(t, v2, v3)
+
+	// Concurrent WithReadTx readers run simultaneously without blocking each other.
+	entered := make(chan struct{}, 2)
+	release := make(chan struct{})
+	done := make(chan error, 2)
+	for range 2 {
+		go func() {
+			done <- db.WithReadTx(t.Context(), func(tx *sql.Tx) error {
+				var val string
+				if err := tx.QueryRowContext(t.Context(), `SELECT val FROM items WHERE id=1`).Scan(&val); err != nil {
+					return err
+				}
+				if val != "bbb" {
+					return errors.New("unexpected value: " + val)
+				}
+				entered <- struct{}{}
+				<-release
+				return nil
+			})
+		}()
+	}
+	for range 2 {
+		select {
+		case <-entered:
+		case <-time.After(time.Second):
+			t.Fatal("read transactions did not execute concurrently")
+		}
+	}
+	close(release)
+	for range 2 {
+		require.NoError(t, <-done)
+	}
+	// Pure reads must not advance ChangeVersion.
+	v3Again, err := db.ChangeVersion(t.Context())
+	require.NoError(t, err)
+	require.Equal(t, v3, v3Again)
+
+	// WithReadTx rejects writes.
+	err = db.WithReadTx(t.Context(), func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(t.Context(), `INSERT INTO items VALUES (2, 'bad')`)
+		return err
+	})
+	require.Error(t, err)
+}

@@ -78,6 +78,11 @@ func TestSiteProxyProtectsPrivateUpstreams(t *testing.T) {
 			require.Contains(t, body, "/api/platform/auth/owner;")
 		case "^~ /api/platform/auth/":
 			require.Contains(t, body, "access_log off;")
+		case "^~ /assets/":
+			require.NotContains(t, body, "proxy_")
+			require.NotContains(t, body, "${BACKEND_API_TOKEN}")
+			require.Contains(t, body, `add_header Cache-Control "public, max-age=31536000, immutable" always;`)
+			require.Contains(t, body, "try_files $uri =404;")
 		default:
 			require.Contains(t, []string{"= /healthz", "/"}, pattern, "review new locations for private API bypasses")
 		}

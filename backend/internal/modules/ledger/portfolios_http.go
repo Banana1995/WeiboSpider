@@ -46,7 +46,7 @@ func (h Handler) portfolios(w http.ResponseWriter, r *http.Request) {
 	if len(items) == limit {
 		out.NextCursor = items[len(items)-1].ID
 	}
-	httpapi.Write(w, 200, out)
+	httpapi.WriteConditional(w, r, 200, out)
 }
 
 func (h Handler) portfolio(w http.ResponseWriter, r *http.Request) {
@@ -114,5 +114,5 @@ func (h Handler) portfolioAnalysis(w http.ResponseWriter, r *http.Request) {
 		h.fail(w, r, err)
 		return
 	}
-	httpapi.Write(w, 200, out)
+	httpapi.WriteConditional(w, r, 200, out)
 }

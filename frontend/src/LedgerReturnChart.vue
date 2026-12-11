@@ -1,13 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
-import { init, use, type EChartsType } from "echarts/core";
-import { LineChart, ScatterChart } from "echarts/charts";
-import {
-  AxisPointerComponent,
-  GridComponent,
-  TooltipComponent,
-} from "echarts/components";
-import { CanvasRenderer } from "echarts/renderers";
+import type { EChartsType } from "echarts/core";
 import { returnPercent } from "./ledgerReturns";
 import {
   accountEncoding,
@@ -18,15 +11,6 @@ import {
   type BenchmarkCode,
   type BenchmarkEncoding,
 } from "./ledgerBenchmark";
-
-use([
-  LineChart,
-  ScatterChart,
-  AxisPointerComponent,
-  GridComponent,
-  TooltipComponent,
-  CanvasRenderer,
-]);
 
 const props = defineProps<{
   mode: "rate" | "profit" | "assets";
@@ -57,6 +41,7 @@ const element = ref<HTMLDivElement>();
 const chartError = ref("");
 let chart: EChartsType | undefined;
 let observer: ResizeObserver | undefined;
+let disposed = false;
 
 const plotted = computed(() => props.samples.filter((s) => s.value !== null));
 const activeBenchmarks = computed(() =>
@@ -337,21 +322,27 @@ watch(
 );
 onMounted(() => {
   if (!element.value) return;
-  try {
-    chart = init(element.value, undefined, {
-      devicePixelRatio: window.devicePixelRatio || 1,
+  void import("./ledgerEcharts")
+    .then(({ init }) => {
+      if (disposed || !element.value) return;
+      chart = init(element.value, undefined, {
+        devicePixelRatio: window.devicePixelRatio || 1,
+      });
+      chart.on("click", onClick);
+      observer = new ResizeObserver(() => chart?.resize());
+      observer.observe(element.value);
+      render();
+    })
+    .catch(() => {
+      if (!disposed)
+        chartError.value = "图形暂不可用，收益数值仍以记录明细为准。";
     });
-    chart.on("click", onClick);
-    observer = new ResizeObserver(() => chart?.resize());
-    observer.observe(element.value);
-    render();
-  } catch {
-    chartError.value = "图形暂不可用，收益数值仍以记录明细为准。";
-  }
 });
 onBeforeUnmount(() => {
+  disposed = true;
   observer?.disconnect();
   chart?.dispose();
+  chart = undefined;
 });
 </script>
 

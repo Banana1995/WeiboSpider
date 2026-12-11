@@ -61,11 +61,26 @@ type AnalysisBasis struct {
 // AnalysisBasis is a fresh, consistent projection, never a historical-price replay.
 // since is the account's last seen account-record audit ID.
 func (s *Store) AnalysisBasis(ctx context.Context, id, from, to string, since int64) (AnalysisBasis, error) {
-	out, err := s.analysisBasis(ctx, nil, id, from, to, since)
-	if err == nil {
-		out.Returns, err = calculateReturns(ctx, out, from, to)
+	today, _, err := s.cutoff()
+	if err != nil {
+		return AnalysisBasis{}, err
 	}
-	return out, err
+	normTo := to
+	if normTo == "" {
+		normTo = today
+	}
+	out, err := s.cachedAnalysisBasis(ctx, id, from, normTo, since, func(fctx context.Context) (AnalysisBasis, error) {
+		b, err := s.analysisBasis(fctx, nil, id, from, normTo, since)
+		if err == nil {
+			b.Returns, err = calculateReturns(fctx, b, from, normTo)
+		}
+		return b, err
+	})
+	if err != nil {
+		return out, err
+	}
+	out.Returns.RequestedTo = to
+	return out, nil
 }
 
 // A caller-supplied transaction lets a portfolio capture every member at one
@@ -304,7 +319,7 @@ func (s *Store) analysisBasis(ctx context.Context, tx *sql.Tx, id, from, to stri
 		return ctx.Err()
 	}
 	if tx == nil {
-		err = s.db.WithTx(ctx, read)
+		err = s.db.WithReadTx(ctx, read)
 	} else {
 		err = read(tx)
 	}
@@ -315,13 +330,17 @@ func (h Handler) analysisBasis(w http.ResponseWriter, r *http.Request) {
 	if !method(w, r, "GET", "HEAD") {
 		return
 	}
-	q, err := query(r, "from", "to", "since_revision")
+	q, err := query(r, "from", "to", "since_revision", "include_changes")
 	var since int64
 	if err == nil && q.Get("since_revision") != "" {
 		since, err = strconv.ParseInt(q.Get("since_revision"), 10, 64)
 		if err == nil && strconv.FormatInt(since, 10) != q.Get("since_revision") {
 			err = ErrQuery
 		}
+	}
+	includeChanges := q.Get("include_changes")
+	if err == nil && includeChanges != "" && includeChanges != "0" && includeChanges != "1" {
+		err = ErrQuery
 	}
 	if err != nil || r.URL.ForceQuery {
 		h.fail(w, r, ErrQuery)
@@ -336,5 +355,8 @@ func (h Handler) analysisBasis(w http.ResponseWriter, r *http.Request) {
 	if q.Get("since_revision") == "" {
 		result.PreviousBasisAffected = false
 	}
-	httpapi.Write(w, 200, result)
+	if includeChanges == "0" {
+		result.Changes = []BasisChange{}
+	}
+	httpapi.WriteConditional(w, r, 200, result)
 }

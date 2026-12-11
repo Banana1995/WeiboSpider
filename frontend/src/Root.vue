@@ -7,6 +7,7 @@ import {
   siteUser,
   sessionSignal,
 } from "./siteAccount";
+import { clearAllPersisted, hydrateLedgerPersist } from "./ledgerPersistCache";
 const App = defineAsyncComponent(() => import("./App.vue"));
 const Ledger = defineAsyncComponent(() => import("./Ledger.vue"));
 const Tax = defineAsyncComponent(() => import("./Tax.vue"));
@@ -25,6 +26,11 @@ async function loadSession() {
   failure.value = "";
   try {
     siteUser.value = await accountRequest("me");
+    if (!siteUser.value) {
+      void clearAllPersisted();
+    } else if (ledger) {
+      await hydrateLedgerPersist(siteUser.value.id);
+    }
     if (siteUser.value && path === "/login" && !code) {
       location.replace(afterLogin(location.search));
       return;
@@ -46,6 +52,7 @@ onMounted(() => {
   } else void loadSession();
 });
 const ledger = path === "/ledger";
+if (ledger) void import("./Ledger.vue");
 const tax = path === "/tax";
 const options = path === "/options";
 const prototype = path === "/ledger-prototype";

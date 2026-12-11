@@ -43,6 +43,26 @@ export function money(value: string | null | undefined) {
     (fraction === undefined ? "" : `.${fraction}`)
   );
 }
+// Round an exact decimal string to the nearest integer (half away from zero)
+// for compact mobile card display, without floating point.
+export function wholeMoney(value: string | null | undefined): string {
+  if (value == null || value === "") return "—";
+  const negative = value.startsWith("-");
+  const unsigned = negative ? value.slice(1) : value;
+  const [whole = "0", fraction = ""] = unsigned.split(".");
+  let units = BigInt(whole || "0");
+  if ((fraction[0] ?? "0") >= "5") units += 1n;
+  const sign = negative && units !== 0n ? "-" : "";
+  return money(`${sign}${units.toString()}`);
+}
+export function signedWholeMoney(value: string | null | undefined): string {
+  if (value == null || value === "") return "—";
+  const formatted = wholeMoney(value);
+  if (formatted === "—" || formatted === "0" || formatted.startsWith("-")) {
+    return formatted;
+  }
+  return `+${formatted}`;
+}
 export function recordKind(r: Pick<AccountEntry, "kind" | "flow">) {
   return r.kind === "asset"
     ? "总资产"

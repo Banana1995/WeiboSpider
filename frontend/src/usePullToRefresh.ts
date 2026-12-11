@@ -60,8 +60,8 @@ export function usePullToRefresh(options: PullToRefreshOptions) {
     const dy = touch.clientY - startY;
 
     if (axis === "none") {
-      if (Math.hypot(dx, dy) < 12) return;
-      if (dy > 0 && dy > Math.abs(dx) * 1.4 && window.scrollY <= 2) {
+      if (Math.hypot(dx, dy) < 10) return;
+      if (dy > 0 && dy > Math.abs(dx) * 1.5 && window.scrollY <= 2) {
         axis = "y";
         pulling.value = true;
       } else {

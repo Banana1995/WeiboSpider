@@ -36,6 +36,7 @@ const emit = defineEmits<{
   locate: [
     event: { id: string; date: string; accountId: string; portfolio: string },
   ];
+  edgeNext: [];
 }>();
 const { navigationLocked, locked, dialogs, invalidateWrites } =
   useLedgerWorkspace();
@@ -48,6 +49,7 @@ const activeIndex = computed(
 );
 const modal = ref<"" | "create" | "edit" | "delete">("");
 const actions = ref<HTMLDetailsElement>();
+const pendingEdge = ref<"" | "last">("");
 let generation = 0;
 
 const PORTFOLIOS_CACHE_KEY = "list:portfolios";
@@ -59,16 +61,24 @@ function validPortfolioList(items: Portfolio[]): boolean {
 }
 async function load(preferred = selected.value) {
   const currentGeneration = ++generation;
-  selected.value = preferred;
+  const explicitPreferred = preferred !== "";
+  if (explicitPreferred) selected.value = preferred;
   await hydrateLedgerPersist();
   if (currentGeneration !== generation) return;
   const cached = peekPersisted<Portfolio[]>(PORTFOLIOS_CACHE_KEY);
   if (cached?.value && validPortfolioList(cached.value)) {
     list.data = cached.value;
-    selected.value = cached.value.some((p) => p.id === preferred)
-      ? preferred
-      : (cached.value[0]?.id ?? "");
+    if (pendingEdge.value === "last" && cached.value.length) {
+      selected.value = cached.value[cached.value.length - 1]!.id;
+      pendingEdge.value = "";
+    } else {
+      const target = explicitPreferred ? preferred : selected.value;
+      selected.value = cached.value.some((p) => p.id === target)
+        ? target
+        : (cached.value[0]?.id ?? "");
+    }
   }
+  const selectionBeforeFetch = selected.value;
   await list.load(async (signal) => {
     const first = await requestConditional<Page<Portfolio>>(
       `/portfolios${query({ limit: "100" })}`,
@@ -122,8 +132,20 @@ async function load(preferred = selected.value) {
     return items;
   });
   if (currentGeneration !== generation || !list.data || list.error) return;
-  selected.value = list.data.some((p) => p.id === preferred)
-    ? preferred
+  if (pendingEdge.value === "last" && list.data.length) {
+    selected.value = list.data[list.data.length - 1]!.id;
+    pendingEdge.value = "";
+    return;
+  }
+  const userChanged =
+    selected.value !== "" && selected.value !== selectionBeforeFetch;
+  const target = userChanged
+    ? selected.value
+    : explicitPreferred
+      ? preferred
+      : selected.value;
+  selected.value = list.data.some((p) => p.id === target)
+    ? target
     : (list.data[0]?.id ?? "");
 }
 
@@ -197,21 +219,32 @@ function selectMobilePortfolio(id: string) {
 function stepMobilePortfolio(delta: -1 | 1) {
   const items = list.data ?? [];
   const idx = activeIndex.value;
-  if (idx < 0) return;
-  const target = items[idx + delta];
-  if (target) selectMobilePortfolio(target.id);
+  const target = idx >= 0 ? items[idx + delta] : undefined;
+  if (target) {
+    selectMobilePortfolio(target.id);
+    return;
+  }
+  if (delta === 1) {
+    emit("edgeNext");
+  }
 }
 const portfolioSwipe = useAccountSwipe({
-  canSwipe: () =>
-    appMode &&
-    !navigationLocked.value &&
-    dialogs.value === 0 &&
-    (list.data?.length ?? 0) > 1,
+  canSwipe: () => appMode && !navigationLocked.value && dialogs.value === 0,
   hasPrev: () => activeIndex.value > 0,
-  hasNext: () =>
-    activeIndex.value >= 0 && activeIndex.value < (list.data?.length ?? 0) - 1,
+  hasNext: () => true,
   onStep: stepMobilePortfolio,
 });
+function enterFromRight() {
+  const items = list.data ?? [];
+  if (items.length) {
+    pendingEdge.value = "";
+    selectMobilePortfolio(items[items.length - 1]!.id);
+  } else {
+    pendingEdge.value = "last";
+  }
+  portfolioSwipe.playSlide("right");
+}
+defineExpose({ enterFromRight });
 onBeforeUnmount(() => {
   portfolioSwipe.cleanup();
   document.removeEventListener("click", closeActions, true);
@@ -297,7 +330,7 @@ watch(
       </button>
     </div>
     <div
-      v-else-if="current"
+      v-else
       class="m-swipe-stage"
       :class="{
         'is-swiping': portfolioSwipe.swiping.value,
@@ -306,15 +339,16 @@ watch(
       }"
       :style="
         portfolioSwipe.dragX.value !== 0
-          ? { transform: `translateX(${portfolioSwipe.dragX.value}px)` }
+          ? { transform: `translate3d(${portfolioSwipe.dragX.value}px, 0, 0)` }
           : undefined
       "
       @touchstart.passive="portfolioSwipe.onTouchStart"
-      @touchmove.passive="portfolioSwipe.onTouchMove"
+      @touchmove="portfolioSwipe.onTouchMove"
       @touchend="portfolioSwipe.onTouchEnd"
       @touchcancel="portfolioSwipe.onTouchCancel"
     >
       <LedgerOverview
+        v-if="current"
         :key="current.id"
         :account="current"
         :portfolio="current"
@@ -322,12 +356,12 @@ watch(
         @account="emit('account', { id: $event, portfolio: current.name })"
         @locate="emit('locate', { ...$event, portfolio: current.name })"
       />
-    </div>
-    <div v-else-if="list.data && !list.loading" class="m-empty-card">
-      <strong class="m-empty-title">暂无账户组合</strong>
-      <p>
-        在网页端创建账户组合后，即可在此合并查看总资产、合并收益走势与各账户贡献。
-      </p>
+      <div v-else-if="list.data && !list.loading" class="m-empty-card">
+        <strong class="m-empty-title">暂无账户组合</strong>
+        <p>
+          在网页端创建账户组合后，即可在此合并查看总资产、合并收益走势与各账户贡献。
+        </p>
+      </div>
     </div>
   </section>
   <section v-else aria-label="账户组合" class="lp-portfolios">

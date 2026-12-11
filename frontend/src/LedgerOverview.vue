@@ -19,9 +19,11 @@ import {
 } from "./ledgerReturns";
 import {
   money,
+  signedWholeMoney,
   singleValuationEvidence,
   todayShanghai,
   validDay,
+  wholeMoney,
   type AnalysisBasis,
 } from "./ledgerView";
 import { useLedgerRead } from "./useLedgerRead";
@@ -577,7 +579,9 @@ watch([() => props.refreshKey, cacheEpoch], () => {
       <div class="m-returns-sub">
         <div class="lp-assets">
           <span>账本总资产 ({{ account.currency }})</span>
-          <strong>{{ maskMoney(money(summary.data?.latest_assets)) }}</strong>
+          <strong>{{
+            maskMoney(wholeMoney(summary.data?.latest_assets))
+          }}</strong>
         </div>
         <div>
           <span>区间收益 ({{ account.currency }})</span>
@@ -591,7 +595,7 @@ watch([() => props.refreshKey, cacheEpoch], () => {
             "
             >{{
               result?.profit.value
-                ? `${result.profit.value.startsWith("-") ? "" : "+"}${maskMoney(money(result.profit.value))}`
+                ? maskMoney(signedWholeMoney(result.profit.value))
                 : "—"
             }}</strong
           >
@@ -727,7 +731,7 @@ watch([() => props.refreshKey, cacheEpoch], () => {
         }}</strong>
         <p v-if="singleValuation">
           截至 {{ singleValuation.date }} 累计净投入
-          {{ maskMoney(money(singleValuation.net)) }}
+          {{ maskMoney(wholeMoney(singleValuation.net)) }}
           {{ account.currency }}，记录两次以上不同日期的总资产后即可生成走势。
         </p>
         <p v-else>调整时间区间或补充不同日期的总资产记录后可查看走势。</p>
@@ -783,7 +787,7 @@ watch([() => props.refreshKey, cacheEpoch], () => {
       <h2 :id="titleID" class="sr-only">组合表现</h2>
 
       <div class="m-hero-figure">
-        <strong>{{ maskMoney(money(result?.closing?.assets)) }}</strong>
+        <strong>{{ maskMoney(wholeMoney(result?.closing?.assets)) }}</strong>
       </div>
       <p class="m-portfolio-date-line">
         {{
@@ -809,7 +813,7 @@ watch([() => props.refreshKey, cacheEpoch], () => {
             "
             >{{
               result?.profit.value
-                ? `${result.profit.value.startsWith("-") ? "" : "+"}${maskMoney(money(result.profit.value))}`
+                ? maskMoney(signedWholeMoney(result.profit.value))
                 : "—"
             }}</strong
           >

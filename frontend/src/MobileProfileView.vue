@@ -129,7 +129,7 @@ async function logout() {
       <div class="m-pref-row">
         <div class="m-pref-text">
           <strong>手势交互</strong>
-          <small>左右滑动切换组合与账户，下拉刷新数据</small>
+          <small>左右滑动切换组合、账户与底部页签，下拉刷新数据</small>
         </div>
         <span class="m-pref-tag">已开启</span>
       </div>

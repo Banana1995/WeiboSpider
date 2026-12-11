@@ -82,8 +82,17 @@ const managementTab = ref("info");
 const refreshKey = ref(0);
 const records = ref<InstanceType<typeof AccountRecords>>();
 const holdingsRef = ref<InstanceType<typeof LedgerHoldings>>();
+const portfoliosRef = ref<InstanceType<typeof LedgerPortfolios>>();
 type AppTab = "portfolios" | "holdings" | "returns" | "records" | "profile";
+const APP_TABS: readonly AppTab[] = [
+  "portfolios",
+  "holdings",
+  "returns",
+  "records",
+  "profile",
+];
 const appTab = ref<AppTab>("holdings");
+const activeTabIndex = computed(() => APP_TABS.indexOf(appTab.value));
 const mobileAccountStrip = ref<HTMLElement>();
 let releaseTabBack: (() => void) | null = null;
 let releaseDrillBack: (() => void) | null = null;
@@ -157,18 +166,21 @@ function validAccountsList(items: Account[]): boolean {
 }
 async function loadAccounts(preferred = selected.value) {
   const generation = ++accountRequest;
-  selected.value = preferred;
+  const explicitPreferred = preferred !== "";
+  if (explicitPreferred) selected.value = preferred;
   await hydrateLedgerPersist();
   if (generation !== accountRequest) return;
   const cached = peekPersisted<Account[]>(ACCOUNTS_CACHE_KEY);
   if (cached?.value && validAccountsList(cached.value)) {
     accounts.data = cached.value;
-    selected.value = cached.value.some((a) => a.id === preferred)
-      ? preferred
+    const target = explicitPreferred ? preferred : selected.value;
+    selected.value = cached.value.some((a) => a.id === target)
+      ? target
       : (orderedAccounts.value[0]?.id ?? "");
   } else {
     accounts.clear();
   }
+  const selectionBeforeFetch = selected.value;
   await accounts.load(async (signal) => {
     const first = await requestConditional<Page<Account>>(
       `/accounts${query({ limit: "100" })}`,
@@ -222,15 +234,27 @@ async function loadAccounts(preferred = selected.value) {
     return items;
   });
   if (generation === accountRequest && accounts.data) {
-    // Default to the first tab in the saved order, not the server's id order.
-    selected.value = accounts.data.some((a) => a.id === preferred)
-      ? preferred
+    // Preserve any account the user already switched to while the background
+    // /accounts refresh was in flight, otherwise default to the first saved tab.
+    const userChanged =
+      selected.value !== "" && selected.value !== selectionBeforeFetch;
+    const target = userChanged
+      ? selected.value
+      : explicitPreferred
+        ? preferred
+        : selected.value;
+    const nextSelected = accounts.data.some((a) => a.id === target)
+      ? target
       : (orderedAccounts.value[0]?.id ?? "");
+    const selectionChanged = selected.value !== nextSelected;
+    selected.value = nextSelected;
     await nextTick();
     if (generation !== accountRequest) return;
-    document
-      .getElementById(`account-tab-${selected.value}`)
-      ?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
+    if (!appMode || selectionChanged) {
+      document
+        .getElementById(`account-tab-${selected.value}`)
+        ?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
+    }
     if (
       generation === accountRequest &&
       importedAccount.value === selected.value &&
@@ -498,25 +522,69 @@ function selectAppAccount(id: string) {
     }
   });
 }
+function scrollPageTop() {
+  if (window.scrollY > 0) {
+    window.scrollTo({ top: 0, behavior: "instant" });
+  }
+}
 function stepAppAccount(delta: -1 | 1) {
   const list = orderedAccounts.value;
+  if (appTab.value === "profile") {
+    if (delta === -1) {
+      const last = list[list.length - 1];
+      if (last) selectAppAccount(last.id);
+      selectAppTab("records");
+      scrollPageTop();
+    }
+    return;
+  }
   const idx = activeAccountIndex.value;
-  if (idx < 0) return;
-  const target = list[idx + delta];
-  if (target) selectAppAccount(target.id);
+  const target = idx >= 0 ? list[idx + delta] : undefined;
+  if (target) {
+    selectAppAccount(target.id);
+    return;
+  }
+  const nextTab = APP_TABS[activeTabIndex.value + delta];
+  if (!nextTab) return;
+  if (nextTab === "portfolios") {
+    selectAppTab("portfolios");
+    scrollPageTop();
+    void nextTick(() => portfoliosRef.value?.enterFromRight());
+    return;
+  }
+  if (nextTab === "profile") {
+    selectAppTab("profile");
+    scrollPageTop();
+    return;
+  }
+  const edgeAccount = delta === 1 ? list[0] : list[list.length - 1];
+  if (edgeAccount) selectAppAccount(edgeAccount.id);
+  selectAppTab(nextTab);
+  scrollPageTop();
+}
+function enterHoldingsFromPortfolios() {
+  const first = orderedAccounts.value[0];
+  if (first) selectAppAccount(first.id);
+  selectAppTab("holdings");
+  scrollPageTop();
+  accountSwipe.playSlide("left");
 }
 const accountSwipe = useAccountSwipe({
   canSwipe: () =>
     appMode &&
-    appTab.value !== "profile" &&
     appTab.value !== "portfolios" &&
     !navigationLocked.value &&
-    workspace.dialogs.value === 0 &&
-    orderedAccounts.value.length > 1,
-  hasPrev: () => activeAccountIndex.value > 0,
+    workspace.dialogs.value === 0,
+  hasPrev: () =>
+    appTab.value === "profile"
+      ? true
+      : activeAccountIndex.value > 0 || activeTabIndex.value > 0,
   hasNext: () =>
-    activeAccountIndex.value >= 0 &&
-    activeAccountIndex.value < orderedAccounts.value.length - 1,
+    appTab.value === "profile"
+      ? false
+      : (activeAccountIndex.value >= 0 &&
+          activeAccountIndex.value < orderedAccounts.value.length - 1) ||
+        activeTabIndex.value < APP_TABS.length - 1,
   onStep: stepAppAccount,
 });
 function handleAppRefresh() {
@@ -532,6 +600,7 @@ const pullToRefresh = usePullToRefresh({
     appMode &&
     appTab.value !== "profile" &&
     !navigationLocked.value &&
+    !accountSwipe.swiping.value &&
     workspace.dialogs.value === 0,
   onRefresh: handleAppRefresh,
 });
@@ -809,11 +878,11 @@ onBeforeUnmount(() => {
         }"
         :style="
           appMode && accountSwipe.dragX.value !== 0
-            ? { transform: `translateX(${accountSwipe.dragX.value}px)` }
+            ? { transform: `translate3d(${accountSwipe.dragX.value}px, 0, 0)` }
             : undefined
         "
         @touchstart.passive="accountSwipe.onTouchStart"
-        @touchmove.passive="accountSwipe.onTouchMove"
+        @touchmove="accountSwipe.onTouchMove"
         @touchend="accountSwipe.onTouchEnd"
         @touchcancel="accountSwipe.onTouchCancel"
       >
@@ -872,10 +941,12 @@ onBeforeUnmount(() => {
           <div v-show="appTab === 'portfolios'" class="m-tab-pane">
             <LedgerPortfolios
               v-if="portfoliosOpened && accounts.data"
+              ref="portfoliosRef"
               :accounts="accounts.data"
               :refresh-key="refreshKey"
               @account="viewPortfolioAccount"
               @locate="locatePortfolioRecord"
+              @edge-next="enterHoldingsFromPortfolios"
             />
           </div>
           <div v-show="appTab === 'holdings'" class="m-tab-pane">

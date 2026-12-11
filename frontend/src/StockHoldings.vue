@@ -22,6 +22,7 @@ import {
   type Account,
 } from "./ledger";
 import { holdingMoney, holdingNumber } from "./holdings";
+import { signedWholeMoney, wholeMoney } from "./ledgerView";
 import { cashByCurrency } from "./cashBalances";
 import { groupClosed } from "./closedPositions";
 import {
@@ -412,6 +413,46 @@ const openPositionsCount = computed(
   () =>
     read.data?.items.filter((row) => /[1-9]/.test(row.quantity)).length ?? 0,
 );
+function subtractCents(a: string, b: string): string | null {
+  const toCents = (s: string) => {
+    const neg = s.startsWith("-");
+    const [w = "0", f = ""] = (neg ? s.slice(1) : s).split(".");
+    const c = BigInt(w || "0") * 100n + BigInt(f.padEnd(2, "0").slice(0, 2));
+    return neg ? -c : c;
+  };
+  try {
+    const diff = toCents(a) - toCents(b);
+    const neg = diff < 0n;
+    const abs = neg ? -diff : diff;
+    return `${neg ? "-" : ""}${abs / 100n}.${(abs % 100n).toString().padStart(2, "0")}`;
+  } catch {
+    return null;
+  }
+}
+const heroCashDisplay = computed(() => {
+  const book = read.data;
+  if (!book) return { primary: "—", showBreakdown: false };
+  const totals = cashTotals.value;
+  if (!totals.length) {
+    return { primary: wholeMoney(book.cash), showBreakdown: false };
+  }
+  if (totals.length === 1 && totals[0]!.currency === props.account.currency) {
+    return { primary: wholeMoney(totals[0]!.amount), showBreakdown: false };
+  }
+  if (book.total_assets !== null && book.positions_value !== null) {
+    const converted = subtractCents(book.total_assets, book.positions_value);
+    if (converted !== null) {
+      return { primary: wholeMoney(converted), showBreakdown: true };
+    }
+  }
+  if (totals.length === 1) {
+    return {
+      primary: `${wholeMoney(totals[0]!.amount)} ${totals[0]!.currency}`,
+      showBreakdown: false,
+    };
+  }
+  return { primary: "分币种", showBreakdown: true };
+});
 const totalOpenProfit = computed<string | null>(() => {
   const openRows =
     read.data?.items.filter((row) => /[1-9]/.test(row.quantity)) ?? [];
@@ -512,9 +553,7 @@ defineExpose({ load, openAction, refreshPrices });
         >
       </div>
       <div class="m-hero-figure">
-        <strong>{{
-          maskMoney(holdingNumber(read.data?.total_assets, 2))
-        }}</strong>
+        <strong>{{ maskMoney(wholeMoney(read.data?.total_assets)) }}</strong>
       </div>
       <p v-if="read.data && !read.data.complete" class="m-hero-note">
         {{
@@ -527,20 +566,15 @@ defineExpose({ load, openAction, refreshPrices });
         <div class="m-hero-stat">
           <span class="m-hero-stat-label">持仓市值</span>
           <strong class="m-hero-stat-val">{{
-            maskMoney(holdingNumber(read.data?.positions_value, 2))
+            maskMoney(wholeMoney(read.data?.positions_value))
           }}</strong>
         </div>
         <div class="m-hero-stat">
           <span class="m-hero-stat-label">现金余额</span>
-          <strong v-if="cashTotals.length" class="m-hero-stat-val">{{
-            maskMoney(
-              cashTotals
-                .map((t) => `${holdingMoney(t.amount)} ${t.currency}`)
-                .join(" / "),
-            )
-          }}</strong>
-          <strong v-else class="m-hero-stat-val">{{
-            maskMoney(holdingNumber(read.data?.cash, 2))
+          <strong class="m-hero-stat-val">{{
+            heroCashDisplay.primary === "分币种"
+              ? "分币种"
+              : maskMoney(heroCashDisplay.primary)
           }}</strong>
         </div>
         <div class="m-hero-stat">
@@ -555,7 +589,7 @@ defineExpose({ load, openAction, refreshPrices });
                     ? 'm-hero-down'
                     : ''
               "
-              >{{ maskMoney(signed(totalOpenProfit)) }}</strong
+              >{{ maskMoney(signedWholeMoney(totalOpenProfit)) }}</strong
             >
           </template>
           <template v-else>
@@ -563,6 +597,22 @@ defineExpose({ load, openAction, refreshPrices });
             <strong class="m-hero-stat-val">{{ openPositionsCount }} 只</strong>
           </template>
         </div>
+      </div>
+      <div
+        v-if="heroCashDisplay.showBreakdown && cashTotals.length"
+        class="m-hero-cash-bar"
+        aria-label="原币现金明细"
+      >
+        <span class="m-hero-cash-tag">原币现金</span>
+        <span class="m-hero-cash-items">
+          <span
+            v-for="t in cashTotals"
+            :key="t.currency"
+            class="m-hero-cash-item"
+          >
+            {{ maskMoney(wholeMoney(t.amount)) }} <em>{{ t.currency }}</em>
+          </span>
+        </span>
       </div>
     </section>
 
@@ -653,7 +703,7 @@ defineExpose({ load, openAction, refreshPrices });
               :class="{ 'is-missing': row.account_market_value === null }"
             >
               <template v-if="row.account_market_value !== null"
-                >≈ {{ maskMoney(holdingMoney(row.account_market_value)) }}
+                >≈ {{ maskMoney(wholeMoney(row.account_market_value)) }}
                 {{ account.currency }}</template
               >
               <template v-else>{{ accountCurrencyName }}估值暂缺</template>
@@ -661,7 +711,7 @@ defineExpose({ load, openAction, refreshPrices });
           </span>
           <span class="m-holding-right">
             <strong class="m-holding-val"
-              >{{ maskMoney(holdingMoney(row.market_value))
+              >{{ maskMoney(wholeMoney(row.market_value))
               }}<small
                 v-if="row.instrument.currency !== account.currency"
                 class="m-val-ccy"
@@ -669,7 +719,7 @@ defineExpose({ load, openAction, refreshPrices });
               ></strong
             >
             <span class="m-holding-pnl" :class="stockTone(primaryProfit(row))">
-              <span>{{ maskMoney(signed(primaryProfit(row))) }}</span>
+              <span>{{ maskMoney(signedWholeMoney(primaryProfit(row))) }}</span>
               <em class="m-holding-rate">{{ percent(primaryRate(row)) }}</em>
             </span>
           </span>
@@ -729,7 +779,7 @@ defineExpose({ load, openAction, refreshPrices });
           </span>
           <span class="m-holding-right">
             <strong class="m-holding-val" :class="stockTone(row.profit)">{{
-              maskMoney(signed(row.profit))
+              maskMoney(signedWholeMoney(row.profit))
             }}</strong>
             <span class="m-holding-pnl" :class="stockTone(row.profit)">{{
               percent(row.profitRate)
@@ -1177,7 +1227,7 @@ defineExpose({ load, openAction, refreshPrices });
                   >持仓市值 ({{ detail.instrument.currency }})</span
                 >
                 <strong class="m-stock-big-val">{{
-                  maskMoney(holdingMoney(detail.market_value))
+                  maskMoney(wholeMoney(detail.market_value))
                 }}</strong>
                 <span
                   v-if="detail.instrument.currency !== account.currency"
@@ -1188,7 +1238,7 @@ defineExpose({ load, openAction, refreshPrices });
                 >
                   <template v-if="detail.account_market_value !== null"
                     >≈
-                    {{ maskMoney(holdingMoney(detail.account_market_value)) }}
+                    {{ maskMoney(wholeMoney(detail.account_market_value)) }}
                     {{ account.currency }}</template
                   >
                   <template v-else>{{ accountCurrencyName }}估值暂缺</template>
@@ -1206,7 +1256,7 @@ defineExpose({ load, openAction, refreshPrices });
               <div class="m-stock-pnl-item">
                 <span class="m-kv-label">持仓盈亏</span>
                 <strong :class="stockTone(detail.metrics.profit)">{{
-                  maskMoney(signed(detail.metrics.profit))
+                  maskMoney(signedWholeMoney(detail.metrics.profit))
                 }}</strong>
                 <em :class="stockTone(detail.metrics.profit_rate)">{{
                   percent(detail.metrics.profit_rate)
@@ -1215,7 +1265,7 @@ defineExpose({ load, openAction, refreshPrices });
               <div class="m-stock-pnl-item">
                 <span class="m-kv-label">个股累计盈亏</span>
                 <strong :class="stockTone(detail.metrics.total_profit)">{{
-                  maskMoney(signed(detail.metrics.total_profit))
+                  maskMoney(signedWholeMoney(detail.metrics.total_profit))
                 }}</strong>
                 <em :class="stockTone(detail.metrics.total_rate)">{{
                   percent(detail.metrics.total_rate)

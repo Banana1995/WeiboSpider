@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { ref } from "vue";
-import { money } from "./ledgerView";
+import { money, signedWholeMoney, wholeMoney } from "./ledgerView";
 import {
   returnPercent,
   returnReasons,
@@ -72,7 +72,7 @@ const reason = (m: ReturnMetric) =>
               <span class="m-market-tag">{{ m.currency }}</span>
             </div>
             <strong class="m-contrib-assets">{{
-              maskMoney(money(m.assets))
+              maskMoney(wholeMoney(m.assets))
             }}</strong>
           </div>
           <div class="m-contrib-mid">
@@ -101,7 +101,7 @@ const reason = (m: ReturnMetric) =>
                 >{{
                   m.profit.value === null
                     ? "—"
-                    : `${m.profit.value.startsWith("-") ? "" : "+"}${maskMoney(money(m.profit.value))}`
+                    : maskMoney(signedWholeMoney(m.profit.value))
                 }}</span
               >
               <em
@@ -167,7 +167,7 @@ const reason = (m: ReturnMetric) =>
     <footer class="m-contrib-total">
       <span>组合合计</span>
       <div class="m-contrib-total-right">
-        <strong>{{ maskMoney(money(basis.closing?.assets)) }}</strong>
+        <strong>{{ maskMoney(wholeMoney(basis.closing?.assets)) }}</strong>
         <span
           :class="
             basis.returns.profit.value === null
@@ -181,7 +181,7 @@ const reason = (m: ReturnMetric) =>
           {{
             basis.returns.profit.value === null
               ? "—"
-              : `${basis.returns.profit.value.startsWith("-") ? "" : "+"}${maskMoney(money(basis.returns.profit.value))}`
+              : maskMoney(signedWholeMoney(basis.returns.profit.value))
           }}
         </span>
       </div>

@@ -442,6 +442,23 @@ test.describe.serial("mobile ledger app end-to-end", () => {
     expect(maotaiBox!.y).toBeLessThan(680);
     await expectNoHorizontalOverflow(page);
 
+    // 卡片金额四舍五入为整数，账户总资金下方三列均匀分布不截断
+    await expect(page.locator(".m-hero-figure strong").first()).toHaveText(
+      /^\d{1,3}(,\d{3})*$/,
+    );
+    const statVals = page.locator(".m-hero-card .m-hero-stat-val");
+    await expect(statVals.nth(0)).toHaveText(/^\d{1,3}(,\d{3})*$/);
+    await expect(statVals.nth(1)).toHaveText("20,000");
+    await expect(statVals.nth(2)).toHaveText("3 只");
+    const clippedStats = await statVals.evaluateAll(
+      (nodes) =>
+        nodes.filter((el) => el.scrollWidth > el.clientWidth + 1).length,
+    );
+    expect(clippedStats).toBe(0);
+    await expect(maotaiRow.locator(".m-holding-val")).toHaveText(
+      /^\d{1,3}(,\d{3})*$/,
+    );
+
     await page.screenshot({
       path: "/tmp/ledger-v4-holdings.png",
       fullPage: false,
@@ -490,6 +507,78 @@ test.describe.serial("mobile ledger app end-to-end", () => {
       "aria-selected",
       "true",
     );
+
+    // 账户边界继续滑动切换底部 Tab：持仓(首账户)右滑 -> 组合(末组合) -> 左滑回持仓(首账户)
+    await dispatchTouchSwipe(page, ".m-swipe-stage", 80, 200, 310, 204);
+    await expect(tabbar.getByRole("button", { name: "组合" })).toHaveAttribute(
+      "aria-current",
+      "page",
+    );
+    await expect(
+      page
+        .locator('[data-test="app-portfolio-strip"]')
+        .getByRole("tab", { name: /港股精选组合/ }),
+    ).toHaveAttribute("aria-selected", "true");
+
+    await dispatchTouchSwipe(
+      page,
+      ".m-portfolios-screen .m-swipe-stage",
+      310,
+      200,
+      80,
+      204,
+    );
+    await expect(tabbar.getByRole("button", { name: "持仓" })).toHaveAttribute(
+      "aria-current",
+      "page",
+    );
+    await expect(strip.getByRole("tab", { name: /A股主账户/ })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
+
+    // 切到末账户「稳健定投账户」后继续左滑 -> 收益(首账户) -> 右滑回持仓(末账户)
+    await strip.getByRole("tab", { name: /稳健定投账户/ }).click();
+    await expect(
+      strip.getByRole("tab", { name: /稳健定投账户/ }),
+    ).toHaveAttribute("aria-selected", "true");
+    await dispatchTouchSwipe(page, ".m-swipe-stage", 310, 200, 80, 204);
+    await expect(tabbar.getByRole("button", { name: "收益" })).toHaveAttribute(
+      "aria-current",
+      "page",
+    );
+    await expect(strip.getByRole("tab", { name: /A股主账户/ })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
+    await dispatchTouchSwipe(page, ".m-swipe-stage", 80, 200, 310, 204);
+    await expect(tabbar.getByRole("button", { name: "持仓" })).toHaveAttribute(
+      "aria-current",
+      "page",
+    );
+    await expect(
+      strip.getByRole("tab", { name: /稳健定投账户/ }),
+    ).toHaveAttribute("aria-selected", "true");
+
+    // 记录(末账户)继续左滑 -> 我的 -> 右滑回记录(末账户)
+    await tabbar.getByRole("button", { name: "记录" }).click();
+    await expect(
+      strip.getByRole("tab", { name: /稳健定投账户/ }),
+    ).toHaveAttribute("aria-selected", "true");
+    await dispatchTouchSwipe(page, ".m-swipe-stage", 310, 200, 80, 204);
+    await expect(tabbar.getByRole("button", { name: "我的" })).toHaveAttribute(
+      "aria-current",
+      "page",
+    );
+    await expect(page.locator(".m-profile-view")).toBeVisible();
+    await dispatchTouchSwipe(page, ".m-swipe-stage", 80, 260, 310, 264);
+    await expect(tabbar.getByRole("button", { name: "记录" })).toHaveAttribute(
+      "aria-current",
+      "page",
+    );
+    await expect(
+      strip.getByRole("tab", { name: /稳健定投账户/ }),
+    ).toHaveAttribute("aria-selected", "true");
   });
 
   test("bottom sheets dismiss via scrim tap, body swipe-down, and Android back button", async ({
@@ -924,5 +1013,38 @@ test.describe.serial("mobile ledger app end-to-end", () => {
         ),
       )
       .toBe(true);
+
+    // Cold-start swipe while background /accounts revalidation is still in flight
+    // must keep the user-selected account instead of snapping back to account #1.
+    let releaseAccounts!: () => void;
+    const accountsHeld = new Promise<void>((resolve) => {
+      releaseAccounts = resolve;
+    });
+    let intercepted = false;
+    await page.route("**/api/platform/ledger/accounts*", async (route) => {
+      if (!intercepted) {
+        intercepted = true;
+        await accountsHeld;
+      }
+      await route.continue();
+    });
+
+    await page.reload();
+    const strip = page.locator('[data-test="app-account-strip"]');
+    await expect(strip.getByRole("tab", { name: /A股主账户/ })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
+    await dispatchTouchSwipe(page, ".m-swipe-stage", 310, 200, 80, 204);
+    await expect(
+      strip.getByRole("tab", { name: /港美股账户/ }),
+    ).toHaveAttribute("aria-selected", "true");
+
+    releaseAccounts();
+    await page.waitForTimeout(300);
+    await expect(
+      strip.getByRole("tab", { name: /港美股账户/ }),
+    ).toHaveAttribute("aria-selected", "true");
+    await expect(page.getByText("美团-W").first()).toBeVisible();
   });
 });

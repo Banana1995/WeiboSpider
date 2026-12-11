@@ -61,6 +61,8 @@
 
 .ledger-page.m-app-shell {
   position: relative;
+  display: flex;
+  flex-direction: column;
   min-height: 100dvh;
   background: transparent;
   color: var(--m-ink);
@@ -285,6 +287,9 @@
 
 /* ---------- Main Container & Swipe Physics ---------- */
 .m-app-shell .m-main {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
   width: 100%;
   max-width: 100%;
   margin: 0;
@@ -293,15 +298,21 @@
 }
 
 .m-app-shell .lp-app-body {
-  display: block;
+  display: flex;
+  flex-direction: column;
+  flex: 1;
 }
 
 .m-tab-pane {
-  display: block;
+  display: flex;
+  flex-direction: column;
+  flex: 1;
 }
 
 .m-swipe-stage {
-  transition: transform 0.24s cubic-bezier(0.22, 1, 0.36, 1);
+  flex: 1;
+  min-height: calc(100dvh - 156px);
+  transition: transform 0.22s cubic-bezier(0.22, 1, 0.36, 1);
   touch-action: pan-y;
 }
 
@@ -473,9 +484,10 @@
 }
 
 .m-hero-stats {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 10px;
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
   margin-top: 20px;
   padding-top: 16px;
   border-top: 1px solid var(--m-hairline);
@@ -486,7 +498,18 @@
   flex-direction: column;
   align-items: flex-start;
   gap: 4px;
+  flex: 0 1 auto;
   min-width: 0;
+}
+
+.ledger-page.m-app-shell .m-hero-stat:nth-child(2) {
+  align-items: center;
+  text-align: center;
+}
+
+.ledger-page.m-app-shell .m-hero-stat:last-child {
+  align-items: flex-end;
+  text-align: right;
 }
 
 .m-hero-stat-label {
@@ -498,14 +521,61 @@
 
 .m-hero-stat-val {
   display: block;
-  width: 100%;
-  overflow: hidden;
-  text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: 14px;
+  font-size: 15px;
   font-weight: 650;
+  letter-spacing: -0.015em;
   font-variant-numeric: tabular-nums;
   color: var(--m-ink);
+}
+
+.m-hero-cash-bar,
+.m-detail-cash-bar {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 1px dashed var(--m-hairline);
+  font-size: 11px;
+  color: var(--m-muted);
+}
+
+.m-detail-cash-bar {
+  margin-top: 8px;
+  padding: 8px 14px;
+  border-top: 0;
+  border-radius: 12px;
+  background: rgba(238, 242, 248, 0.5);
+}
+
+.m-hero-cash-tag {
+  flex-shrink: 0;
+  font-weight: 500;
+  color: var(--m-subtle);
+}
+
+.m-hero-cash-items {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 4px 10px;
+  font-variant-numeric: tabular-nums;
+}
+
+.m-hero-cash-item {
+  font-weight: 600;
+  color: var(--m-ink);
+  white-space: nowrap;
+}
+
+.m-hero-cash-item em {
+  font-style: normal;
+  font-size: 10px;
+  font-weight: 600;
+  color: var(--m-subtle);
 }
 
 .m-hero-up {
@@ -2153,7 +2223,9 @@
 
 /* ---------- Portfolios Screen (Liquid Glass) ---------- */
 .m-portfolios-screen {
-  display: block;
+  display: flex;
+  flex-direction: column;
+  flex: 1;
 }
 
 .m-empty-title {
@@ -2948,9 +3020,10 @@
 }
 
 .m-detail-kpis {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 8px;
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
   padding: 14px 16px;
   border-radius: 16px;
   background: rgba(238, 242, 248, 0.65);
@@ -2959,21 +3032,33 @@
 .m-detail-kpi {
   display: flex;
   flex-direction: column;
+  align-items: flex-start;
   gap: 4px;
+  flex: 0 1 auto;
   min-width: 0;
+}
+
+.m-detail-kpi:nth-child(2) {
+  align-items: center;
+  text-align: center;
+}
+
+.m-detail-kpi:last-child {
+  align-items: flex-end;
+  text-align: right;
 }
 
 .m-detail-kpi span {
   font-size: 11px;
   color: var(--m-subtle);
+  white-space: nowrap;
 }
 
 .m-detail-kpi strong {
-  font-size: 14px;
+  font-size: 15px;
   font-weight: 700;
+  letter-spacing: -0.015em;
   font-variant-numeric: tabular-nums;
-  overflow: hidden;
-  text-overflow: ellipsis;
   white-space: nowrap;
 }
 

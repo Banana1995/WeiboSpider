@@ -3,6 +3,7 @@ import { computed, ref, useId, watch } from "vue";
 import LedgerDialog from "./LedgerDialog.vue";
 import { useLedgerWorkspace } from "./useLedgerWorkspace";
 import { holdingMoney, holdingNumber } from "./holdings";
+import { signedWholeMoney, wholeMoney } from "./ledgerView";
 import { appMode } from "./appMode";
 import { maskMoney } from "./appPrivacy";
 import {
@@ -31,6 +32,29 @@ const rows = computed(() => {
 const detail = computed(() =>
   rows.value.find((row) => row.channel === selectedChannel.value),
 );
+const detailCashDisplay = computed(() => {
+  const row = detail.value;
+  if (!row) return { primary: "—", showBreakdown: false };
+  if (row.cash.length === 1 && row.cash[0]!.currency === props.book.currency) {
+    return { primary: wholeMoney(row.cash[0]!.amount), showBreakdown: false };
+  }
+  if (row.cash.length > 0 && row.cash_value !== null) {
+    return { primary: wholeMoney(row.cash_value), showBreakdown: true };
+  }
+  if (row.cash.length === 1) {
+    return {
+      primary: `${wholeMoney(row.cash[0]!.amount)} ${row.cash[0]!.currency}`,
+      showBreakdown: false,
+    };
+  }
+  if (row.cash.length > 1) {
+    return { primary: "分币种", showBreakdown: true };
+  }
+  return {
+    primary: row.cash_value === null ? "未登记" : wholeMoney(row.cash_value),
+    showBreakdown: false,
+  };
+});
 watch(detail, (row) => {
   if (!row) selectedChannel.value = null;
 });
@@ -109,7 +133,7 @@ const share = (channel: string) => {
         :style="{ background: part.color, flexGrow: part.share }"
       />
     </div>
-    <div class="m-ch-rail" data-no-account-swipe>
+    <div class="m-ch-rail">
       <button
         v-for="(row, index) in rows"
         :key="row.channel"
@@ -128,7 +152,7 @@ const share = (channel: string) => {
         </span>
         <strong class="m-ch-amount">{{
           maskMoney(
-            holdingMoney(
+            wholeMoney(
               row.total_assets !== null
                 ? row.total_assets
                 : row.positions_value,
@@ -142,7 +166,7 @@ const share = (channel: string) => {
               v-if="row.profit !== null"
               class="m-ch-pnl"
               :class="stockTone(row.profit)"
-              >{{ maskMoney(signed(row.profit)) }}</span
+              >{{ maskMoney(signedWholeMoney(row.profit)) }}</span
             >
           </template>
           <template v-else>仅现金</template>
@@ -237,29 +261,40 @@ const share = (channel: string) => {
       <div class="m-detail-kpis">
         <div class="m-detail-kpi">
           <span>持仓市值</span>
-          <strong>{{ maskMoney(holdingMoney(detail.positions_value)) }}</strong>
+          <strong>{{ maskMoney(wholeMoney(detail.positions_value)) }}</strong>
         </div>
         <div class="m-detail-kpi">
           <span>现金余额</span>
-          <strong v-if="detail.cash.length">{{
-            maskMoney(
-              detail.cash
-                .map((c) => `${holdingMoney(c.amount)} ${c.currency}`)
-                .join(" / "),
-            )
-          }}</strong>
-          <strong v-else>{{
-            detail.cash_value === null
-              ? "未登记"
-              : maskMoney(holdingMoney(detail.cash_value))
+          <strong>{{
+            detailCashDisplay.primary === "未登记" ||
+            detailCashDisplay.primary === "分币种"
+              ? detailCashDisplay.primary
+              : maskMoney(detailCashDisplay.primary)
           }}</strong>
         </div>
         <div class="m-detail-kpi">
           <span>持仓盈亏</span>
           <strong :class="stockTone(detail.profit)">{{
-            detail.profit === null ? "—" : maskMoney(signed(detail.profit))
+            detail.profit === null
+              ? "—"
+              : maskMoney(signedWholeMoney(detail.profit))
           }}</strong>
         </div>
+      </div>
+      <div
+        v-if="detailCashDisplay.showBreakdown && detail.cash.length"
+        class="m-detail-cash-bar"
+      >
+        <span class="m-hero-cash-tag">原币现金</span>
+        <span class="m-hero-cash-items">
+          <span
+            v-for="c in detail.cash"
+            :key="c.currency"
+            class="m-hero-cash-item"
+          >
+            {{ maskMoney(wholeMoney(c.amount)) }} <em>{{ c.currency }}</em>
+          </span>
+        </span>
       </div>
 
       <p v-if="!detail.holdings.length" class="m-empty-inline">
@@ -300,7 +335,7 @@ const share = (channel: string) => {
           </div>
           <div class="m-holding-right">
             <strong class="m-holding-val"
-              >{{ maskMoney(holdingMoney(h.market_value))
+              >{{ maskMoney(wholeMoney(h.market_value))
               }}<small
                 v-if="h.item.instrument.currency !== book.currency"
                 class="m-val-ccy"
@@ -308,7 +343,7 @@ const share = (channel: string) => {
               ></strong
             >
             <span class="m-holding-pnl" :class="stockTone(h.profit)">{{
-              h.profit === null ? "—" : maskMoney(signed(h.profit))
+              h.profit === null ? "—" : maskMoney(signedWholeMoney(h.profit))
             }}</span>
           </div>
         </div>

@@ -7,7 +7,9 @@ import {
   money,
   recordKind,
   recordPage,
+  signedWholeMoney,
   validDay,
+  wholeMoney,
   type AccountRecordPage,
 } from "./ledgerView";
 import { useLedgerRead } from "./useLedgerRead";
@@ -372,15 +374,13 @@ onBeforeUnmount(() => {
               class="m-record-primary"
               :class="r.flow.startsWith('-') ? 'stock-loss' : 'stock-gain'"
             >
-              {{
-                r.flow.startsWith("-")
-                  ? `-${maskMoney(money((r.reporting?.flow ?? r.flow).replace(/^-/, "")))}`
-                  : `+${maskMoney(money(r.reporting?.flow ?? r.flow))}`
-              }}
+              {{ maskMoney(signedWholeMoney(r.reporting?.flow ?? r.flow)) }}
             </strong>
             <strong v-else class="m-record-primary">
               {{
-                maskMoney(money(r.reporting?.total_assets ?? r.total_assets))
+                maskMoney(
+                  wholeMoney(r.reporting?.total_assets ?? r.total_assets),
+                )
               }}
             </strong>
             <span class="m-record-secondary">
@@ -392,7 +392,9 @@ onBeforeUnmount(() => {
               >
                 总资产
                 {{
-                  maskMoney(money(r.reporting?.total_assets ?? r.total_assets))
+                  maskMoney(
+                    wholeMoney(r.reporting?.total_assets ?? r.total_assets),
+                  )
                 }}
               </template>
               <template v-else-if="r.channel_assets?.length">

@@ -64,7 +64,12 @@ for i in $(seq 1 30); do
         "${COMPOSE[@]}" exec -T market-entry nginx -t
         echo ""
         echo "✓ 更新成功"
-        "${COMPOSE[@]}" exec -T site-tls caddy reload --config /etc/caddy/Caddyfile
+        # 单文件 bind mount 在 git pull 替换 inode 后，容器内看到的仍是旧文件，需检测并重建。
+        if ! "${COMPOSE[@]}" exec -T site-tls cat /etc/caddy/Caddyfile | cmp -s - deploy/Caddyfile; then
+            "${COMPOSE[@]}" up -d --force-recreate site-tls >/dev/null
+        else
+            "${COMPOSE[@]}" exec -T site-tls caddy reload --config /etc/caddy/Caddyfile
+        fi
         curl --retry 12 --retry-all-errors --retry-delay 5 --connect-timeout 5 -fsS https://gaomanyi.site/login -o /dev/null || exit 1
         echo "全站登录: https://gaomanyi.site/login"
         exit 0

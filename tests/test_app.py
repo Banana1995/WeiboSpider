@@ -589,3 +589,93 @@ class TestIncrementalEndpoint:
     def test_incremental_endpoint_exists(self, client):
         rv = client.post('/api/crawl/incremental')
         assert rv.status_code in (200, 409)
+
+
+class TestXueqiuMultiAuthorConfigAPI:
+    def test_get_config_defaults_and_authors(self, client):
+        import app as app_module
+        app_module.DB.insert_tweet({
+            '_id': 'w1', 'mblogid': 'Mw1', 'user_id': '3962719063',
+            'content': 'wb', 'created_at': '2026-01-01 10:00:00',
+            'platform': 'weibo', 'screen_name': '微博博主',
+        })
+        app_module.DB.insert_tweet({
+            '_id': 'xq1', 'mblogid': '1', 'user_id': '8790885129',
+            'content': 'xq', 'created_at': '2026-01-01 10:00:00',
+            'platform': 'xueqiu', 'screen_name': '雪球大V',
+        })
+        rv = client.get('/api/config')
+        assert rv.status_code == 200
+        data = json.loads(rv.data)
+        assert data['xq_user_ids'] == ['8790885129']
+        assert data['xq_user_id'] == '8790885129'
+        assert data['authors'] == {
+            'weibo': [{'user_id': '3962719063', 'screen_name': '微博博主', 'count': 1}],
+            'xueqiu': [{'user_id': '8790885129', 'screen_name': '雪球大V', 'count': 1}],
+        }
+
+    def test_get_config_falls_back_to_legacy_xq_user_id(self, client):
+        import app as app_module
+        app_module.DB.set_config('xq_user_id', '123456')
+        data = json.loads(client.get('/api/config').data)
+        assert data['xq_user_ids'] == ['123456']
+        assert data['xq_user_id'] == '123456'
+
+    def test_post_xq_user_ids_normalizes_syncs_and_allows_empty(self, client):
+        rv = client.post('/api/config', json={'xq_user_ids': [' 100 ', '200', '100', '']})
+        assert rv.status_code == 200
+        data = json.loads(rv.data)
+        assert data['xq_user_ids'] == ['100', '200']
+        assert data['xq_user_id'] == '100'
+
+        cfg = json.loads(client.get('/api/config').data)
+        assert cfg['xq_user_ids'] == ['100', '200']
+        assert cfg['xq_user_id'] == '100'
+
+        # Saving only xq_cookie must not alter xq_user_ids / xq_user_id.
+        rv = client.post('/api/config', json={'xq_cookie': 'xq_a_token=abc'})
+        assert rv.status_code == 200
+        cfg = json.loads(client.get('/api/config').data)
+        assert cfg['xq_user_ids'] == ['100', '200']
+        assert cfg['xq_user_id'] == '100'
+
+        # Explicit empty list stays empty instead of resurrecting default.
+        rv = client.post('/api/config', json={'xq_user_ids': []})
+        assert rv.status_code == 200
+        cfg = json.loads(client.get('/api/config').data)
+        assert cfg['xq_user_ids'] == []
+        assert cfg['xq_user_id'] == ''
+
+    def test_post_xq_user_ids_rejects_non_numeric_values(self, client):
+        rv = client.post('/api/config', json={'xq_user_ids': ['https://xueqiu.com/u/100']})
+        assert rv.status_code == 400
+        data = json.loads(rv.data)
+        assert '纯数字' in data['error']
+
+        rv2 = client.post('/api/config', json={'xq_user_id': 'bad-id'})
+        assert rv2.status_code == 400
+
+    def test_post_legacy_xq_user_id_syncs_list(self, client):
+        rv = client.post('/api/config', json={'xq_user_id': '778899'})
+        assert rv.status_code == 200
+        cfg = json.loads(client.get('/api/config').data)
+        assert cfg['xq_user_id'] == '778899'
+        assert cfg['xq_user_ids'] == ['778899']
+
+    def test_crawl_xueqiu_endpoint_forwards_user_id(self, client):
+        import app as app_module
+        calls = []
+
+        class FakeScheduler:
+            def manual_xueqiu(self, mode='full', user_id=None):
+                calls.append((mode, user_id))
+                return {'status': 'started', 'message': 'ok'}
+
+        old = app_module.SCHEDULER
+        app_module.SCHEDULER = FakeScheduler()
+        try:
+            rv = client.post('/api/crawl/xueqiu', json={'mode': 'full', 'user_id': '200'})
+            assert rv.status_code == 200
+            assert calls == [('full', '200')]
+        finally:
+            app_module.SCHEDULER = old

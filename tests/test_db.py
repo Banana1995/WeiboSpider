@@ -715,3 +715,77 @@ class TestAnnotations:
         assert db.delete_annotation('a1') is True
         assert db.delete_annotation('a1') is False
         assert len(db.get_annotations('1')) == 0
+
+
+class TestAuthorsAndXueqiuQueue:
+    def test_insert_tweet_can_skip_xueqiu_comment_queue(self, db):
+        db.insert_tweet({
+            '_id': 'xq1', 'mblogid': '1', 'user_id': '100',
+            'content': 'backfill post', 'created_at': '2020-01-01 10:00:00',
+            'platform': 'xueqiu', 'screen_name': '雪球甲',
+        }, queue_comment=False)
+        db.insert_tweet({
+            '_id': 'xq2', 'mblogid': '2', 'user_id': '100',
+            'content': 'daily post', 'created_at': '2020-01-02 10:00:00',
+            'platform': 'xueqiu', 'screen_name': '雪球甲',
+        }, queue_comment=True)
+        queued = [r[0] for r in db.conn.execute(
+            "SELECT tweet_id FROM xueqiu_comment_queue ORDER BY tweet_id"
+        ).fetchall()]
+        assert queued == ['xq2']
+
+    def test_insert_tweet_updates_non_empty_screen_name_on_conflict(self, db):
+        db.insert_tweet({
+            '_id': 'xq10', 'mblogid': '10', 'user_id': '100',
+            'content': 'hello', 'created_at': '2026-01-01 10:00:00',
+            'platform': 'xueqiu', 'screen_name': '旧昵称',
+        })
+        db.insert_tweet({
+            '_id': 'xq10', 'mblogid': '10', 'user_id': '100',
+            'content': 'hello', 'created_at': '2026-01-01 10:00:00',
+            'platform': 'xueqiu', 'screen_name': '新昵称',
+        })
+        assert db.get_tweet('xq10')['screen_name'] == '新昵称'
+        # Empty screen_name on recrawl should not wipe existing nickname.
+        db.insert_tweet({
+            '_id': 'xq10', 'mblogid': '10', 'user_id': '100',
+            'content': 'hello', 'created_at': '2026-01-01 10:00:00',
+            'platform': 'xueqiu', 'screen_name': '',
+        })
+        assert db.get_tweet('xq10')['screen_name'] == '新昵称'
+
+    def test_get_authors_returns_latest_screen_name_and_active_counts_by_platform(self, db):
+        db.insert_tweet({
+            '_id': 'w1', 'mblogid': 'Mw1', 'user_id': '111',
+            'content': 'wb1', 'created_at': '2026-01-01 10:00:00',
+            'platform': 'weibo', 'screen_name': '微博旧名',
+        })
+        db.insert_tweet({
+            '_id': 'w2', 'mblogid': 'Mw2', 'user_id': '111',
+            'content': 'wb2', 'created_at': '2026-01-02 10:00:00',
+            'platform': 'weibo', 'screen_name': '微博新名',
+        })
+        db.insert_tweet({
+            '_id': 'xq1', 'mblogid': '1', 'user_id': '200',
+            'content': 'xq1', 'created_at': '2026-01-01 10:00:00',
+            'platform': 'xueqiu', 'screen_name': '雪球甲',
+        })
+        db.insert_tweet({
+            '_id': 'xq2', 'mblogid': '2', 'user_id': '300',
+            'content': 'xq2', 'created_at': '2026-01-02 10:00:00',
+            'platform': 'xueqiu', 'screen_name': '雪球乙',
+        })
+        db.insert_tweet({
+            '_id': 'xq3', 'mblogid': '3', 'user_id': '300',
+            'content': 'xq3', 'created_at': '2026-01-03 10:00:00',
+            'platform': 'xueqiu', 'screen_name': '',
+        })
+        db.batch_delete(['xq1'])
+
+        assert db.get_authors('weibo') == [
+            {'user_id': '111', 'screen_name': '微博新名', 'count': 2},
+        ]
+        assert db.get_authors('xueqiu') == [
+            {'user_id': '300', 'screen_name': '雪球乙', 'count': 2},
+            {'user_id': '200', 'screen_name': '雪球甲', 'count': 0},
+        ]

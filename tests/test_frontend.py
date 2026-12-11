@@ -433,3 +433,61 @@ class TestSearchUI:
         idx = body.index('} else if (isSearch) {')
         branch = body[idx:body.index('} else if (isPs)', idx)]
         assert "$('cards-container').innerHTML = '';" in branch
+
+
+class TestConfigPanelRefactorAndAuthorFilter:
+    def test_config_panel_has_three_decoupled_subtabs_and_panes(self):
+        assert 'id="config-summary"' in INDEX_HTML
+        for name in ('weibo', 'xueqiu', 'general'):
+            assert f'data-config-tab="{name}"' in INDEX_HTML
+            assert f'id="config-pane-{name}"' in INDEX_HTML
+        assert 'function switchConfigTab(' in INDEX_HTML
+
+    def test_each_setting_lives_in_its_own_platform_pane(self):
+        wb_start = INDEX_HTML.index('id="config-pane-weibo"')
+        xq_start = INDEX_HTML.index('id="config-pane-xueqiu"')
+        gen_start = INDEX_HTML.index('id="config-pane-general"')
+        gen_end = INDEX_HTML.index('id="author-filter-bar"')
+
+        wb_pane = INDEX_HTML[wb_start:xq_start]
+        xq_pane = INDEX_HTML[xq_start:gen_start]
+        gen_pane = INDEX_HTML[gen_start:gen_end]
+
+        assert 'id="cookie-input"' in wb_pane
+        assert 'id="uid-list"' in wb_pane
+        assert 'id="start-date"' in wb_pane
+        assert 'id="xq-cookie-input"' not in wb_pane
+
+        assert 'id="xq-cookie-input"' in xq_pane
+        assert 'id="xq-uid-list"' in xq_pane
+        assert 'id="xq-uid-input"' in xq_pane
+        assert 'id="xq-user-id-input"' not in INDEX_HTML
+
+        assert 'id="schedule-enabled"' in gen_pane
+        assert 'id="oss-access-key-id"' in gen_pane
+        assert 'id="start-date"' not in gen_pane
+
+    def test_xueqiu_multi_author_management_functions_exist(self):
+        assert 'async function addXqUid()' in INDEX_HTML
+        assert 'async function removeXqUid(' in INDEX_HTML
+        assert 'async function saveXqUids()' in INDEX_HTML
+        assert 'async function triggerXueqiuUser(' in INDEX_HTML
+
+    def test_standalone_author_filter_bar_supports_weibo_and_xueqiu_independently(self):
+        assert 'id="author-filter-bar"' in INDEX_HTML
+        assert 'let activeWeiboAuthor =' in INDEX_HTML
+        assert 'let activeXueqiuAuthor =' in INDEX_HTML
+        assert 'function renderAuthorFilterBar()' in INDEX_HTML
+        load_start = INDEX_HTML.index('async function loadTweets()')
+        load_end = INDEX_HTML.index('function renderCard(', load_start)
+        load_body = INDEX_HTML[load_start:load_end]
+        assert 'activeXueqiuAuthor' in load_body
+        assert 'activeWeiboAuthor' in load_body
+        assert '!isXq && activeUserFilter' not in load_body
+
+    def test_config_drawer_aligns_subtab_with_active_main_tab_on_open(self):
+        start = INDEX_HTML.index('function toggleConfigPanel()')
+        end = INDEX_HTML.index('function exportPDF()', start)
+        body = INDEX_HTML[start:end]
+        assert "currentTab === 'xueqiu'" in body
+        assert "switchConfigTab(" in body

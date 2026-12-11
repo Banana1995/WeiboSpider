@@ -215,17 +215,20 @@ class CrawlScheduler:
         threading.Thread(target=self._execute_incremental, daemon=True).start()
         return {'status': 'started', 'message': '增量同步已启动'}
 
-    def manual_xueqiu(self, mode='full'):
+    def manual_xueqiu(self, mode='full', user_id=None):
         """Crawl xueqiu user timeline. mode='full' or 'incremental'."""
         if self.crawl_xueqiu_func is None:
             return {'status': 'error', 'message': '雪球抓取未配置'}
         if self._xq_running or self._xq_comment_running:
             return {'status': 'rejected', 'message': '雪球抓取正在运行中'}
         self._xq_cancelled = False
-        threading.Thread(target=self._execute_xueqiu_job,
-                         kwargs={'mode': mode, 'with_comments': mode == 'incremental'},
-                         daemon=True).start()
-        return {'status': 'started', 'message': '雪球同步已启动'}
+        threading.Thread(
+            target=self._execute_xueqiu_job,
+            kwargs={'mode': mode, 'with_comments': mode == 'incremental', 'user_id': user_id},
+            daemon=True,
+        ).start()
+        scope = f' (用户 {user_id})' if user_id else ''
+        return {'status': 'started', 'message': f'雪球同步已启动{scope}'}
 
     def manual_xueqiu_comments(self, mode='ps'):
         """Crawl comments for xueqiu posts. mode='ps' (PS图 posts) or 'all'."""
@@ -263,7 +266,7 @@ class CrawlScheduler:
     def xueqiu_comment_cancelled(self):
         return self._xq_comment_cancelled
 
-    def _execute_xueqiu_job(self, mode='full', with_comments=False):
+    def _execute_xueqiu_job(self, mode='full', with_comments=False, user_id=None):
         if not self._xq_lock.acquire(blocking=False):
             logger.warning("Xueqiu crawl already running, skip")
             return {'status': 'skipped', 'message': '雪球抓取正在运行中'}
@@ -272,7 +275,10 @@ class CrawlScheduler:
             self._xq_cancelled = False
             self._xq_comment_cancelled = False
             self._xq_last_result = None
-            result = self.crawl_xueqiu_func(self, mode=mode)
+            call_kwargs = {'mode': mode}
+            if user_id is not None:
+                call_kwargs['user_id'] = user_id
+            result = self.crawl_xueqiu_func(self, **call_kwargs)
             self._xq_last_result = result
             logger.info("Xueqiu crawl finished: %s", result)
             if with_comments and (result or {}).get('status') == 'completed':

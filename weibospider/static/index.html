@@ -25,16 +25,44 @@ body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-
 .toolbar-actions { display: flex; flex-wrap: wrap; min-width: 0; gap: 6px; align-items: center; }
 .toolbar-actions .btn { white-space: nowrap; }
 
-/* Config row */
-.config-section { background: #fff; border: 1px solid #e0e0e0; border-radius: 8px; padding: 12px 14px; margin: 10px 0; }
-.config-section h3 { font-size: 13px; color: #666; margin-bottom: 8px; font-weight: normal; }
+/* Config row & author tags */
+.config-group { padding: 12px 14px; background: #fafbfc; border: 1px solid #ebedf0; border-radius: 8px; }
+.config-group-head { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; margin-bottom: 8px; flex-wrap: wrap; }
+.config-group h3 { font-size: 13px; color: #1f2937; font-weight: 600; margin: 0; }
+.config-hint { font-size: 11.5px; color: #6b7280; margin-top: 6px; line-height: 1.5; }
 .uid-list { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
-.uid-tag { background: #e8f0fe; color: #1a73e8; padding: 4px 10px; border-radius: 20px; font-size: 12px; display: flex; align-items: center; gap: 6px; }
-.uid-tag .remove { cursor: pointer; font-weight: bold; opacity: 0.5; }
+.uid-empty { font-size: 12px; color: #9ca3af; padding: 4px 0; }
+.uid-tag { background: #fff6ed; border: 1px solid #f4d1ae; color: #8a4308; padding: 4px 8px 4px 10px; border-radius: 999px; font-size: 12px; display: inline-flex; align-items: center; gap: 6px; }
+.uid-tag.xueqiu { background: #eef5fb; border-color: #bfd8ee; color: #1c527a; }
+.uid-tag-name { font-weight: 500; }
+.uid-tag-id { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11px; opacity: 0.72; }
+.uid-tag .btn-crawl-mini { font-size: 11px; padding: 2px 7px; border-radius: 999px; border: none; cursor: pointer; background: #e67e22; color: #fff; font-weight: 600; }
+.uid-tag .btn-crawl-mini:hover { background: #cf6d17; }
+.uid-tag.xueqiu .btn-crawl-mini { background: #3377aa; }
+.uid-tag.xueqiu .btn-crawl-mini:hover { background: #265f8a; }
+.uid-tag .remove { cursor: pointer; font-weight: bold; opacity: 0.55; padding: 0 2px; line-height: 1; background: none; border: none; color: inherit; font-size: 14px; }
 .uid-tag .remove:hover { opacity: 1; color: #e74c3c; }
-.uid-input-row { display: flex; gap: 6px; }
-.uid-input-row input { flex: 1; padding: 6px 10px; border: 1px solid #ddd; border-radius: 6px; font-size: 12px; outline: none; }
+.uid-input-row { display: flex; gap: 6px; align-items: center; }
+.uid-input-row input { flex: 1; min-width: 0; padding: 6px 10px; border: 1px solid #d5dae0; border-radius: 6px; font-size: 12px; outline: none; background: #fff; }
 .uid-input-row input:focus { border-color: #4a9eff; }
+.oss-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin-bottom: 8px; }
+.oss-grid input { width: 100%; min-width: 0; padding: 6px 10px; border: 1px solid #d5dae0; border-radius: 6px; font-size: 12px; outline: none; background: #fff; }
+.oss-grid input:focus { border-color: #4a9eff; }
+@media (max-width: 600px) {
+  .oss-grid { grid-template-columns: 1fr; }
+}
+
+/* Author filter bar above feed */
+.author-filter-bar { display: none; align-items: center; gap: 6px; flex-wrap: wrap; background: #fff; border: 1px solid #e4e7eb; border-radius: 8px; padding: 8px 12px; margin: 10px 0 4px; }
+.author-filter-bar.show { display: flex; }
+.author-filter-label { font-size: 12px; color: #6b7280; white-space: nowrap; margin-right: 2px; }
+.author-chip { border: 1px solid #d7dce2; border-radius: 999px; padding: 3px 10px; font-size: 12px; color: #374151; background: #fff; cursor: pointer; display: inline-flex; align-items: center; gap: 5px; transition: background 0.15s, border-color 0.15s, color 0.15s; }
+.author-chip:hover { border-color: #9ca3af; background: #f9fafb; }
+.author-chip.archived { border-style: dashed; color: #6b7280; }
+.author-chip-count { font-size: 11px; opacity: 0.72; }
+.author-filter-bar.platform-weibo .author-chip.active { background: #e67e22; border-color: #e67e22; color: #fff; font-weight: 600; }
+.author-filter-bar.platform-xueqiu .author-chip.active { background: #3377aa; border-color: #3377aa; color: #fff; font-weight: 600; }
+.author-chip:focus-visible, .config-tab:focus-visible, .config-panel-header:focus-visible { outline: 2px solid #4a9eff; outline-offset: 2px; }
 
 /* Sticky header (toolbar + tabs) */
 .sticky-header { position: sticky; top: 0; z-index: 100; background: #fff; box-shadow: 0 1px 3px rgba(0,0,0,0.08); }
@@ -286,12 +314,28 @@ body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-
 .log-status.cancelled { color:#f39c12; }
 
 /* Collapsible config panel */
-.config-panel { border: 1px solid #e0e0e0; border-radius: 8px; margin: 10px 0; overflow: hidden; }
-.config-panel-header { padding: 10px 14px; background: #f8f8f8; cursor: pointer; display: flex; justify-content: space-between; align-items: center; font-size: 13px; font-weight: 600; color: #666; user-select: none; }
-.config-panel-header:hover { background: #f0f0f0; }
-.config-panel-body { display: none; padding: 12px; flex-direction: column; gap: 12px; }
+.config-panel { border: 1px solid #dfe3e8; border-radius: 10px; margin: 10px 0; overflow: hidden; background: #fff; }
+.config-panel-header { width: 100%; border: none; padding: 10px 14px; background: #f8f9fa; cursor: pointer; display: flex; justify-content: space-between; align-items: center; gap: 10px; font: inherit; font-size: 13px; font-weight: 600; color: #374151; user-select: none; text-align: left; }
+.config-panel-header:hover { background: #f1f3f5; }
+.config-header-left { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; min-width: 0; }
+.config-summary { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; font-weight: normal; font-size: 11.5px; color: #6b7280; }
+.config-summary-pill { background: #fff; border: 1px solid #e2e6ea; border-radius: 999px; padding: 1px 8px; white-space: nowrap; }
+.config-summary-pill.on { color: #1f7a44; border-color: #bce3cb; background: #f1fbf5; }
+.config-panel-body { display: none; flex-direction: column; border-top: 1px solid #ebedf0; background: #fff; }
 .config-panel-body.open { display: flex; }
-.config-panel-body .config-section { margin: 0; }
+.config-tabs { display: flex; flex-wrap: wrap; gap: 4px; padding: 0 14px; border-bottom: 1px solid #ebedf0; background: #fafbfc; }
+.config-tab { border: none; background: none; padding: 9px 12px; font: inherit; font-size: 12.5px; font-weight: 500; color: #6b7280; cursor: pointer; display: inline-flex; align-items: center; gap: 6px; border-bottom: 2px solid transparent; margin-bottom: -1px; white-space: nowrap; }
+.config-tab:hover { color: #1f2937; }
+.config-tab-dot { width: 7px; height: 7px; border-radius: 50%; flex-shrink: 0; }
+.config-tab[data-config-tab="weibo"] .config-tab-dot { background: #e67e22; }
+.config-tab[data-config-tab="xueqiu"] .config-tab-dot { background: #3377aa; }
+.config-tab[data-config-tab="general"] .config-tab-dot { background: #64748b; }
+.config-tab.active[data-config-tab="weibo"] { color: #c8640f; border-bottom-color: #e67e22; font-weight: 600; }
+.config-tab.active[data-config-tab="xueqiu"] { color: #215b86; border-bottom-color: #3377aa; font-weight: 600; }
+.config-tab.active[data-config-tab="general"] { color: #334155; border-bottom-color: #64748b; font-weight: 600; }
+.config-tab-count { font-size: 11px; padding: 0 6px; border-radius: 999px; background: #eef0f3; color: #52606d; }
+.config-pane { display: none; flex-direction: column; gap: 12px; padding: 14px; }
+.config-pane.active { display: flex; }
 
 /* Global search */
 .search-input { padding: 6px 10px; border: 1px solid #ddd; border-radius: 6px; font-size: 12px; outline: none; width: 200px; }
@@ -380,88 +424,129 @@ mark { background: #fff3a3; color: inherit; padding: 0 1px; border-radius: 2px; 
   </div>
 
   <div class="config-panel">
-    <div class="config-panel-header" onclick="toggleConfigPanel()">
-      <span>配置</span>
+    <button type="button" class="config-panel-header" id="config-panel-header" aria-expanded="false" onclick="toggleConfigPanel()">
+      <span class="config-header-left">
+        <span>配置</span>
+        <span class="config-summary" id="config-summary"></span>
+      </span>
       <span id="config-toggle">展开 ▼</span>
-    </div>
+    </button>
     <div class="config-panel-body" id="config-panel-body">
-      <div class="config-section">
-        <h3>Cookie</h3>
-        <div id="cookie-expiry-info" style="font-size:11px;margin-bottom:4px;display:none;"></div>
-        <div id="cookie-status" style="font-size:11px;color:#888;margin-bottom:6px;"></div>
-        <div class="uid-input-row">
-          <input type="text" id="cookie-input" placeholder="粘贴微博 Cookie">
-          <button class="btn btn-sm btn-primary" onclick="saveCookie()">保存</button>
+      <div class="config-tabs" role="tablist" aria-label="配置分组">
+        <button type="button" class="config-tab active" role="tab" aria-selected="true" data-config-tab="weibo">
+          <span class="config-tab-dot" aria-hidden="true"></span>微博
+          <span class="config-tab-count" id="cfg-count-weibo">0</span>
+        </button>
+        <button type="button" class="config-tab" role="tab" aria-selected="false" data-config-tab="xueqiu">
+          <span class="config-tab-dot" aria-hidden="true"></span>雪球
+          <span class="config-tab-count" id="cfg-count-xueqiu">0</span>
+        </button>
+        <button type="button" class="config-tab" role="tab" aria-selected="false" data-config-tab="general">
+          <span class="config-tab-dot" aria-hidden="true"></span>通用
+        </button>
+      </div>
+
+      <div class="config-pane active" id="config-pane-weibo" role="tabpanel">
+        <div class="config-group">
+          <div class="config-group-head">
+            <h3>微博 Cookie</h3>
+          </div>
+          <div id="cookie-expiry-info" style="font-size:11.5px;margin-bottom:4px;display:none;"></div>
+          <div id="cookie-status" style="font-size:11.5px;color:#888;margin-bottom:8px;"></div>
+          <div class="uid-input-row">
+            <input type="text" id="cookie-input" placeholder="粘贴微博 Cookie">
+            <button type="button" class="btn btn-sm btn-primary" onclick="saveCookie()">保存</button>
+          </div>
+        </div>
+
+        <div class="config-group">
+          <div class="config-group-head">
+            <h3>监控的微博博主</h3>
+          </div>
+          <div class="uid-list" id="uid-list"></div>
+          <div class="uid-input-row">
+            <input type="text" id="uid-input" placeholder="输入微博 UID，回车添加">
+            <button type="button" class="btn btn-sm btn-primary" onclick="addUid()">添加</button>
+          </div>
+        </div>
+
+        <div class="config-group">
+          <div class="config-group-head">
+            <h3>全量抓取时间范围</h3>
+          </div>
+          <div class="uid-input-row">
+            <input type="date" id="start-date" onchange="saveDates()" style="flex:1;">
+            <span style="color:#888;padding:0 4px;">~</span>
+            <input type="date" id="end-date" onchange="saveDates()" style="flex:1;">
+          </div>
+          <div class="config-hint">仅用于「微博抓取」全量模式，不影响微博定时增量与雪球同步。</div>
         </div>
       </div>
 
-      <div class="config-section">
-        <h3>雪球 Cookie</h3>
-        <div id="xq-cookie-status" style="font-size:11px;color:#888;margin-bottom:6px;"></div>
-        <div class="uid-input-row">
-          <input type="text" id="xq-cookie-input" placeholder="粘贴雪球 Cookie">
-          <button class="btn btn-sm btn-primary" onclick="saveXqCookie()">保存</button>
+      <div class="config-pane" id="config-pane-xueqiu" role="tabpanel">
+        <div class="config-group">
+          <div class="config-group-head">
+            <h3>雪球 Cookie</h3>
+          </div>
+          <div id="xq-cookie-status" style="font-size:11.5px;color:#888;margin-bottom:8px;"></div>
+          <div class="uid-input-row">
+            <input type="text" id="xq-cookie-input" placeholder="粘贴雪球 Cookie">
+            <button type="button" class="btn btn-sm btn-primary" onclick="saveXqCookie()">保存</button>
+          </div>
         </div>
-        <div class="uid-input-row" style="margin-top:6px;">
-          <input type="text" id="xq-user-id-input" placeholder="雪球用户 ID（默认 8790885129）" style="flex:1;">
-          <button class="btn btn-sm" onclick="saveXqCookie()">保存用户</button>
+
+        <div class="config-group">
+          <div class="config-group-head">
+            <h3>监控的雪球博主</h3>
+          </div>
+          <div class="uid-list" id="xq-uid-list"></div>
+          <div class="uid-input-row">
+            <input type="text" id="xq-uid-input" inputmode="numeric" placeholder="输入雪球用户 ID（纯数字），回车添加">
+            <button type="button" class="btn btn-sm btn-primary" onclick="addXqUid()">添加</button>
+          </div>
+          <div class="config-hint">新增博主会在下次「雪球增量」或每天 21:00 定时同步时自动拉取全部历史帖子；也可点击标签上的「抓取」单独拉取。</div>
         </div>
       </div>
 
-      <div class="config-section">
-        <h3>阿里云 OSS</h3>
-        <div id="oss-status" style="font-size:11px;color:#888;margin-bottom:6px;"></div>
-        <div class="uid-input-row">
-          <input type="text" id="oss-access-key-id" placeholder="AccessKey ID" style="flex:1;">
+      <div class="config-pane" id="config-pane-general" role="tabpanel">
+        <div class="config-group">
+          <div class="config-group-head">
+            <h3>定时调度</h3>
+          </div>
+          <div style="display:flex;align-items:center;gap:8px;margin-bottom:8px;">
+            <input type="checkbox" id="schedule-enabled" onchange="saveSchedule()">
+            <label for="schedule-enabled" style="font-size:12.5px;cursor:pointer;">启用定时抓取</label>
+          </div>
+          <p style="font-size:12px;color:#6b7280;margin:0;line-height:1.6;">
+            抓取窗口：北京时间 7:00 – 22:00<br>
+            微博约每 62 分钟抓一次 · 评论约每 47 分钟抓一次<br>
+            微博任务附带 0–5 分钟随机波动<br>
+            雪球每天 21:00 增量同步帖子及评论
+          </p>
         </div>
-        <div class="uid-input-row" style="margin-top:6px;">
-          <input type="password" id="oss-access-key-secret" placeholder="AccessKey Secret（留空则不改动）" style="flex:1;">
-        </div>
-        <div class="uid-input-row" style="margin-top:6px;">
-          <input type="text" id="oss-bucket" placeholder="Bucket 名称" style="flex:1;">
-        </div>
-        <div class="uid-input-row" style="margin-top:6px;">
-          <input type="text" id="oss-endpoint" placeholder="Endpoint 如 oss-cn-hangzhou.aliyuncs.com" style="flex:1;">
-        </div>
-        <div class="uid-input-row" style="margin-top:6px;">
-          <input type="text" id="oss-url-prefix" placeholder="URL 前缀（可空，默认 bucket.endpoint）" style="flex:1;">
-          <button class="btn btn-sm btn-primary" onclick="saveOssConfig()">保存</button>
-        </div>
-      </div>
 
-      <div class="config-section">
-        <h3>时间范围</h3>
-        <div class="uid-input-row">
-          <input type="date" id="start-date" onchange="saveDates()" style="flex:1;">
-          <span style="color:#888;padding:0 4px;">~</span>
-          <input type="date" id="end-date" onchange="saveDates()" style="flex:1;">
-        </div>
-      </div>
-
-      <div class="config-section">
-        <h3>定时调度</h3>
-        <div style="display:flex;align-items:center;gap:8px;margin-bottom:8px;">
-          <input type="checkbox" id="schedule-enabled" onchange="saveSchedule()">
-          <label for="schedule-enabled" style="font-size:12px;">启用定时抓取</label>
-        </div>
-        <p style="font-size:12px;color:#888;margin:0;line-height:1.6;">
-          抓取窗口：北京时间 7:00 – 22:00<br>
-          微博约每 62 分钟抓一次 · 评论约每 47 分钟抓一次<br>
-          微博任务附带 0–5 分钟随机波动<br>
-          雪球每天 21:00 增量同步帖子及评论
-        </p>
-      </div>
-
-      <div class="config-section">
-        <h3>监控的博主</h3>
-        <div class="uid-list" id="uid-list"></div>
-        <div class="uid-input-row">
-          <input type="text" id="uid-input" placeholder="输入 UID，回车添加">
-          <button class="btn btn-sm btn-primary" onclick="addUid()">添加</button>
+        <div class="config-group">
+          <div class="config-group-head">
+            <h3>阿里云 OSS</h3>
+            <span style="font-size:11.5px;color:#6b7280;">用于笔记粘贴图片</span>
+          </div>
+          <div id="oss-status" style="font-size:11.5px;color:#888;margin-bottom:8px;"></div>
+          <div class="oss-grid">
+            <input type="text" id="oss-access-key-id" placeholder="AccessKey ID">
+            <input type="password" id="oss-access-key-secret" placeholder="AccessKey Secret（留空则不改动）">
+            <input type="text" id="oss-bucket" placeholder="Bucket 名称">
+            <input type="text" id="oss-endpoint" placeholder="Endpoint 如 oss-cn-hangzhou.aliyuncs.com">
+          </div>
+          <div class="uid-input-row">
+            <input type="text" id="oss-url-prefix" placeholder="URL 前缀（可空，默认 bucket.endpoint）" style="flex:1;">
+            <button type="button" class="btn btn-sm btn-primary" onclick="saveOssConfig()">保存</button>
+          </div>
         </div>
       </div>
     </div>
   </div>
+
+  <div class="author-filter-bar" id="author-filter-bar" role="group" aria-label="按博主筛选"></div>
 
   <div class="select-all" id="select-all-row">
     <input type="checkbox" id="select-all" onchange="toggleSelectAll()">
@@ -578,7 +663,12 @@ const perPage = 100;
 let currentTab = 'active';
 let selected = new Set();
 let userIDs = [];
-let activeUserFilter = '';  // empty = show all
+let xqUserIDs = [];
+let authorsByPlatform = { weibo: [], xueqiu: [] };
+let activeWeiboAuthor = '';
+let activeXueqiuAuthor = '';
+let activeConfigTab = 'weibo';
+let scheduleEnabledState = false;
 let listRequestSeq = 0;
 const pendingFavorites = new Set();
 const pendingPsMarks = new Set();
@@ -592,7 +682,9 @@ document.getElementById('btn-export').addEventListener('click', exportPDF);
 document.getElementById('btn-batch-delete').addEventListener('click', batchDelete);
 document.getElementById('btn-batch-restore').addEventListener('click', batchRestore);
 document.querySelectorAll('.tab').forEach(t => t.addEventListener('click', e => switchTab(e.target.dataset.tab)));
+document.querySelectorAll('.config-tab').forEach(t => t.addEventListener('click', () => switchConfigTab(t.dataset.configTab)));
 document.getElementById('uid-input').addEventListener('keydown', e => { if (e.key === 'Enter') addUid(); });
+document.getElementById('xq-uid-input').addEventListener('keydown', e => { if (e.key === 'Enter') addXqUid(); });
 document.getElementById('page-input').addEventListener('keydown', e => { if (e.key === 'Enter') jumpToPage(); });
 document.getElementById('notes-filters').addEventListener('submit', e => {
   e.preventDefault();
@@ -619,7 +711,21 @@ async function loadConfig() {
     const resp = await fetch('/api/config');
     const data = await resp.json();
     userIDs = data.user_ids || [];
+    xqUserIDs = Array.isArray(data.xq_user_ids)
+      ? data.xq_user_ids
+      : (data.xq_user_id ? [String(data.xq_user_id)] : []);
+    authorsByPlatform = {
+      weibo: (data.authors && data.authors.weibo) || [],
+      xueqiu: (data.authors && data.authors.xueqiu) || [],
+    };
+    if (data.schedule_enabled !== undefined) {
+      scheduleEnabledState = Boolean(data.schedule_enabled);
+      $('schedule-enabled').checked = scheduleEnabledState;
+    }
     renderUidTags();
+    renderXqUidTags();
+    renderConfigSummary();
+    renderAuthorFilterBar();
     if (data.start_date) {
       $('start-date').value = data.start_date;
       $('end-date').value = data.end_date;
@@ -669,11 +775,41 @@ async function loadConfig() {
       $('oss-status').textContent = '未配置（粘贴图片上传将失败）';
       $('oss-status').style.color = '#e74c3c';
     }
-    $('xq-user-id-input').value = data.xq_user_id || '8790885129';
-    if (data.schedule_enabled !== undefined) {
-      $('schedule-enabled').checked = data.schedule_enabled;
-    }
   } catch(e) {}
+}
+
+function switchConfigTab(tab) {
+  if (!['weibo', 'xueqiu', 'general'].includes(tab)) return;
+  activeConfigTab = tab;
+  document.querySelectorAll('.config-tab').forEach(btn => {
+    const active = btn.dataset.configTab === tab;
+    btn.classList.toggle('active', active);
+    btn.setAttribute('aria-selected', active ? 'true' : 'false');
+  });
+  ['weibo', 'xueqiu', 'general'].forEach(name => {
+    const pane = $('config-pane-' + name);
+    if (pane) pane.classList.toggle('active', name === tab);
+  });
+}
+
+function renderConfigSummary() {
+  const wbCount = $('cfg-count-weibo');
+  const xqCount = $('cfg-count-xueqiu');
+  if (wbCount) wbCount.textContent = String(userIDs.length);
+  if (xqCount) xqCount.textContent = String(xqUserIDs.length);
+  const summary = $('config-summary');
+  if (!summary) return;
+  const schedClass = scheduleEnabledState ? 'config-summary-pill on' : 'config-summary-pill';
+  const schedLabel = scheduleEnabledState ? '定时已开启' : '定时未开启';
+  summary.innerHTML =
+    `<span class="config-summary-pill">微博 ${userIDs.length} 位</span>` +
+    `<span class="config-summary-pill">雪球 ${xqUserIDs.length} 位</span>` +
+    `<span class="${schedClass}">${schedLabel}</span>`;
+}
+
+function getAuthorMeta(platform, uid) {
+  const list = authorsByPlatform[platform] || [];
+  return list.find(item => String(item.user_id) === String(uid)) || null;
 }
 
 function setDefaultDates() {
@@ -695,13 +831,16 @@ async function saveDates() {
 
 async function saveSchedule() {
   try {
+    const enabled = $('schedule-enabled').checked;
     await fetch('/api/config', {
       method: 'POST',
       headers: {'Content-Type': 'application/json'},
       body: JSON.stringify({
-        schedule_enabled: $('schedule-enabled').checked
+        schedule_enabled: enabled
       })
     });
+    scheduleEnabledState = enabled;
+    renderConfigSummary();
     toast('调度配置已保存');
   } catch(e) { toast('保存失败', true); }
 }
@@ -710,30 +849,30 @@ async function saveCookie() {
   const cookie = $('cookie-input').value.trim();
   if (!cookie) { toast('请输入 Cookie', true); return; }
   try {
-    await fetch('/api/config', {
+    const resp = await fetch('/api/config', {
       method: 'POST',
       headers: {'Content-Type': 'application/json'},
       body: JSON.stringify({cookie: cookie})
     });
-    toast('Cookie 已保存');
+    if (!resp.ok) throw new Error('save failed');
+    $('cookie-input').value = '';
+    toast('微博 Cookie 已保存');
     loadConfig();
   } catch(e) { toast('保存失败', true); }
 }
 
 async function saveXqCookie() {
-  const payload = {};
   const cookie = $('xq-cookie-input').value.trim();
-  const uid = $('xq-user-id-input').value.trim();
-  if (cookie) payload.xq_cookie = cookie;
-  if (uid) payload.xq_user_id = uid;
-  if (Object.keys(payload).length === 0) { toast('请粘贴雪球 Cookie 或输入用户 ID', true); return; }
+  if (!cookie) { toast('请粘贴雪球 Cookie', true); return; }
   try {
-    await fetch('/api/config', {
+    const resp = await fetch('/api/config', {
       method: 'POST',
       headers: {'Content-Type': 'application/json'},
-      body: JSON.stringify(payload)
+      body: JSON.stringify({xq_cookie: cookie})
     });
-    toast('雪球配置已保存');
+    if (!resp.ok) throw new Error('save failed');
+    $('xq-cookie-input').value = '';
+    toast('雪球 Cookie 已保存');
     loadConfig();
   } catch(e) { toast('保存失败', true); }
 }
@@ -763,13 +902,44 @@ async function saveOssConfig() {
 
 function renderUidTags() {
   const container = $('uid-list');
-  container.innerHTML = userIDs.map(uid => `
-    <div class="uid-tag" style="${activeUserFilter === uid ? 'border:2px solid #4a9eff;' : ''}">
-      <span onclick="filterByUser('${esc(uid)}')" style="cursor:pointer;font-weight:${activeUserFilter === uid ? 'bold' : 'normal'}">${esc(uid)}</span>
-      <button class="btn btn-sm btn-primary" onclick="event.stopPropagation(); triggerCrawl('${esc(uid)}')" style="font-size:10px;padding:2px 6px;margin-left:6px;">抓取</button>
-      <span class="remove" onclick="removeUid('${esc(uid)}')">&times;</span>
-    </div>
-  `).join('') + (activeUserFilter ? `<div style="font-size:11px;color:#4a9eff;padding-top:4px;cursor:pointer" onclick="filterByUser('')">显示全部</div>` : '');
+  if (!userIDs.length) {
+    container.innerHTML = '<div class="uid-empty">暂未添加微博博主，请在下方输入 UID 添加</div>';
+    return;
+  }
+  container.innerHTML = userIDs.map(uid => {
+    const meta = getAuthorMeta('weibo', uid);
+    const nameHtml = meta && meta.screen_name
+      ? `<span class="uid-tag-name">${esc(meta.screen_name)}</span><span class="uid-tag-id">${esc(uid)}</span>`
+      : `<span class="uid-tag-name">${esc(uid)}</span>`;
+    return `
+      <div class="uid-tag">
+        ${nameHtml}
+        <button type="button" class="btn-crawl-mini" onclick="triggerCrawl('${esc(uid)}')">抓取</button>
+        <button type="button" class="remove" aria-label="移除 ${esc(uid)}" onclick="removeUid('${esc(uid)}')">&times;</button>
+      </div>
+    `;
+  }).join('');
+}
+
+function renderXqUidTags() {
+  const container = $('xq-uid-list');
+  if (!xqUserIDs.length) {
+    container.innerHTML = '<div class="uid-empty">暂未添加雪球博主，请在下方输入纯数字用户 ID 添加</div>';
+    return;
+  }
+  container.innerHTML = xqUserIDs.map(uid => {
+    const meta = getAuthorMeta('xueqiu', uid);
+    const nameHtml = meta && meta.screen_name
+      ? `<span class="uid-tag-name">${esc(meta.screen_name)}</span><span class="uid-tag-id">${esc(uid)}</span>`
+      : `<span class="uid-tag-name">${esc(uid)}</span>`;
+    return `
+      <div class="uid-tag xueqiu">
+        ${nameHtml}
+        <button type="button" class="btn-crawl-mini" onclick="triggerXueqiuUser('${esc(uid)}')">抓取</button>
+        <button type="button" class="remove" aria-label="移除 ${esc(uid)}" onclick="removeXqUid('${esc(uid)}')">&times;</button>
+      </div>
+    `;
+  }).join('');
 }
 
 async function addUid() {
@@ -789,14 +959,124 @@ async function removeUid(uid) {
 
 async function saveUids() {
   try {
-    await fetch('/api/config', {
+    const resp = await fetch('/api/config', {
       method: 'POST',
       headers: {'Content-Type': 'application/json'},
       body: JSON.stringify({user_ids: userIDs})
     });
+    if (!resp.ok) throw new Error('save failed');
     renderUidTags();
-    toast('UID 列表已保存 (' + userIDs.length + ' 个)');
-  } catch(e) { toast('保存失败', true); }
+    renderConfigSummary();
+    renderAuthorFilterBar();
+    toast('微博博主列表已保存 (' + userIDs.length + ' 位)');
+  } catch(e) { toast('保存失败', true); loadConfig(); }
+}
+
+async function addXqUid() {
+  const input = $('xq-uid-input');
+  const uid = input.value.trim();
+  if (!uid) return;
+  if (!/^\d+$/.test(uid)) { toast('雪球用户 ID 必须为纯数字', true); return; }
+  if (xqUserIDs.includes(uid)) { toast('该雪球博主已在列表中', true); return; }
+  xqUserIDs.push(uid);
+  const ok = await saveXqUids();
+  if (ok) input.value = '';
+}
+
+async function removeXqUid(uid) {
+  xqUserIDs = xqUserIDs.filter(u => u !== uid);
+  await saveXqUids();
+}
+
+async function saveXqUids() {
+  try {
+    const resp = await fetch('/api/config', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({xq_user_ids: xqUserIDs})
+    });
+    const data = await resp.json();
+    if (!resp.ok) {
+      toast(data.error || '保存失败', true);
+      loadConfig();
+      return false;
+    }
+    xqUserIDs = data.xq_user_ids || [];
+    renderXqUidTags();
+    renderConfigSummary();
+    renderAuthorFilterBar();
+    toast('雪球博主列表已保存 (' + xqUserIDs.length + ' 位)');
+    return true;
+  } catch(e) {
+    toast('保存失败', true);
+    loadConfig();
+    return false;
+  }
+}
+
+function renderAuthorFilterBar() {
+  const bar = $('author-filter-bar');
+  if (!bar) return;
+  if (!['active', 'trash', 'xueqiu'].includes(currentTab)) {
+    bar.classList.remove('show', 'platform-weibo', 'platform-xueqiu');
+    bar.innerHTML = '';
+    return;
+  }
+  const platform = currentTab === 'xueqiu' ? 'xueqiu' : 'weibo';
+  const monitored = platform === 'xueqiu' ? xqUserIDs : userIDs;
+  const stored = authorsByPlatform[platform] || [];
+  const activeUid = platform === 'xueqiu' ? activeXueqiuAuthor : activeWeiboAuthor;
+  const byId = new Map();
+  stored.forEach(item => byId.set(String(item.user_id), item));
+
+  const entries = [];
+  const seen = new Set();
+  monitored.forEach(uid => {
+    const key = String(uid);
+    if (seen.has(key)) return;
+    seen.add(key);
+    const meta = byId.get(key);
+    entries.push({
+      user_id: key,
+      screen_name: (meta && meta.screen_name) || '',
+      count: meta ? meta.count : 0,
+      monitored: true,
+    });
+  });
+  stored.forEach(item => {
+    const key = String(item.user_id);
+    if (seen.has(key)) return;
+    if ((item.count || 0) <= 0 && activeUid !== key) return;
+    seen.add(key);
+    entries.push({
+      user_id: key,
+      screen_name: item.screen_name || '',
+      count: item.count || 0,
+      monitored: false,
+    });
+  });
+  if (activeUid && !seen.has(activeUid)) {
+    entries.push({ user_id: activeUid, screen_name: '', count: 0, monitored: false });
+  }
+
+  bar.classList.remove('platform-weibo', 'platform-xueqiu');
+  bar.classList.add('show', 'platform-' + platform);
+  const allChip = `<button type="button" class="author-chip${!activeUid ? ' active' : ''}" onclick="filterByAuthor('${platform}', '')">全部</button>`;
+  const chips = entries.map(entry => {
+    const label = entry.screen_name || entry.user_id;
+    const isActive = activeUid === entry.user_id;
+    const classes = ['author-chip'];
+    if (isActive) classes.push('active');
+    if (!entry.monitored) classes.push('archived');
+    const titleParts = [];
+    if (entry.screen_name) titleParts.push(`${entry.screen_name} (${entry.user_id})`);
+    else titleParts.push(entry.user_id);
+    titleParts.push(`${entry.count} 条`);
+    if (!entry.monitored) titleParts.push('已取消监控');
+    const countHtml = entry.count > 0 ? `<span class="author-chip-count">${entry.count}</span>` : '';
+    return `<button type="button" class="${classes.join(' ')}" title="${esc(titleParts.join(' · '))}" onclick="filterByAuthor('${platform}', '${esc(entry.user_id)}')">${esc(label)}${countHtml}</button>`;
+  }).join('');
+  bar.innerHTML = `<span class="author-filter-label">博主筛选</span>${allChip}${chips}`;
 }
 
 async function loadTweets() {
@@ -807,7 +1087,8 @@ async function loadTweets() {
   const deleted = currentTab === 'trash' ? 'only' : 'exclude';
   const platform = isXq ? 'xueqiu' : 'weibo';
   try {
-    const uidParam = !isXq && activeUserFilter ? '&user_id=' + activeUserFilter : '';
+    const activeUid = isXq ? activeXueqiuAuthor : activeWeiboAuthor;
+    const uidParam = activeUid ? '&user_id=' + encodeURIComponent(activeUid) : '';
     const resp = await fetch(`/api/tweets?page=${currentPage}&per_page=${perPage}&deleted=${deleted}&platform=${platform}${uidParam}`);
     const data = await resp.json();
     if (seq !== listRequestSeq) return;
@@ -1441,13 +1722,18 @@ function removeCardsAndAdjust(ids) {
   renderPagination();
 }
 
-function filterByUser(uid) {
-  activeUserFilter = uid;
-  renderUidTags();
+function filterByAuthor(platform, uid) {
+  if (platform === 'xueqiu') activeXueqiuAuthor = uid;
+  else activeWeiboAuthor = uid;
+  renderAuthorFilterBar();
   currentPage = 1;
   selected.clear();
   updateBatchBtn();
   loadTweets();
+}
+
+function filterByUser(uid) {
+  filterByAuthor(currentTab === 'xueqiu' ? 'xueqiu' : 'weibo', uid);
 }
 
 async function triggerCrawl(user_id) {
@@ -1504,27 +1790,37 @@ async function triggerIncremental(cookieSaved = false) {
   btn.textContent = '微博同步';
 }
 
-async function triggerXueqiu(mode) {
+async function runXueqiuCrawl(mode, userId = null) {
+  if (!userId && xqUserIDs.length === 0) { toast('请先在配置中添加雪球博主', true); return; }
   const btn = mode === 'full' ? $('btn-xueqiu') : $('btn-xueqiu-inc');
   btn.disabled = true;
-  btn.textContent = mode === 'full' ? '同步中...' : '增量中...';
+  btn.textContent = userId ? `抓取 ${userId}...` : (mode === 'full' ? '同步中...' : '增量中...');
   $('crawl-log').classList.remove('collapsed', 'error');
   $('crawl-log-toggle').textContent = '收起 ▲';
-  $('crawl-log-body').textContent = '正在启动雪球抓取...';
+  $('crawl-log-body').textContent = userId ? `正在启动雪球博主 ${userId} 抓取...` : '正在启动雪球抓取...';
   try {
+    const payload = userId ? {mode, user_id: userId} : {mode};
     const resp = await fetch('/api/crawl/xueqiu', {
       method: 'POST',
       headers: {'Content-Type': 'application/json'},
-      body: JSON.stringify({mode}),
+      body: JSON.stringify(payload),
     });
     const data = await resp.json();
     if (data.status === 'started') {
-      toast('雪球抓取已启动');
+      toast(userId ? `已启动雪球博主 ${userId} 抓取` : '雪球抓取已启动');
       $('crawl-log-body').textContent = '等待日志...';
     } else toast(data.message || data.error, true);
   } catch(e) { toast('请求失败', true); }
   btn.disabled = false;
   btn.textContent = mode === 'full' ? '雪球抓取' : '雪球增量';
+}
+
+async function triggerXueqiu(mode) {
+  return runXueqiuCrawl(mode, null);
+}
+
+async function triggerXueqiuUser(userId) {
+  return runXueqiuCrawl('full', userId);
 }
 
 async function triggerXueqiuComments(mode) {
@@ -1594,6 +1890,7 @@ async function pollCrawlStatus() {
         lastCrawlResult = key;
         reloadList();
         loadStats();
+        loadConfig();
       }
     }
   }
@@ -1729,6 +2026,7 @@ function switchTab(tab) {
   $('search-view').style.display = isSearch ? '' : 'none';
   $('notes-filters').style.display = isNotes ? 'flex' : 'none';
   $('cards-container').classList.toggle('ps-mode', isPs || isNotes);
+  renderAuthorFilterBar();
   if (isLogs) {
     loadLogs(1);
   } else if (isSearch) {
@@ -1878,8 +2176,15 @@ function toggleCrawlLog() {
 function toggleConfigPanel() {
   const body = $('config-panel-body');
   const toggle = $('config-toggle');
-  body.classList.toggle('open');
-  toggle.textContent = body.classList.contains('open') ? '收起 ▲' : '展开 ▼';
+  const header = $('config-panel-header');
+  const willOpen = !body.classList.contains('open');
+  if (willOpen) {
+    if (currentTab === 'xueqiu') switchConfigTab('xueqiu');
+    else if (currentTab === 'active' || currentTab === 'trash') switchConfigTab('weibo');
+  }
+  body.classList.toggle('open', willOpen);
+  toggle.textContent = willOpen ? '收起 ▲' : '展开 ▼';
+  if (header) header.setAttribute('aria-expanded', willOpen ? 'true' : 'false');
 }
 
 function exportPDF() {

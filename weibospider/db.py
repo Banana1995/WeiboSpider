@@ -408,7 +408,7 @@ class TweetDB:
     def __exit__(self, exc_type, exc_val, exc_tb):
         self.close()
 
-    def insert_tweet(self, item):
+    def insert_tweet(self, item, queue_comment=True):
         """Upsert by source ID; return whether a new row was inserted."""
         with self._lock:
             if not self._acquire_file_lock():
@@ -444,6 +444,8 @@ class TweetDB:
             retweet_user_id=excluded.retweet_user_id,
             retweet_pic_urls=excluded.retweet_pic_urls,
             crawl_time=excluded.crawl_time,
+            screen_name=CASE WHEN TRIM(COALESCE(excluded.screen_name, '')) != ''
+                THEN excluded.screen_name ELSE tweets.screen_name END,
             platform=excluded.platform
         """, (
                 item['_id'], item.get('mblogid'),
@@ -468,7 +470,7 @@ class TweetDB:
                 item.get('platform', 'weibo'),
                 item.get('created_at_timezone'),
             ))
-                if is_new and item.get('platform') == 'xueqiu':
+                if is_new and queue_comment and item.get('platform') == 'xueqiu':
                     self.conn.execute(
                         "INSERT OR IGNORE INTO xueqiu_comment_queue(tweet_id) VALUES (?)",
                         (item['_id'],),
@@ -683,6 +685,40 @@ class TweetDB:
             where = ('WHERE ' + ' AND '.join(conditions)) if conditions else ''
             row = self.conn.execute(f"SELECT COUNT(*) FROM tweets {where}", params).fetchone()
             return row[0]
+
+    def get_authors(self, platform):
+        """Return known authors for a platform with active post counts and latest non-empty nickname."""
+        with self._lock:
+            rows = self.conn.execute(
+                """
+                SELECT
+                    user_id,
+                    SUM(CASE WHEN deleted = 0 THEN 1 ELSE 0 END) AS active_count,
+                    COALESCE((
+                        SELECT t2.screen_name
+                        FROM tweets t2
+                        WHERE t2.platform = tweets.platform
+                          AND t2.user_id = tweets.user_id
+                          AND TRIM(COALESCE(t2.screen_name, '')) != ''
+                        ORDER BY t2.created_at DESC, t2.crawl_time DESC
+                        LIMIT 1
+                    ), '') AS screen_name
+                FROM tweets
+                WHERE platform = ?
+                  AND TRIM(COALESCE(user_id, '')) != ''
+                GROUP BY user_id
+                ORDER BY active_count DESC, user_id ASC
+                """,
+                (platform,),
+            ).fetchall()
+            return [
+                {
+                    'user_id': row['user_id'],
+                    'screen_name': row['screen_name'] or '',
+                    'count': row['active_count'],
+                }
+                for row in rows
+            ]
 
     def get_ps_tweets(self):
         """Return non-deleted PS图 posts, matched by keyword or manual mark."""

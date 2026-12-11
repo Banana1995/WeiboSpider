@@ -280,3 +280,145 @@ def test_daily_pipeline_excludes_concurrent_manual_comment_job():
         release.set()
         worker.join(5)
     assert comments == ['incremental']
+
+
+def status_for(user_id, sid, created='2026-11-03T16:30:00+00:00', screen_name=''):
+    item = status(sid, created=created)
+    item['user_id'] = int(user_id)
+    if screen_name:
+        item['user'] = {'screen_name': screen_name}
+    return item
+
+
+def test_multi_author_incremental_backfills_new_blogger_without_flooding_comment_queue(db, monkeypatch):
+    db.set_config('xq_user_ids', ['42', '99'])
+    # Existing blogger 42 already has checkpoint xq100.
+    db.insert_tweet(app._xueqiu_to_item(status_for(42, 100, screen_name='老博主')), queue_comment=False)
+    db.set_config('xq_timeline_checkpoint_42', 'xq100')
+
+    pages_by_user = {
+        '42': {1: {'statuses': [status_for(42, 101, screen_name='老博主'), status_for(42, 100, screen_name='老博主')], 'maxPage': 1}},
+        '99': {
+            1: {'statuses': [status_for(99, 202, '2020-01-02T00:00:00+00:00', '新博主')], 'maxPage': 2},
+            2: {'statuses': [status_for(99, 201, '2020-01-01T00:00:00+00:00', '新博主')], 'maxPage': 2},
+        },
+    }
+
+    def fetch(req, **kw):
+        qs = parse_qs(urlparse(req.full_url).query)
+        uid = qs['user_id'][0]
+        page = int(qs['page'][0])
+        return Response(pages_by_user[uid][page])
+
+    monkeypatch.setattr('urllib.request.urlopen', fetch)
+    result = app._crawl_xueqiu(mode='incremental')
+    assert result['status'] == 'completed'
+    assert result['stats'] == {'new': 3, 'updated': 0, 'pages': 3}
+    assert len(result['users']) == 2
+    assert db.get_config('xq_timeline_checkpoint_42') == 'xq101'
+    assert db.get_config('xq_timeline_checkpoint_99') == 'xq202'
+    # Blogger 42's daily incremental post enters queue; blogger 99's historical backfill does not.
+    queued = [r[0] for r in db.conn.execute(
+        "SELECT tweet_id FROM xueqiu_comment_queue ORDER BY tweet_id"
+    ).fetchall()]
+    assert queued == ['xq101']
+
+    # Next incremental run: blogger 99 now has a checkpoint, so new posts DO enter comment queue.
+    pages_by_user['42'] = {1: {'statuses': [status_for(42, 101, screen_name='老博主')], 'maxPage': 1}}
+    pages_by_user['99'] = {1: {'statuses': [status_for(99, 203, '2026-11-04T00:00:00+00:00', '新博主'), status_for(99, 202, screen_name='新博主')], 'maxPage': 1}}
+    result2 = app._crawl_xueqiu(mode='incremental')
+    assert result2['status'] == 'completed'
+    assert db.get_config('xq_timeline_checkpoint_99') == 'xq203'
+    queued2 = [r[0] for r in db.conn.execute(
+        "SELECT tweet_id FROM xueqiu_comment_queue ORDER BY tweet_id"
+    ).fetchall()]
+    assert queued2 == ['xq101', 'xq203']
+
+
+def test_single_author_xueqiu_crawl_targets_only_requested_user(db, monkeypatch):
+    db.set_config('xq_user_ids', ['42', '99'])
+    requested = []
+
+    def fetch(req, **kw):
+        qs = parse_qs(urlparse(req.full_url).query)
+        uid = qs['user_id'][0]
+        requested.append(uid)
+        return Response({'statuses': [status_for(uid, 501, screen_name='新博主')], 'maxPage': 1})
+
+    monkeypatch.setattr('urllib.request.urlopen', fetch)
+    result = app._crawl_xueqiu(mode='full', user_id='99')
+    assert result['status'] == 'completed'
+    assert requested == ['99']
+    assert db.get_config('xq_timeline_checkpoint_99') == 'xq501'
+    assert db.get_config('xq_timeline_checkpoint_42') is None
+
+    # Unknown user_id is rejected without network calls.
+    requested.clear()
+    rejected = app._crawl_xueqiu(mode='full', user_id='999')
+    assert rejected['status'] == 'failed'
+    assert requested == []
+
+
+def test_multi_author_crawl_continues_on_single_blogger_failure(db, monkeypatch):
+    db.set_config('xq_user_ids', ['42', '99', '77'])
+
+    def fetch(req, **kw):
+        qs = parse_qs(urlparse(req.full_url).query)
+        uid = qs['user_id'][0]
+        if uid == '99':
+            raise OSError('network down')
+        return Response({'statuses': [status_for(uid, int(uid) * 10 + 1)], 'maxPage': 1})
+
+    monkeypatch.setattr('urllib.request.urlopen', fetch)
+    result = app._crawl_xueqiu(mode='incremental')
+    assert result['status'] == 'failed'
+    assert '99' in result['error']
+    assert result['stats'] == {'new': 2, 'updated': 0, 'pages': 2}
+    assert db.get_config('xq_timeline_checkpoint_42') == 'xq421'
+    assert db.get_config('xq_timeline_checkpoint_99') == ''
+    assert db.get_config('xq_timeline_checkpoint_77') == 'xq771'
+    by_user = {u['user_id']: u['status'] for u in result['users']}
+    assert by_user == {'42': 'completed', '99': 'failed', '77': 'completed'}
+
+
+def test_empty_xueqiu_user_list_fails_clearly(db):
+    db.set_config('xq_user_ids', [])
+    result = app._crawl_xueqiu(mode='incremental')
+    assert result['status'] == 'failed'
+    assert '未配置' in result['error']
+
+
+def test_scheduler_manual_xueqiu_forwards_user_id():
+    seen = []
+
+    def posts(sch, **kw):
+        seen.append(kw)
+        return {'status': 'completed'}
+
+    sch = CrawlScheduler(None, None, posts, lambda *a, **kw: {'status': 'completed'})
+    sch._execute_xueqiu_job(mode='full', with_comments=False, user_id='99')
+    assert seen == [{'mode': 'full', 'user_id': '99'}]
+
+
+def test_multi_author_crawl_stops_immediately_on_cancel_between_bloggers(db, monkeypatch):
+    db.set_config('xq_user_ids', ['42', '99'])
+    requested = []
+
+    class FakeScheduler:
+        xueqiu_cancelled = False
+
+    sch = FakeScheduler()
+
+    def fetch(req, **kw):
+        qs = parse_qs(urlparse(req.full_url).query)
+        uid = qs['user_id'][0]
+        requested.append(uid)
+        sch.xueqiu_cancelled = True
+        return Response({'statuses': [status_for(uid, 101)], 'maxPage': 1})
+
+    monkeypatch.setattr('urllib.request.urlopen', fetch)
+    result = app._crawl_xueqiu(scheduler=sch, mode='incremental')
+    assert result['status'] == 'cancelled'
+    assert requested == ['42']
+    assert db.get_config('xq_timeline_checkpoint_42') == 'xq101'
+    assert db.get_config('xq_timeline_checkpoint_99') is None

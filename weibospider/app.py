@@ -62,6 +62,7 @@ def gzip_response(response):
 
 
 DEFAULT_USER_IDS = ['3962719063']
+DEFAULT_XUEQIU_USER_IDS = ['8790885129']
 
 
 def _get_user_ids():
@@ -70,6 +71,44 @@ def _get_user_ids():
     if ids:
         return ids
     return list(DEFAULT_USER_IDS)
+
+
+def _normalize_xq_user_ids(raw):
+    """Parse and validate a list (or comma-separated string) of numeric Xueqiu user IDs."""
+    if isinstance(raw, str):
+        items = [item.strip() for item in raw.split(',')]
+    elif isinstance(raw, list):
+        items = [str(item).strip() for item in raw if item is not None]
+    else:
+        raise ValueError('雪球用户 ID 列表格式无效')
+    cleaned = []
+    seen = set()
+    for uid in items:
+        if not uid:
+            continue
+        if not uid.isdigit():
+            raise ValueError(f'雪球用户 ID 必须为纯数字: {uid}')
+        if uid not in seen:
+            seen.add(uid)
+            cleaned.append(uid)
+    return cleaned
+
+
+def _get_xq_user_ids():
+    """Get Xueqiu user IDs from DB config, falling back to legacy single xq_user_id."""
+    raw = DB.get_config('xq_user_ids', None)
+    if raw is not None:
+        if isinstance(raw, list):
+            items = [str(u).strip() for u in raw if str(u).strip()]
+            return list(dict.fromkeys(items))
+        if isinstance(raw, str):
+            items = [u.strip() for u in raw.split(',') if u.strip()]
+            return list(dict.fromkeys(items))
+    legacy = DB.get_config('xq_user_id', None)
+    if legacy is None:
+        return list(DEFAULT_XUEQIU_USER_IDS)
+    legacy = str(legacy).strip()
+    return [legacy] if legacy else []
 
 
 def _safe_remove(path):
@@ -421,7 +460,7 @@ def _xueqiu_clean_html(h):
     return _html.unescape(h).strip()
 
 
-def _xueqiu_to_item(s):
+def _xueqiu_to_item(s, fallback_user_id=None):
     """Convert a xueqiu timeline status dict into our tweets-table item dict."""
     created = None
     if s.get('created_at'):
@@ -454,7 +493,7 @@ def _xueqiu_to_item(s):
         '_id': 'xq' + str(s['id']),
         'mblogid': str(s['id']),
         'content': content,
-        'user_id': str(s.get('user_id') or ''),
+        'user_id': str(s.get('user_id') or fallback_user_id or ''),
         'created_at': created,
         'reposts_count': s.get('retweet_count', 0),
         'comments_count': s.get('reply_count', 0),
@@ -823,20 +862,10 @@ def _crawl_xueqiu_comments(scheduler=None, mode='ps'):
     }}
 
 
-def _crawl_xueqiu(scheduler=None, mode='full', max_pages=None):
-    """Crawl xueqiu user timeline via user_timeline.json.
-
-    mode='full' paginates until the last page; 'incremental' stops once it
-    reaches the newest already-stored post. max_pages caps the pages fetched.
-    """
-    cookie = DB.get_config('xq_cookie', '')
-    if not cookie:
-        return {'status': 'failed', 'error': '未配置雪球 Cookie'}
-    user_id = DB.get_config('xq_user_id', '8790885129') or '8790885129'
-    log_file = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'crawl.log')
-    _log, _ = _make_log_helpers('xueqiu', log_file, {})
-    _log(f"====== 开始抓取雪球 (mode={mode}, user={user_id}) ======")
-
+def _crawl_single_xueqiu_user(user_id, cookie, scheduler=None, mode='full', max_pages=None, _log=None):
+    """Crawl a single Xueqiu blogger timeline and advance their checkpoint on full success."""
+    if _log is None:
+        _log = lambda msg: None
     stop_id = None
     checkpoint_key = 'xq_timeline_checkpoint_' + user_id
     checkpoint = DB.get_config(checkpoint_key, None)
@@ -845,7 +874,16 @@ def _crawl_xueqiu(scheduler=None, mode='full', max_pages=None):
         DB.set_config(checkpoint_key, checkpoint)
     if mode == 'incremental':
         stop_id = checkpoint
-        _log(f"增量模式: 最新已存帖子 {stop_id}")
+        if stop_id:
+            _log(f"[{user_id}] 增量模式: 最新已存帖子 {stop_id}")
+        else:
+            _log(f"[{user_id}] 增量模式: 首次抓取新博主，将拉取全部历史帖子")
+
+    # Only daily incremental deltas for an already-backfilled blogger enter the
+    # comment queue. Backfilling a new blogger's years of history (or manual full
+    # recrawls) avoids flooding xueqiu_comment_queue; recent 48h posts are still
+    # covered automatically by the 48h comment window.
+    queue_comment = (mode == 'incremental' and bool(stop_id))
 
     import urllib.request
     headers = {
@@ -859,12 +897,12 @@ def _crawl_xueqiu(scheduler=None, mode='full', max_pages=None):
     page = 1
     new_count = 0
     updated_count = 0
-    stopped = False
     page_limit = max_pages or 3000
     while page <= page_limit:
         if scheduler is not None and getattr(scheduler, 'xueqiu_cancelled', False):
-            _log("用户取消了雪球抓取")
-            return {'status': 'cancelled'}
+            _log(f"[{user_id}] 用户取消了雪球抓取")
+            return {'user_id': user_id, 'status': 'cancelled',
+                    'new': new_count, 'updated': updated_count, 'pages': page - 1}
         url = (f'https://xueqiu.com/statuses/user_timeline.json'
                f'?user_id={user_id}&page={page}')
         try:
@@ -872,23 +910,29 @@ def _crawl_xueqiu(scheduler=None, mode='full', max_pages=None):
             with urllib.request.urlopen(req, timeout=20) as resp:
                 body = resp.read().decode('utf-8', 'replace')
         except Exception as e:
-            _log(f"page={page} 请求失败: {e}，重试一次")
+            _log(f"[{user_id}] page={page} 请求失败: {e}，重试一次")
             time.sleep(2)
             try:
                 req = urllib.request.Request(url, headers=headers)
                 with urllib.request.urlopen(req, timeout=20) as resp:
                     body = resp.read().decode('utf-8', 'replace')
             except Exception as e2:
-                _log(f"page={page} 重试仍失败: {e2}，停止")
-                return {'status': 'failed', 'error': f'雪球 page={page} 请求失败'}
+                _log(f"[{user_id}] page={page} 重试仍失败: {e2}，停止")
+                return {'user_id': user_id, 'status': 'failed',
+                        'error': f'雪球 page={page} 请求失败',
+                        'new': new_count, 'updated': updated_count, 'pages': page - 1}
         try:
             data = json.loads(body)
         except Exception:
-            _log(f"page={page} 返回非 JSON（可能被 WAF 拦截），停止")
-            return {'status': 'failed', 'error': f'雪球 page={page} 返回非 JSON'}
+            _log(f"[{user_id}] page={page} 返回非 JSON（可能被 WAF 拦截），停止")
+            return {'user_id': user_id, 'status': 'failed',
+                    'error': f'雪球 page={page} 返回非 JSON',
+                    'new': new_count, 'updated': updated_count, 'pages': page - 1}
         if (not isinstance(data, dict) or not isinstance(data.get('statuses'), list)
                 or data.get('error_code') not in (None, 0, '0', '')):
-            return {'status': 'failed', 'error': f'雪球 page={page} 返回异常数据'}
+            return {'user_id': user_id, 'status': 'failed',
+                    'error': f'雪球 page={page} 返回异常数据',
+                    'new': new_count, 'updated': updated_count, 'pages': page - 1}
         statuses = data.get('statuses') or []
         if not statuses:
             break
@@ -902,18 +946,21 @@ def _crawl_xueqiu(scheduler=None, mode='full', max_pages=None):
                 except (KeyError, ValueError, TypeError):
                     pass
             try:
-                if DB.insert_tweet(_xueqiu_to_item(s)):
+                if DB.insert_tweet(_xueqiu_to_item(s, fallback_user_id=user_id),
+                                   queue_comment=queue_comment):
                     new_count += 1
                 else:
                     updated_count += 1
             except Exception as e:
-                _log(f"写入失败 xq{s.get('id')}: {e}")
-                return {'status': 'failed', 'error': '雪球帖子写入失败'}
+                _log(f"[{user_id}] 写入失败 xq{s.get('id')}: {e}")
+                return {'user_id': user_id, 'status': 'failed',
+                        'error': '雪球帖子写入失败',
+                        'new': new_count, 'updated': updated_count, 'pages': page}
         # A pinned old post at the start must not stop pagination while the
         # bottom of the page is still newer than our successful checkpoint.
         stopped = bool(stop_id and int(statuses[-1]['id']) <= int(stop_id[2:]))
         if stopped:
-            _log(f"已到达最新已存帖子，停止 (page={page})")
+            _log(f"[{user_id}] 已到达最新已存帖子，停止 (page={page})")
             break
         max_page = data.get('maxPage') or page
         if page >= max_page:
@@ -921,12 +968,79 @@ def _crawl_xueqiu(scheduler=None, mode='full', max_pages=None):
         page += 1
         time.sleep(1)
     else:
-        return {'status': 'failed', 'error': '雪球抓取达到页数上限，下次继续重试'}
+        return {'user_id': user_id, 'status': 'failed',
+                'error': '雪球抓取达到页数上限，下次继续重试',
+                'new': new_count, 'updated': updated_count, 'pages': page - 1}
     DB.set_config(checkpoint_key, DB.get_latest_xueqiu_id(user_id=user_id) or '')
-    _log(f"雪球抓取完成 (新增 {new_count} 条, 更新 {updated_count} 条, 共 {page} 页)")
-    return {'status': 'completed', 'stats': {
-        'new': new_count, 'updated': updated_count, 'pages': page,
-    }}
+    _log(f"[{user_id}] 抓取完成 (新增 {new_count} 条, 更新 {updated_count} 条, 共 {page} 页)")
+    return {'user_id': user_id, 'status': 'completed',
+            'new': new_count, 'updated': updated_count, 'pages': page}
+
+
+def _crawl_xueqiu(scheduler=None, mode='full', max_pages=None, user_id=None):
+    """Crawl Xueqiu timelines for all configured bloggers (or one requested user_id).
+
+    mode='full' paginates until the last page; 'incremental' stops once it
+    reaches each blogger's newest already-stored post (or backfills all history
+    for a brand-new blogger with no checkpoint yet). max_pages caps pages per user.
+    """
+    cookie = DB.get_config('xq_cookie', '')
+    if not cookie:
+        return {'status': 'failed', 'error': '未配置雪球 Cookie'}
+    all_ids = _get_xq_user_ids()
+    if user_id is not None:
+        uid = str(user_id).strip()
+        if uid not in all_ids:
+            return {'status': 'failed', 'error': f'雪球用户 {uid} 不在配置列表中'}
+        target_ids = [uid]
+    else:
+        if not all_ids:
+            return {'status': 'failed', 'error': '未配置雪球监控博主'}
+        target_ids = all_ids
+
+    log_file = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'crawl.log')
+    _log, _ = _make_log_helpers('xueqiu', log_file, {})
+    _log(f"====== 开始抓取雪球 (mode={mode}, users={target_ids}) ======")
+
+    total_new = 0
+    total_updated = 0
+    total_pages = 0
+    user_results = []
+    failed_users = []
+
+    for idx, uid in enumerate(target_ids):
+        if scheduler is not None and getattr(scheduler, 'xueqiu_cancelled', False):
+            _log("用户取消了雪球抓取")
+            return {'status': 'cancelled'}
+        if idx > 0:
+            for _ in range(4):
+                if scheduler is not None and getattr(scheduler, 'xueqiu_cancelled', False):
+                    _log("用户取消了雪球抓取")
+                    return {'status': 'cancelled'}
+                time.sleep(0.5)
+        res = _crawl_single_xueqiu_user(
+            uid, cookie, scheduler=scheduler, mode=mode, max_pages=max_pages, _log=_log)
+        if res['status'] == 'cancelled':
+            return {'status': 'cancelled'}
+        user_results.append(res)
+        total_new += res['new']
+        total_updated += res['updated']
+        total_pages += res['pages']
+        if res['status'] != 'completed':
+            failed_users.append(res)
+
+    stats = {'new': total_new, 'updated': total_updated, 'pages': total_pages}
+    if failed_users:
+        if len(target_ids) == 1:
+            error_msg = failed_users[0]['error']
+        else:
+            detail = '; '.join(f"{u['user_id']}({u['error']})" for u in failed_users)
+            error_msg = f"部分雪球博主抓取失败: {detail}"
+        _log(f"雪球抓取结束（含失败）: {error_msg}")
+        return {'status': 'failed', 'error': error_msg, 'stats': stats, 'users': user_results}
+
+    _log(f"雪球抓取完成 (共 {len(target_ids)} 位博主, 新增 {total_new} 条, 更新 {total_updated} 条, 共 {total_pages} 页)")
+    return {'status': 'completed', 'stats': stats, 'users': user_results}
 
 
 _img_cache = {}
@@ -1427,8 +1541,10 @@ def api_crawl_xueqiu():
         return jsonify({'status': 'error', 'message': 'Scheduler not available'})
     data = request.get_json(silent=True) or {}
     mode = data.get('mode', 'full')
-    DB.insert_log('crawl', 'xueqiu_' + mode, detail=f'mode={mode}', user='web')
-    return jsonify(SCHEDULER.manual_xueqiu(mode=mode))
+    user_id = data.get('user_id')
+    detail = f'mode={mode} user_id={user_id}' if user_id else f'mode={mode}'
+    DB.insert_log('crawl', 'xueqiu_' + mode, detail=detail, user='web')
+    return jsonify(SCHEDULER.manual_xueqiu(mode=mode, user_id=user_id))
 
 
 @app.route('/api/crawl/xueqiu-comments', methods=['POST'])
@@ -1576,6 +1692,7 @@ def api_get_config():
         from datetime import datetime as _dt
         cookie_expiry = _dt.fromtimestamp(alf_ts).strftime('%Y-%m-%d %H:%M:%S')
         cookie_days_left = round((alf_ts - time.time()) / 86400, 1)
+    xq_user_ids = _get_xq_user_ids()
     return jsonify({
         'user_ids': _get_user_ids(),
         'cookie': cookie,
@@ -1584,7 +1701,12 @@ def api_get_config():
         'cookie_days_left': cookie_days_left,
         'xq_cookie': xq_cookie,
         'xq_cookie_masked': xq_masked,
-        'xq_user_id': DB.get_config('xq_user_id', '8790885129'),
+        'xq_user_id': xq_user_ids[0] if xq_user_ids else '',
+        'xq_user_ids': xq_user_ids,
+        'authors': {
+            'weibo': DB.get_authors('weibo'),
+            'xueqiu': DB.get_authors('xueqiu'),
+        },
         'start_date': DB.get_config('start_date', ''),
         'end_date': DB.get_config('end_date', ''),
         'oss_access_key_id': DB.get_config('oss_access_key_id', ''),
@@ -1601,6 +1723,19 @@ def api_set_config():
     data = request.get_json()
     if not data:
         return jsonify({'error': 'invalid JSON'}), 400
+    if 'xq_user_ids' in data:
+        try:
+            validated_xq_ids = _normalize_xq_user_ids(data['xq_user_ids'])
+        except ValueError as e:
+            return jsonify({'error': str(e)}), 400
+    elif 'xq_user_id' in data:
+        uid = str(data['xq_user_id'] or '').strip()
+        if uid and not uid.isdigit():
+            return jsonify({'error': f'雪球用户 ID 必须为纯数字: {uid}'}), 400
+        validated_xq_ids = [uid] if uid else []
+    else:
+        validated_xq_ids = None
+
     updated = {}
     if 'cookie' in data:
         DB.set_config('cookie', data['cookie'])
@@ -1611,9 +1746,14 @@ def api_set_config():
         DB.set_config('xq_cookie', data['xq_cookie'])
         updated['xq_cookie'] = True
         DB.insert_log('config', 'set_xq_cookie', status='success', user='web')
-    if 'xq_user_id' in data:
-        DB.set_config('xq_user_id', str(data['xq_user_id']))
-        updated['xq_user_id'] = data['xq_user_id']
+    if validated_xq_ids is not None:
+        first_uid = validated_xq_ids[0] if validated_xq_ids else ''
+        DB.set_config('xq_user_ids', validated_xq_ids)
+        DB.set_config('xq_user_id', first_uid)
+        updated['xq_user_ids'] = validated_xq_ids
+        updated['xq_user_id'] = first_uid
+        DB.insert_log('config', 'set_xq_user_ids',
+                       detail=str(validated_xq_ids), status='success', user='web')
     if 'user_ids' in data:
         user_ids = data['user_ids']
         if isinstance(user_ids, str):

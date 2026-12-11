@@ -147,8 +147,36 @@ func validateAccountReceipt(ctx context.Context, tx *sql.Tx, intent any, payload
 		if !matches {
 			return ErrCorrupt
 		}
-		info, err := scanAccountInfo(ctx, tx.QueryRowContext(ctx, accountInfoSelect+` WHERE id=?`, c.AccountID))
+		info, err := readAccountInfo(ctx, tx, c.AccountID)
 		if err != nil || !reflect.DeepEqual(publicAccount(info), result) {
+			return ErrCorrupt
+		}
+		return nil
+	case accountArchiveIntent:
+		expected, err := positiveInteger(c.ExpectedVersion)
+		if err != nil || expected == 9223372036854775807 {
+			return ErrCorrupt
+		}
+		version := expected + 1
+		var result accountJSON
+		if decodeReceipt(payload, &result) != nil || result.ID != c.AccountID || result.Archived != c.Archived || result.Version != strconv.FormatInt(version, 10) {
+			return ErrCorrupt
+		}
+		if (c.Archived && result.ArchivedAt == "") || (!c.Archived && result.ArchivedAt != "") {
+			return ErrCorrupt
+		}
+		var matches bool
+		if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM audit_log WHERE id=?
+			AND entity_type='account' AND entity_id=? AND account_id=? AND action='replace'
+			AND version=? AND source='human' AND correlation_id=? AND after_json=?)`,
+			auditID, c.AccountID, c.AccountID, version, key, payload).Scan(&matches); err != nil {
+			return err
+		}
+		if !matches {
+			return ErrCorrupt
+		}
+		info, err := readAccountInfo(ctx, tx, c.AccountID)
+		if err != nil || info.Version < version || (info.Version == version && info.Archived != c.Archived) {
 			return ErrCorrupt
 		}
 		return nil
@@ -233,7 +261,7 @@ func validateAccountReceipt(ctx context.Context, tx *sql.Tx, intent any, payload
 		if action != "replace" || correlation != key || version != expected+1 || decodeReceipt(raw, &audited) != nil || !reflect.DeepEqual(audited, result) {
 			return ErrCorrupt
 		}
-		info, err := scanAccountInfo(ctx, tx.QueryRowContext(ctx, accountInfoSelect+` WHERE id=?`, c.AccountID))
+		info, err := readAccountInfo(ctx, tx, c.AccountID)
 		if err != nil || info.Version < expected+1 || (info.Version == expected+1 && info.Currency != c.Currency) {
 			return ErrCorrupt
 		}
@@ -257,7 +285,7 @@ func validateAccountReceipt(ctx context.Context, tx *sql.Tx, intent any, payload
 		if action != "create" || correlation != key || decodeReceipt(raw, &audited) != nil || !reflect.DeepEqual(audited, want) {
 			return ErrCorrupt
 		}
-		info, err := scanAccountInfo(ctx, tx.QueryRowContext(ctx, accountInfoSelect+` WHERE id=?`, want.ID))
+		info, err := readAccountInfo(ctx, tx, want.ID)
 		if err != nil || !reflect.DeepEqual(publicAccount(info), want) {
 			return ErrCorrupt
 		}

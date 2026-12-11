@@ -47,7 +47,7 @@ func (s *Store) holdingsInputs(ctx context.Context, id string) (HoldingsView, []
 		return out, nil, ErrQuery
 	}
 	err := s.db.WithTx(ctx, func(tx *sql.Tx) error {
-		info, err := scanAccountInfo(ctx, tx.QueryRowContext(ctx, accountInfoSelect+` WHERE id=?`, id))
+		info, err := readAccountInfo(ctx, tx, id)
 		if err != nil {
 			return err
 		}

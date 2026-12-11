@@ -22,7 +22,7 @@ func (s *Store) DeleteAccount(ctx context.Context, id, key string) (json.RawMess
 		return nil, ErrQuery
 	}
 	return s.accountReceipt(ctx, key, "account_delete", accountDeleteIntent{id}, func(tx *sql.Tx) (any, int64, error) {
-		info, err := scanAccountInfo(ctx, tx.QueryRowContext(ctx, accountInfoSelect+` WHERE id=?`, id))
+		info, err := readAccountInfo(ctx, tx, id)
 		if err != nil {
 			return nil, 0, err
 		}

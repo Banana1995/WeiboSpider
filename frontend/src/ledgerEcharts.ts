@@ -1,5 +1,5 @@
 import { init, use, type EChartsType } from "echarts/core";
-import { LineChart, ScatterChart } from "echarts/charts";
+import { LineChart, PieChart, ScatterChart } from "echarts/charts";
 import {
   AxisPointerComponent,
   GridComponent,
@@ -9,6 +9,7 @@ import { CanvasRenderer } from "echarts/renderers";
 
 use([
   LineChart,
+  PieChart,
   ScatterChart,
   AxisPointerComponent,
   GridComponent,

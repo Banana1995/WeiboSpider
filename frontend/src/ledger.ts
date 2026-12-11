@@ -87,6 +87,8 @@ export interface Account extends AccountInput {
   current_holdings_input: "manual_snapshot";
   opening_cash: Decimal | null;
   version: string;
+  archived?: boolean;
+  archived_at?: string;
 }
 export interface AccountDetail extends Account {
   cash: Decimal | null;
@@ -283,6 +285,34 @@ export async function all<T>(path: string, signal: AbortSignal): Promise<T[]> {
   } while (cursor);
   if (signal.aborted) throw new LedgerError("request_canceled");
   return items;
+}
+export async function setAccountArchived(
+  account: Account,
+  archived: boolean,
+): Promise<Account> {
+  const updated = await request<Account>(
+    `/accounts/${encodeURIComponent(account.id)}`,
+    {
+      method: "PATCH",
+      headers: {
+        "Content-Type": "application/json",
+        "Idempotency-Key": newID(),
+      },
+      body: JSON.stringify({
+        archived,
+        expected_version: account.version,
+      }),
+    },
+  );
+  if (
+    !updated ||
+    updated.id !== account.id ||
+    Boolean(updated.archived) !== archived ||
+    updated.version !== (BigInt(account.version) + 1n).toString()
+  ) {
+    throw new LedgerError("invalid_response");
+  }
+  return updated;
 }
 // A write owns immutable bytes and identity. A network error never creates a new key.
 export class PendingWrite<T> {

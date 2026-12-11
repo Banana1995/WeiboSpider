@@ -56,7 +56,7 @@ func (s *Store) ChangeCurrency(ctx context.Context, key, id string, target Curre
 			result = json.RawMessage(receipt.Response)
 			return nil
 		}
-		info, err := scanAccountInfo(ctx, tx.QueryRowContext(ctx, accountInfoSelect+` WHERE id=?`, id))
+		info, err := readAccountInfo(ctx, tx, id)
 		if err != nil {
 			return err
 		}

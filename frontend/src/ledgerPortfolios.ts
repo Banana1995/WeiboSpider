@@ -31,6 +31,7 @@ export interface PortfolioContribution {
   currency: Currency;
   account_id: string;
   name: string;
+  archived?: boolean;
   state: "active" | "not_started" | "empty";
   first_date: string;
   initial_assets: string | null;
@@ -140,6 +141,7 @@ export function validatePortfolioBasis(
         !m ||
         m.account_id !== portfolio.account_ids[i] ||
         typeof m.name !== "string" ||
+        (m.archived !== undefined && typeof m.archived !== "boolean") ||
         !["CNY", "HKD", "USD"].includes(m.currency) ||
         (m.currency !== portfolio.currency &&
           !b.fx.some((fx) => fx.base === m.currency)) ||

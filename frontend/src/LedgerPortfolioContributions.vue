@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref } from "vue";
+import { computed, ref, watch } from "vue";
 import { money, signedWholeMoney, wholeMoney } from "./ledgerView";
 import {
   returnPercent,
@@ -7,31 +7,49 @@ import {
   type ReturnMetric,
 } from "./ledgerReturns";
 import type { PortfolioBasis } from "./ledgerPortfolios";
+import {
+  buildPortfolioPieModel,
+  portfolioMemberColor,
+  type PortfolioPieMode,
+} from "./portfolioContributionChart";
+import LedgerPortfolioPieChart from "./LedgerPortfolioPieChart.vue";
 import { appMode } from "./appMode";
 import { maskMoney } from "./appPrivacy";
-defineProps<{ basis: PortfolioBasis; view: "personal" | "manager" }>();
+
+const props = defineProps<{
+  basis: PortfolioBasis;
+  view: "personal" | "manager";
+}>();
 const emit = defineEmits<{ account: [id: string] }>();
+
 const expanded = ref<string[]>([]);
-const memberColors = [
-  "#2b5ce6",
-  "#12936f",
-  "#d97706",
-  "#7c5cff",
-  "#d94452",
-  "#0ea5e9",
-];
-const memberColor = (index: number) =>
-  memberColors[index % memberColors.length]!;
-function shareWidth(m: ReturnMetric): string {
-  const pct =
-    m.percentage !== null
-      ? Number(m.percentage)
-      : m.value !== null
-        ? Number(m.value) * 100
-        : NaN;
-  if (!Number.isFinite(pct) || pct <= 0) return "0%";
-  return `${Math.max(4, Math.min(100, pct))}%`;
+const pieMode = ref<PortfolioPieMode>("assets");
+const selectedMemberId = ref("");
+
+const pieModel = computed(() =>
+  buildPortfolioPieModel(props.basis, pieMode.value),
+);
+
+watch(
+  () => [props.basis.portfolio.id, pieMode.value],
+  () => {
+    selectedMemberId.value = "";
+  },
+);
+
+function toggleSelect(id: string) {
+  selectedMemberId.value = selectedMemberId.value === id ? "" : id;
 }
+
+function shareDisplay(accountId: string) {
+  return (
+    pieModel.value.shareByAccount.get(accountId) ?? {
+      label: "—",
+      width: "0%",
+    }
+  );
+}
+
 function toggle(id: string) {
   expanded.value = expanded.value.includes(id)
     ? expanded.value.filter((value) => value !== id)
@@ -50,77 +68,124 @@ const reason = (m: ReturnMetric) =>
     data-test="portfolio-contributions"
     aria-label="成员账户贡献"
   >
-    <div class="m-panel-header">
-      <h3>成员贡献</h3>
-      <span>{{ basis.members.length }} 个账户 · {{ basis.currency }}</span>
+    <div class="m-panel-header m-contrib-header">
+      <div class="m-contrib-header-left">
+        <h3>成员贡献</h3>
+        <span>{{ basis.members.length }} 个账户 · {{ basis.currency }}</span>
+      </div>
+      <div class="m-mode-pills" role="group" aria-label="贡献占比维度">
+        <button
+          type="button"
+          class="m-mode-pill"
+          :aria-pressed="pieMode === 'assets'"
+          @click="pieMode = 'assets'"
+        >
+          资产占比
+        </button>
+        <button
+          type="button"
+          class="m-mode-pill"
+          :aria-pressed="pieMode === 'profit'"
+          @click="pieMode = 'profit'"
+        >
+          收益贡献
+        </button>
+      </div>
     </div>
+
+    <LedgerPortfolioPieChart
+      :basis="basis"
+      :mode="pieMode"
+      :selected-id="selectedMemberId"
+      @select="toggleSelect"
+      @switch-mode="pieMode = $event"
+    />
+
     <div class="m-contrib-list">
       <article
         v-for="(m, index) in basis.members"
         :key="m.account_id"
         class="m-contrib-item"
+        :class="{ 'is-selected': selectedMemberId === m.account_id }"
       >
         <div class="m-contrib-main">
-          <div class="m-contrib-top">
-            <div class="m-contrib-name-wrap">
-              <i
-                class="m-ch-dot"
-                :style="{ background: memberColor(index) }"
-                aria-hidden="true"
-              />
-              <strong class="m-contrib-name">{{ m.name }}</strong>
-              <span class="m-market-tag">{{ m.currency }}</span>
-            </div>
-            <strong class="m-contrib-assets">{{
-              maskMoney(wholeMoney(m.assets))
-            }}</strong>
-          </div>
-          <div class="m-contrib-mid">
-            <div class="m-contrib-share-wrap">
-              <div class="m-contrib-track" aria-hidden="true">
+          <div
+            class="m-contrib-tap"
+            role="button"
+            tabindex="0"
+            :aria-pressed="selectedMemberId === m.account_id"
+            @click="toggleSelect(m.account_id)"
+            @keydown.enter.prevent="toggleSelect(m.account_id)"
+            @keydown.space.prevent="toggleSelect(m.account_id)"
+          >
+            <div class="m-contrib-top">
+              <div class="m-contrib-name-wrap">
                 <i
-                  class="m-contrib-fill"
-                  :style="{
-                    width: shareWidth(m.asset_share),
-                    background: memberColor(index),
-                  }"
+                  class="m-ch-dot"
+                  :style="{ background: portfolioMemberColor(index) }"
+                  aria-hidden="true"
                 />
+                <strong class="m-contrib-name">{{ m.name }}</strong>
+                <span v-if="m.archived" class="m-archived-chip">已归档</span>
+                <span class="m-market-tag">{{ m.currency }}</span>
               </div>
-              <span class="m-contrib-share">{{ percent(m.asset_share) }}</span>
+              <strong class="m-contrib-assets">{{
+                maskMoney(wholeMoney(m.assets))
+              }}</strong>
             </div>
-            <div class="m-contrib-pnl-wrap">
-              <span
-                class="m-contrib-profit"
-                :class="
-                  m.profit.value === null
-                    ? ''
-                    : m.profit.value.startsWith('-')
-                      ? 'stock-loss'
-                      : 'stock-gain'
-                "
-                >{{
-                  m.profit.value === null
-                    ? "—"
-                    : maskMoney(signedWholeMoney(m.profit.value))
-                }}</span
-              >
-              <em
-                class="m-contrib-rate"
-                :class="
-                  (view === 'personal' ? m.modified_dietz : m.twr).value ===
-                  null
-                    ? ''
-                    : (view === 'personal'
-                          ? m.modified_dietz
-                          : m.twr
-                        ).value?.startsWith('-')
-                      ? 'stock-loss'
-                      : 'stock-gain'
-                "
-                >{{
-                  percent(view === "personal" ? m.modified_dietz : m.twr)
-                }}</em
-              >
+            <div class="m-contrib-mid">
+              <div class="m-contrib-share-wrap">
+                <div class="m-contrib-track" aria-hidden="true">
+                  <i
+                    class="m-contrib-fill"
+                    :style="{
+                      width: shareDisplay(m.account_id).width,
+                      background: portfolioMemberColor(index),
+                    }"
+                  />
+                </div>
+                <span
+                  class="m-contrib-share"
+                  :class="{
+                    'stock-loss': shareDisplay(m.account_id).negative,
+                  }"
+                  >{{ shareDisplay(m.account_id).label }}</span
+                >
+              </div>
+              <div class="m-contrib-pnl-wrap">
+                <span
+                  class="m-contrib-profit"
+                  :class="
+                    m.profit.value === null
+                      ? ''
+                      : m.profit.value.startsWith('-')
+                        ? 'stock-loss'
+                        : 'stock-gain'
+                  "
+                  >{{
+                    m.profit.value === null
+                      ? "—"
+                      : maskMoney(signedWholeMoney(m.profit.value))
+                  }}</span
+                >
+                <em
+                  class="m-contrib-rate"
+                  :class="
+                    (view === 'personal' ? m.modified_dietz : m.twr).value ===
+                    null
+                      ? ''
+                      : (view === 'personal'
+                            ? m.modified_dietz
+                            : m.twr
+                          ).value?.startsWith('-')
+                        ? 'stock-loss'
+                        : 'stock-gain'
+                  "
+                  >{{
+                    percent(view === "personal" ? m.modified_dietz : m.twr)
+                  }}</em
+                >
+              </div>
             </div>
           </div>
           <div class="m-contrib-foot">
@@ -140,7 +205,7 @@ const reason = (m: ReturnMetric) =>
               :aria-label="`查看${m.name}`"
               @click="emit('account', m.account_id)"
             >
-              进入持仓 ›
+              {{ m.archived ? "查看历史 ›" : "进入持仓 ›" }}
             </button>
           </div>
         </div>
@@ -188,9 +253,39 @@ const reason = (m: ReturnMetric) =>
     </footer>
   </section>
   <div v-else class="lp-contributions" data-test="portfolio-contributions">
-    <p class="lp-muted">
-      各成员按所选区间计算；较晚开始记录的账户，从其首次记录起计入。
-    </p>
+    <div class="lp-contrib-pie-card">
+      <div class="lp-contrib-pie-head">
+        <div>
+          <strong>成员贡献分布</strong>
+          <p class="lp-muted">
+            各成员按所选区间计算；较晚开始记录或已归档的账户，均完整计入历史收益。
+          </p>
+        </div>
+        <div class="lp-segment" role="group" aria-label="贡献占比维度">
+          <button
+            type="button"
+            :aria-pressed="pieMode === 'assets'"
+            @click="pieMode = 'assets'"
+          >
+            资产占比
+          </button>
+          <button
+            type="button"
+            :aria-pressed="pieMode === 'profit'"
+            @click="pieMode = 'profit'"
+          >
+            收益贡献
+          </button>
+        </div>
+      </div>
+      <LedgerPortfolioPieChart
+        :basis="basis"
+        :mode="pieMode"
+        :selected-id="selectedMemberId"
+        @select="toggleSelect"
+        @switch-mode="pieMode = $event"
+      />
+    </div>
     <table class="lp-contribution-table">
       <thead>
         <tr>
@@ -203,15 +298,26 @@ const reason = (m: ReturnMetric) =>
         </tr>
       </thead>
       <tbody>
-        <template v-for="m in basis.members" :key="m.account_id">
-          <tr>
+        <template v-for="(m, index) in basis.members" :key="m.account_id">
+          <tr
+            :class="{
+              'lp-contribution-selected': selectedMemberId === m.account_id,
+            }"
+            @click="toggleSelect(m.account_id)"
+          >
             <th scope="row">
               <button
                 class="lp-text-button lp-contribution-name"
                 :aria-expanded="expanded.includes(m.account_id)"
-                @click="toggle(m.account_id)"
+                @click.stop="toggle(m.account_id)"
               >
+                <i
+                  class="lp-contrib-dot"
+                  :style="{ background: portfolioMemberColor(index) }"
+                  aria-hidden="true"
+                />
                 {{ m.name }}
+                <span v-if="m.archived" class="lp-archived-badge">已归档</span>
                 <span aria-hidden="true">{{
                   expanded.includes(m.account_id) ? "−" : "＋"
                 }}</span></button
@@ -237,7 +343,7 @@ const reason = (m: ReturnMetric) =>
               <button
                 class="lp-text-button"
                 :aria-label="`查看${m.name}`"
-                @click="emit('account', m.account_id)"
+                @click.stop="emit('account', m.account_id)"
               >
                 查看
               </button>

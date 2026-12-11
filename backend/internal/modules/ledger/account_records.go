@@ -258,7 +258,7 @@ func (s *Store) WriteAccountRecord(ctx context.Context, key string, c AccountRec
 // Shared by the REST editor and MCP account cash flows. The caller owns the
 // transaction containing the mutation, revision audit and idempotency receipt.
 func (s *Store) applyAccountRecordTx(ctx context.Context, tx *sql.Tx, key string, c AccountRecordCommand, transport *mcpAuditMetadata, supplied ...map[FXRequest]FXQuote) (any, int64, error) {
-	info, err := scanAccountInfo(ctx, tx.QueryRowContext(ctx, accountInfoSelect+` WHERE id=?`, c.AccountID))
+	info, err := readAccountInfo(ctx, tx, c.AccountID)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -368,7 +368,7 @@ func (s *Store) EffectiveSummary(ctx context.Context, id string) (EffectiveSumma
 		flows := map[string]*big.Int{}
 		incoming, outgoing := new(big.Int), new(big.Int)
 		err := s.db.WithReadTx(fctx, func(tx *sql.Tx) error {
-			info, err := scanAccountInfo(fctx, tx.QueryRowContext(fctx, accountInfoSelect+` WHERE id=?`, id))
+			info, err := readAccountInfo(fctx, tx, id)
 			if err != nil {
 				return err
 			}

@@ -28,6 +28,7 @@ type PortfolioContribution struct {
 	Currency      Currency     `json:"currency"`
 	AccountID     string       `json:"account_id"`
 	Name          string       `json:"name"`
+	Archived      bool         `json:"archived,omitempty"`
 	State         string       `json:"state"` // active, not_started, empty
 	FirstDate     string       `json:"first_date"`
 	InitialAssets *Money       `json:"initial_assets"`
@@ -244,7 +245,7 @@ func (s *Store) PortfolioAnalysis(ctx context.Context, id, from, to string, prov
 			result.portfolio = p
 			count := 0
 			for _, accountID := range p.AccountIDs {
-				info, err := scanAccountInfo(fctx, tx.QueryRowContext(fctx, accountInfoSelect+` WHERE id=?`, accountID))
+				info, err := readAccountInfo(fctx, tx, accountID)
 				if errors.Is(err, ErrNotFound) {
 					return ErrPortfolioMember
 				}
@@ -481,7 +482,7 @@ func (s *Store) PortfolioAnalysis(ctx context.Context, id, from, to string, prov
 
 func portfolioContribution(ctx context.Context, member portfolioMember, b PortfolioBasis) (PortfolioContribution, error) {
 	unavailable := returnUnavailable("no_interval")
-	c := PortfolioContribution{AccountID: member.info.ID, Name: member.info.Name, Currency: member.info.Currency, State: "empty",
+	c := PortfolioContribution{AccountID: member.info.ID, Name: member.info.Name, Archived: member.info.Archived, Currency: member.info.Currency, State: "empty",
 		Profit: returnValue(new(big.Rat), 2, "available"), Dietz: unavailable, XIRR: unavailable, TWR: unavailable, TWRAnnualized: unavailable,
 		AssetShare: returnUnavailable("nonpositive_denominator")}
 	end := b.Returns.EffectiveTo

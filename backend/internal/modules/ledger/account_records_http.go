@@ -134,7 +134,7 @@ func (h Handler) accountRecords(w http.ResponseWriter, r *http.Request) {
 	}
 	result := accountRecordPage{listJSON: listJSON[AccountRecord]{Items: []AccountRecord{}}}
 	err = h.Store.db.WithReadTx(r.Context(), func(tx *sql.Tx) error {
-		info, err := scanAccountInfo(r.Context(), tx.QueryRowContext(r.Context(), accountInfoSelect+` WHERE id=?`, id))
+		info, err := readAccountInfo(r.Context(), tx, id)
 		if err != nil {
 			return err
 		}
@@ -193,7 +193,7 @@ func (h Handler) accountRecord(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			return err
 		}
-		info, err := scanAccountInfo(r.Context(), tx.QueryRowContext(r.Context(), accountInfoSelect+` WHERE id=?`, r.PathValue("id")))
+		info, err := readAccountInfo(r.Context(), tx, r.PathValue("id"))
 		if err != nil {
 			return err
 		}

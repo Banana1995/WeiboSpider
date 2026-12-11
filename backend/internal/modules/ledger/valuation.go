@@ -56,7 +56,7 @@ func (s *Store) valuationInputs(ctx context.Context, id string) (Valuation, []In
 	}
 	var held []Instrument
 	err := s.db.WithTx(ctx, func(tx *sql.Tx) error {
-		info, err := scanAccountInfo(ctx, tx.QueryRowContext(ctx, accountInfoSelect+` WHERE id=?`, id))
+		info, err := readAccountInfo(ctx, tx, id)
 		if err != nil {
 			return err
 		}

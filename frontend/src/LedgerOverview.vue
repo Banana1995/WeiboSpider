@@ -45,6 +45,7 @@ import {
   type Portfolio,
   type PortfolioBasis,
 } from "./ledgerPortfolios";
+import { portfolioMemberColor } from "./portfolioContributionChart";
 import { appMode } from "./appMode";
 import { maskMoney } from "./appPrivacy";
 import {
@@ -93,14 +94,6 @@ const annualOpened = ref(false);
 const basisDetails = ref<HTMLDetailsElement>();
 const fxSheetOpen = ref(false);
 const basisSheetOpen = ref(false);
-const portfolioMemberPalette = [
-  "#2b5ce6",
-  "#12936f",
-  "#d97706",
-  "#7c5cff",
-  "#d94452",
-  "#0ea5e9",
-];
 const portfolioBarSegments = computed(() =>
   (portfolioData.value?.members ?? [])
     .map((m, index) => {
@@ -114,7 +107,7 @@ const portfolioBarSegments = computed(() =>
         id: m.account_id,
         name: m.name,
         share: Number.isFinite(share) && share > 0 ? share : 0,
-        color: portfolioMemberPalette[index % portfolioMemberPalette.length]!,
+        color: portfolioMemberColor(index),
       };
     })
     .filter((seg) => seg.share > 0),

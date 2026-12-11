@@ -111,7 +111,7 @@ func deleteLegacyPortfolioMember(t *testing.T, s *Store, id string) json.RawMess
 	t.Helper()
 	key := "legacy-delete-" + id
 	raw, err := s.accountReceipt(t.Context(), key, "account_delete", accountDeleteIntent{id}, func(tx *sql.Tx) (any, int64, error) {
-		info, err := scanAccountInfo(t.Context(), tx.QueryRowContext(t.Context(), accountInfoSelect+` WHERE id=?`, id))
+		info, err := readAccountInfo(t.Context(), tx, id)
 		if err != nil {
 			return nil, 0, err
 		}

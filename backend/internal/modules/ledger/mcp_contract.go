@@ -340,7 +340,7 @@ func (s MCPService) WriteContract(ctx context.Context, q MCPContractQuery) (MCPW
 			out.UnresolvedContext = append(out.UnresolvedContext, "account_id")
 		} else {
 			err = s.Store.db.WithTx(ctx, func(tx *sql.Tx) error {
-				a, e := scanAccountInfo(ctx, tx.QueryRowContext(ctx, accountInfoSelect+` WHERE id=?`, q.AccountID))
+				a, e := readAccountInfo(ctx, tx, q.AccountID)
 				if e != nil {
 					return e
 				}

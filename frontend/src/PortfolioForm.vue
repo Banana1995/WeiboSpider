@@ -172,7 +172,10 @@ function deletePortfolio() {
             <input v-model="selected" type="checkbox" :value="a.id" />
             <span
               ><strong>{{ a.name }}</strong
-              ><small>账户开始于 {{ a.opening_date }}</small></span
+              ><small
+                >账户开始于 {{ a.opening_date
+                }}<template v-if="a.archived"> · 已归档</template></small
+              ></span
             >
             <small>{{ a.currency }}</small>
           </label>

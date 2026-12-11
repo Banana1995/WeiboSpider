@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"math/big"
 	"reflect"
 	"slices"
 	"strconv"
@@ -73,7 +74,7 @@ func (st stockState) version() string {
 func readStockState(ctx context.Context, tx *sql.Tx, id string) (stockState, error) {
 	st := stockState{entries: []StockEntry{}, instruments: map[string]Instrument{}}
 	var err error
-	st.account, err = scanAccountInfo(ctx, tx.QueryRowContext(ctx, accountInfoSelect+` WHERE id=?`, id))
+	st.account, err = readAccountInfo(ctx, tx, id)
 	if err != nil {
 		return st, err
 	}
@@ -1019,6 +1020,7 @@ type StockBook struct {
 	AsOf               string                `json:"as_of"`
 	PositionsValue     *Money                `json:"positions_value"`
 	TotalAssets        *Money                `json:"total_assets"`
+	AccountProfit      *Money                `json:"account_profit"`
 	Complete           bool                  `json:"complete"`
 	Items              []StockItem           `json:"items"`
 	Entries            []StockEntry          `json:"entries"`
@@ -1050,6 +1052,7 @@ type StockBookQuotes struct {
 	CashDate         string                `json:"cash_date"`
 	PositionsValue   *Money                `json:"positions_value"`
 	TotalAssets      *Money                `json:"total_assets"`
+	AccountProfit    *Money                `json:"account_profit"`
 	Complete         bool                  `json:"complete"`
 	Items            []StockItemQuote      `json:"items"`
 	ChannelSummaries []StockChannelSummary `json:"channel_summaries,omitempty"`
@@ -1090,6 +1093,7 @@ func (h Handler) pricedStockBookQuotes(ctx context.Context, id string) (StockBoo
 		CashDate:         book.CashDate,
 		PositionsValue:   book.PositionsValue,
 		TotalAssets:      book.TotalAssets,
+		AccountProfit:    book.AccountProfit,
 		Complete:         book.Complete,
 		Items:            items,
 		ChannelSummaries: book.ChannelSummaries,
@@ -1262,7 +1266,54 @@ func (h Handler) pricedStockBook(ctx context.Context, id string, refresh bool) (
 		out.PositionsValue = &known
 	}
 	out.ChannelSummaries, err = stockChannelSummaries(&out, st.journal, view.cashFX)
+	if err != nil {
+		return out, err
+	}
+	out.AccountProfit, err = h.Store.accountCumulativeProfit(ctx, id, today, out.Version != "0", out.TotalAssets)
 	return out, err
+}
+
+// accountCumulativeProfit computes the full-account cumulative absolute return
+// (ending total assets minus opening baseline and subsequent net external
+// cash flows, matching returns.go). Stock-book accounts use live total_assets;
+// accounts without a stock book fall back to their latest recorded assets.
+func (s *Store) accountCumulativeProfit(ctx context.Context, id, today string, stockActive bool, liveTotalAssets *Money) (*Money, error) {
+	basis, err := s.AnalysisBasis(ctx, id, "", today, 0)
+	if err != nil {
+		return nil, err
+	}
+	var opening *BasisPoint
+	for i := range basis.Points {
+		p := &basis.Points[i]
+		if p.Selected && p.Assets != nil {
+			opening = p
+			break
+		}
+	}
+	if opening == nil || opening.Assets == nil {
+		return nil, nil
+	}
+	var ending *Money
+	if stockActive {
+		ending = liveTotalAssets
+	} else if basis.Closing != nil {
+		ending = basis.Closing.Assets
+	}
+	if ending == nil {
+		return nil, nil
+	}
+	principal := big.NewInt(int64(*opening.Assets))
+	for _, p := range basis.Points {
+		if p.Flow != nil && p.Date > opening.Date {
+			principal.Add(principal, big.NewInt(int64(*p.Flow)))
+		}
+	}
+	profit := new(big.Int).Sub(big.NewInt(int64(*ending)), principal)
+	if !profit.IsInt64() {
+		return nil, ErrPrecision
+	}
+	v := Money(profit.Int64())
+	return &v, nil
 }
 
 func stockStateChanged(st stockState, original []StockEntry, today string) bool {

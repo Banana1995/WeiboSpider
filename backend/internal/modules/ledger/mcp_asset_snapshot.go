@@ -84,7 +84,7 @@ type MCPAssetDay struct {
 // snapshots attached to a cash flow. A weekly carry is not a new observation.
 func assetDayTx(ctx context.Context, tx *sql.Tx, q MCPAssetQuery) (MCPAssetDay, error) {
 	out := MCPAssetDay{Date: q.Date}
-	info, err := scanAccountInfo(ctx, tx.QueryRowContext(ctx, accountInfoSelect+` WHERE id=?`, q.AccountID))
+	info, err := readAccountInfo(ctx, tx, q.AccountID)
 	if err != nil {
 		return out, err
 	}

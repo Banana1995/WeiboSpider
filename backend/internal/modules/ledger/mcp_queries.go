@@ -23,10 +23,12 @@ type MCPAccount struct {
 	Currency       Currency `json:"currency"`
 	OpeningDate    string   `json:"opening_date"`
 	ProfileVersion string   `json:"profile_version"`
+	Archived       bool     `json:"archived,omitempty"`
+	ArchivedAt     string   `json:"archived_at,omitempty"`
 }
 
 func mcpAccount(a AccountInfo) MCPAccount {
-	return MCPAccount{a.ID, a.Name, a.Currency, a.OpeningDate, strconv.FormatInt(a.Version, 10)}
+	return MCPAccount{a.ID, a.Name, a.Currency, a.OpeningDate, strconv.FormatInt(a.Version, 10), a.Archived, a.ArchivedAt}
 }
 
 type MCPAccounts struct {
@@ -51,24 +53,19 @@ func (s MCPService) Accounts(ctx context.Context, q MCPAccountQuery) (MCPAccount
 	}
 	err = s.Store.db.WithTx(ctx, func(tx *sql.Tx) error {
 		// instr treats percent and underscore literally and filters before LIMIT.
-		rows, err := tx.QueryContext(ctx, accountInfoSelect+` WHERE id>? AND instr(lower(name),lower(?))>0 ORDER BY id LIMIT ?`, q.Cursor, q.Query, q.Limit+1)
+		rows, err := queryAccountInfos(ctx, tx, ` WHERE id>? AND instr(lower(name),lower(?))>0 ORDER BY id LIMIT ?`, q.Cursor, q.Query, q.Limit+1)
 		if err != nil {
 			return err
 		}
-		defer rows.Close()
-		for rows.Next() {
+		for _, a := range rows {
 			if len(out.Items) == q.Limit {
 				cursor := out.Items[len(out.Items)-1].ID
 				out.NextCursor = &cursor
 				break
 			}
-			a, err := scanAccountInfo(ctx, rows)
-			if err != nil {
-				return err
-			}
 			out.Items = append(out.Items, mcpAccount(a))
 		}
-		return rows.Err()
+		return nil
 	})
 	return out, err
 }

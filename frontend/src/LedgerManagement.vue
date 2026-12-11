@@ -11,6 +11,7 @@ import {
   newID,
   PendingWrite,
   request,
+  setAccountArchived,
   type Account,
   type Currency,
   type Instrument,
@@ -37,6 +38,7 @@ const emit = defineEmits<{
   changed: [];
   deleted: [];
   updated: [];
+  viewAccount: [id: string];
 }>();
 const { locked, error, send } = useLedgerWorkspace();
 function loadPortfolios() {
@@ -142,6 +144,25 @@ async function saveName(account: Account) {
 const currencyDraft = ref<Currency | "">("");
 const currencyError = ref("");
 const savingCurrency = ref(false);
+const savingArchive = ref(false);
+const archiveError = ref("");
+const activeList = computed(() => props.accounts.filter((a) => !a.archived));
+const archivedList = computed(() =>
+  props.accounts.filter((a) => Boolean(a.archived)),
+);
+async function toggleArchive(account: Account, archived: boolean) {
+  if (locked.value || savingArchive.value) return;
+  savingArchive.value = true;
+  archiveError.value = "";
+  try {
+    await setAccountArchived(account, archived);
+    emit("updated");
+  } catch (e) {
+    archiveError.value = errorText(failure(e));
+  } finally {
+    savingArchive.value = false;
+  }
+}
 function startCurrency(account: Account) {
   currencyDraft.value = account.currency;
   currencyError.value = "";
@@ -278,7 +299,10 @@ watch(
         <div>
           <h2>账户</h2>
           <p class="lp-muted">
-            共 {{ accounts.length }} 个账户，点击查看详细资料
+            共 {{ accounts.length }} 个账户（活跃
+            {{ activeList.length }} 个<template v-if="archivedList.length">
+              · 已归档 {{ archivedList.length }} 个</template
+            >），点击查看详细资料
           </p>
         </div>
         <div class="lp-actions">
@@ -309,7 +333,12 @@ watch(
               :aria-expanded="detailId === item.id"
               @click="openDetail(item)"
             >
-              <strong class="lp-account-entry-name">{{ item.name }}</strong>
+              <strong class="lp-account-entry-name"
+                >{{ item.name
+                }}<span v-if="item.archived" class="lp-archived-badge"
+                  >已归档</span
+                ></strong
+              >
               <span class="lp-account-entry-currency"
                 ><small>币种</small>{{ item.currency }}</span
               >
@@ -444,6 +473,44 @@ watch(
                   </dd>
                 </div>
               </dl>
+              <div class="lp-management-secondary">
+                <div>
+                  <h3>{{ item.archived ? "已归档账户" : "归档账户" }}</h3>
+                  <p>
+                    {{
+                      item.archived
+                        ? "此账户已从单账户页签隐藏，历史数据完整保留并继续参与组合收益计算。"
+                        : "归档后将从首页单账户页签隐藏，不影响已加入组合的收益计算，可随时恢复。"
+                    }}
+                  </p>
+                  <p v-if="archiveError" class="lp-error" role="alert">
+                    {{ archiveError }}
+                  </p>
+                </div>
+                <div class="lp-actions">
+                  <button
+                    v-if="item.archived"
+                    type="button"
+                    :disabled="locked || savingArchive"
+                    @click="emit('viewAccount', item.id)"
+                  >
+                    查看账户数据
+                  </button>
+                  <button
+                    type="button"
+                    :disabled="locked || savingArchive"
+                    @click="toggleArchive(item, !item.archived)"
+                  >
+                    {{
+                      savingArchive
+                        ? "处理中…"
+                        : item.archived
+                          ? "取消归档"
+                          : "归档账户"
+                    }}
+                  </button>
+                </div>
+              </div>
               <div class="lp-management-secondary">
                 <div>
                   <h3>删除账户</h3>

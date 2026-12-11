@@ -409,10 +409,6 @@ onBeforeUnmount(() => {
   clearTimeout(refreshTimer);
   clearTimeout(secondTimer);
 });
-const openPositionsCount = computed(
-  () =>
-    read.data?.items.filter((row) => /[1-9]/.test(row.quantity)).length ?? 0,
-);
 function subtractCents(a: string, b: string): string | null {
   const toCents = (s: string) => {
     const neg = s.startsWith("-");
@@ -452,28 +448,6 @@ const heroCashDisplay = computed(() => {
     };
   }
   return { primary: "分币种", showBreakdown: true };
-});
-const totalOpenProfit = computed<string | null>(() => {
-  const openRows =
-    read.data?.items.filter((row) => /[1-9]/.test(row.quantity)) ?? [];
-  if (!openRows.length) return null;
-  let sum = 0n;
-  for (const row of openRows) {
-    if (
-      row.instrument.currency !== props.account.currency ||
-      row.metrics.profit == null
-    ) {
-      return null;
-    }
-    const val = magnitude(row.metrics.profit);
-    if (val === null) return null;
-    sum += val;
-  }
-  const neg = sum < 0n;
-  const abs = neg ? -sum : sum;
-  const whole = abs / 1_000_000n;
-  const frac = (abs % 1_000_000n).toString().padStart(6, "0").slice(0, 2);
-  return `${neg ? "-" : ""}${whole}.${frac}`;
 });
 const primaryProfit = (row: StockItem) =>
   sortKey.value === "total_profit"
@@ -577,25 +551,23 @@ defineExpose({ load, openAction, refreshPrices });
               : maskMoney(heroCashDisplay.primary)
           }}</strong>
         </div>
-        <div class="m-hero-stat">
-          <template v-if="totalOpenProfit !== null">
-            <span class="m-hero-stat-label">持仓盈亏</span>
-            <strong
-              class="m-hero-stat-val"
-              :class="
-                stockTone(totalOpenProfit) === 'stock-gain'
-                  ? 'm-hero-up'
-                  : stockTone(totalOpenProfit) === 'stock-loss'
-                    ? 'm-hero-down'
-                    : ''
-              "
-              >{{ maskMoney(signedWholeMoney(totalOpenProfit)) }}</strong
-            >
-          </template>
-          <template v-else>
-            <span class="m-hero-stat-label">当前持仓</span>
-            <strong class="m-hero-stat-val">{{ openPositionsCount }} 只</strong>
-          </template>
+        <div class="m-hero-stat" data-test="hero-account-profit">
+          <span class="m-hero-stat-label">累计收益</span>
+          <strong
+            class="m-hero-stat-val"
+            :class="
+              stockTone(read.data?.account_profit ?? null) === 'stock-gain'
+                ? 'm-hero-up'
+                : stockTone(read.data?.account_profit ?? null) === 'stock-loss'
+                  ? 'm-hero-down'
+                  : ''
+            "
+            >{{
+              read.data?.account_profit != null
+                ? maskMoney(signedWholeMoney(read.data.account_profit))
+                : "—"
+            }}</strong
+          >
         </div>
       </div>
       <div

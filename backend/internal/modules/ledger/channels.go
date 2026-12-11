@@ -161,7 +161,7 @@ func (s *Store) AccountChannels(ctx context.Context, id, to string) (AccountChan
 		return result, ErrQuery
 	}
 	err := s.db.WithTx(ctx, func(tx *sql.Tx) error {
-		info, err := scanAccountInfo(ctx, tx.QueryRowContext(ctx, accountInfoSelect+` WHERE id=?`, id))
+		info, err := readAccountInfo(ctx, tx, id)
 		if err != nil {
 			return err
 		}

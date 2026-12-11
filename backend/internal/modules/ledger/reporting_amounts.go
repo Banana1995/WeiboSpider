@@ -200,7 +200,7 @@ func (s *Store) prepareWriteMark(ctx context.Context, key string, intent any, ac
 		if _, found, e := loadReceipt(ctx, tx, key, "account_record", string(raw)); e != nil || found {
 			return e
 		}
-		info, e := scanAccountInfo(ctx, tx.QueryRowContext(ctx, accountInfoSelect+` WHERE id=?`, account))
+		info, e := readAccountInfo(ctx, tx, account)
 		if e != nil {
 			return e
 		}

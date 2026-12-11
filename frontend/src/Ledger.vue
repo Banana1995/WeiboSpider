@@ -24,9 +24,11 @@ import MobileProfileView from "./MobileProfileView.vue";
 import {
   all,
   errorText,
+  failure,
   LedgerError,
   query,
   requestConditional,
+  setAccountArchived,
   type Account,
   type Instrument,
   type Page,
@@ -60,6 +62,12 @@ const tabOrder = ref<string[]>(loadTabOrder());
 const orderedAccounts = computed(() =>
   applyTabOrder(accounts.data ?? [], tabOrder.value),
 );
+const activeAccounts = computed(() =>
+  orderedAccounts.value.filter((a) => !a.archived),
+);
+const archivedAccounts = computed(() =>
+  orderedAccounts.value.filter((a) => Boolean(a.archived)),
+);
 const tablist = ref<HTMLElement>();
 const draggingId = ref("");
 let suppressTabClick = false;
@@ -74,9 +82,12 @@ const portfoliosOpened = ref(false);
 const returnsOpened = ref(!appMode);
 const recordsOpened = ref(!appMode);
 const returnPortfolio = ref("");
+const archiveOrigin = ref<"" | "profile" | "portfolios">("");
+const restoringArchived = ref(false);
 const account = computed(() =>
   accounts.data?.find((a) => a.id === selected.value),
 );
+const viewingArchived = computed(() => Boolean(account.value?.archived));
 const manage = ref(false);
 const managementTab = ref("info");
 const refreshKey = ref(0);
@@ -97,7 +108,7 @@ const mobileAccountStrip = ref<HTMLElement>();
 let releaseTabBack: (() => void) | null = null;
 let releaseDrillBack: (() => void) | null = null;
 const activeAccountIndex = computed(() =>
-  orderedAccounts.value.findIndex((a) => a.id === selected.value),
+  activeAccounts.value.findIndex((a) => a.id === selected.value),
 );
 const importedAccount = ref("");
 const importReport = shallowRef<ImportReport>();
@@ -120,12 +131,13 @@ watch(
 );
 useLedgerPrefetch(
   () => ({
-    accounts: accounts.data ?? [],
-    selected: selected.value,
+    accounts: activeAccounts.value,
+    selected: viewingArchived.value ? "" : selected.value,
     ready: readyAccount.value,
     paused:
       navigationLocked.value ||
       manage.value ||
+      viewingArchived.value ||
       workspaceView.value !== "accounts" ||
       (appMode && appTab.value === "portfolios"),
     epoch: workspace.cacheEpoch.value,
@@ -160,9 +172,20 @@ function validAccountsList(items: Account[]): boolean {
         !["CNY", "HKD", "USD"].includes(a.currency) ||
         a.current_holdings_input !== "manual_snapshot" ||
         !validDay(a.opening_date) ||
-        !versionString(a.version),
+        !versionString(a.version) ||
+        (a.archived !== undefined && typeof a.archived !== "boolean") ||
+        (a.archived_at !== undefined && typeof a.archived_at !== "string"),
     ) && new Set(items.map((a) => a.id)).size === items.length
   );
+}
+function resolveSelection(
+  list: Account[],
+  target: string,
+  allowArchived: boolean,
+): string {
+  const hit = list.find((a) => a.id === target);
+  if (hit && (allowArchived || !hit.archived)) return hit.id;
+  return activeAccounts.value[0]?.id ?? "";
 }
 async function loadAccounts(preferred = selected.value) {
   const generation = ++accountRequest;
@@ -174,9 +197,11 @@ async function loadAccounts(preferred = selected.value) {
   if (cached?.value && validAccountsList(cached.value)) {
     accounts.data = cached.value;
     const target = explicitPreferred ? preferred : selected.value;
-    selected.value = cached.value.some((a) => a.id === target)
-      ? target
-      : (orderedAccounts.value[0]?.id ?? "");
+    selected.value = resolveSelection(
+      cached.value,
+      target,
+      Boolean(archiveOrigin.value) || explicitPreferred,
+    );
   } else {
     accounts.clear();
   }
@@ -243,9 +268,11 @@ async function loadAccounts(preferred = selected.value) {
       : explicitPreferred
         ? preferred
         : selected.value;
-    const nextSelected = accounts.data.some((a) => a.id === target)
-      ? target
-      : (orderedAccounts.value[0]?.id ?? "");
+    const nextSelected = resolveSelection(
+      accounts.data,
+      target,
+      Boolean(archiveOrigin.value) || (explicitPreferred && preferred !== ""),
+    );
     const selectionChanged = selected.value !== nextSelected;
     selected.value = nextSelected;
     await nextTick();
@@ -385,14 +412,19 @@ function selectAccountTab(id: string) {
 }
 function viewPortfolioAccount(event: { id: string; portfolio: string }) {
   if (navigationLocked.value) return;
+  const target = accounts.data?.find((a) => a.id === event.id);
   returnPortfolio.value = event.portfolio;
+  archiveOrigin.value = target?.archived ? "portfolios" : "";
   if (appMode) {
     selectAccount(event.id);
     appTab.value = "holdings";
     if (!releaseDrillBack) {
       releaseDrillBack = pushBackHandler(() => {
         releaseDrillBack = null;
+        const wasArchived = viewingArchived.value;
         returnPortfolio.value = "";
+        archiveOrigin.value = "";
+        if (wasArchived) selected.value = activeAccounts.value[0]?.id ?? "";
         portfoliosOpened.value = true;
         appTab.value = "portfolios";
       });
@@ -474,7 +506,77 @@ function created(id: string) {
 async function accountUpdated() {
   workspace.invalidateWrites();
   refreshKey.value++;
-  await loadAccounts(selected.value);
+  await loadAccounts("");
+}
+async function onProfileArchivedChanged(event: {
+  id: string;
+  archived: boolean;
+}) {
+  workspace.invalidateWrites();
+  refreshKey.value++;
+  if (event.archived && selected.value === event.id) {
+    archiveOrigin.value = "";
+    returnPortfolio.value = "";
+    await loadAccounts("");
+  } else {
+    await loadAccounts(event.archived ? "" : event.id);
+  }
+}
+function openArchivedFromProfile(id: string) {
+  if (navigationLocked.value) return;
+  clearDrillBack();
+  archiveOrigin.value = "profile";
+  selectAccount(id);
+  appTab.value = "holdings";
+  scrollPageTop();
+  releaseDrillBack = pushBackHandler(() => {
+    releaseDrillBack = null;
+    archiveOrigin.value = "";
+    selected.value = activeAccounts.value[0]?.id ?? "";
+    appTab.value = "profile";
+  });
+}
+function exitArchivedView() {
+  if (navigationLocked.value) return;
+  const origin = archiveOrigin.value;
+  clearDrillBack();
+  archiveOrigin.value = "";
+  selected.value = activeAccounts.value[0]?.id ?? "";
+  if (appMode) {
+    if (origin === "portfolios") {
+      portfoliosOpened.value = true;
+      selectAppTab("portfolios");
+    } else {
+      selectAppTab("profile");
+    }
+  }
+}
+async function restoreCurrentArchived() {
+  const current = account.value;
+  if (!current || !current.archived || restoringArchived.value) return;
+  restoringArchived.value = true;
+  error.value = "";
+  try {
+    await setAccountArchived(current, false);
+    clearDrillBack();
+    archiveOrigin.value = "";
+    workspace.invalidateWrites();
+    refreshKey.value++;
+    await loadAccounts(current.id);
+    notice.value = `已恢复「${current.name}」到活跃账户。`;
+  } catch (e) {
+    error.value = failure(e);
+  } finally {
+    restoringArchived.value = false;
+  }
+}
+function viewManagedAccount(id: string) {
+  manage.value = false;
+  workspaceView.value = "accounts";
+  archiveOrigin.value = accounts.data?.find((a) => a.id === id)?.archived
+    ? "profile"
+    : "";
+  selectAccount(id);
 }
 function deleted() {
   managementTab.value = "info";
@@ -498,14 +600,18 @@ function clearDrillBack() {
 }
 function backToPortfolio() {
   if (navigationLocked.value) return;
+  const wasArchived = viewingArchived.value;
   clearDrillBack();
+  archiveOrigin.value = "";
+  if (wasArchived) selected.value = activeAccounts.value[0]?.id ?? "";
   portfoliosOpened.value = true;
   selectAppTab("portfolios");
 }
 function selectAppAccount(id: string) {
   if (navigationLocked.value) return;
-  if (returnPortfolio.value) {
+  if (returnPortfolio.value || archiveOrigin.value) {
     clearDrillBack();
+    archiveOrigin.value = "";
     if (appTab.value === "holdings") clearTabBack();
   }
   selectAccount(id);
@@ -528,7 +634,7 @@ function scrollPageTop() {
   }
 }
 function stepAppAccount(delta: -1 | 1) {
-  const list = orderedAccounts.value;
+  const list = activeAccounts.value;
   if (appTab.value === "profile") {
     if (delta === -1) {
       const last = list[list.length - 1];
@@ -563,7 +669,7 @@ function stepAppAccount(delta: -1 | 1) {
   scrollPageTop();
 }
 function enterHoldingsFromPortfolios() {
-  const first = orderedAccounts.value[0];
+  const first = activeAccounts.value[0];
   if (first) selectAppAccount(first.id);
   selectAppTab("holdings");
   scrollPageTop();
@@ -573,6 +679,7 @@ const accountSwipe = useAccountSwipe({
   canSwipe: () =>
     appMode &&
     appTab.value !== "portfolios" &&
+    !viewingArchived.value &&
     !navigationLocked.value &&
     workspace.dialogs.value === 0,
   hasPrev: () =>
@@ -583,7 +690,7 @@ const accountSwipe = useAccountSwipe({
     appTab.value === "profile"
       ? false
       : (activeAccountIndex.value >= 0 &&
-          activeAccountIndex.value < orderedAccounts.value.length - 1) ||
+          activeAccountIndex.value < activeAccounts.value.length - 1) ||
         activeTabIndex.value < APP_TABS.length - 1,
   onStep: stepAppAccount,
 });
@@ -609,11 +716,21 @@ function selectAppTab(tab: AppTab) {
   if (tab === "portfolios") {
     portfoliosOpened.value = true;
     clearDrillBack();
+    if (viewingArchived.value) {
+      archiveOrigin.value = "";
+      selected.value = activeAccounts.value[0]?.id ?? "";
+    }
   } else if (tab === "returns") {
     returnsOpened.value = true;
   } else if (tab === "records") {
     recordsOpened.value = true;
-  } else if (tab === "holdings" || tab === "profile") {
+  } else if (tab === "profile") {
+    clearDrillBack();
+    if (viewingArchived.value) {
+      archiveOrigin.value = "";
+      selected.value = activeAccounts.value[0]?.id ?? "";
+    }
+  } else if (tab === "holdings" && !viewingArchived.value) {
     clearDrillBack();
   }
   appTab.value = tab;
@@ -721,11 +838,44 @@ onBeforeUnmount(() => {
         }}</span>
       </div>
       <header
-        v-if="appTab !== 'profile' && appTab !== 'portfolios'"
+        v-if="
+          appTab !== 'profile' &&
+          appTab !== 'portfolios' &&
+          viewingArchived &&
+          account
+        "
+        class="m-topbar m-topbar-archived"
+        data-test="app-archived-topbar"
+      >
+        <button
+          type="button"
+          class="m-archived-back-btn"
+          :disabled="navigationLocked"
+          @click="exitArchivedView"
+        >
+          ‹ {{ archiveOrigin === "portfolios" ? "返回组合" : "返回" }}
+        </button>
+        <div class="m-archived-title-group">
+          <strong class="m-archived-title">{{ account.name }}</strong>
+          <span class="m-archived-badge">已归档</span>
+        </div>
+        <button
+          v-if="archiveOrigin !== 'portfolios'"
+          type="button"
+          class="m-archived-restore-btn"
+          :disabled="navigationLocked || restoringArchived"
+          @click="restoreCurrentArchived"
+        >
+          {{ restoringArchived ? "恢复中…" : "恢复" }}
+        </button>
+        <span v-else aria-hidden="true" />
+      </header>
+      <header
+        v-else-if="appTab !== 'profile' && appTab !== 'portfolios'"
         class="m-topbar"
       >
         <div
-          v-if="orderedAccounts.length"
+          v-if="activeAccounts.length"
           ref="mobileAccountStrip"
           class="m-account-strip m-account-strip-full"
           role="tablist"
@@ -733,7 +883,7 @@ onBeforeUnmount(() => {
           data-test="app-account-strip"
         >
           <button
-            v-for="a in orderedAccounts"
+            v-for="a in activeAccounts"
             :key="a.id"
             type="button"
             role="tab"
@@ -804,7 +954,7 @@ onBeforeUnmount(() => {
         </button>
       </p>
       <div
-        v-if="!appMode && workspaceView === 'accounts' && accounts.data?.length"
+        v-if="!appMode && workspaceView === 'accounts' && activeAccounts.length"
         ref="tablist"
         class="lp-account-tabs lp-reorderable"
         role="tablist"
@@ -812,7 +962,7 @@ onBeforeUnmount(() => {
         @keydown="accountKey"
       >
         <button
-          v-for="a in orderedAccounts"
+          v-for="a in activeAccounts"
           :id="`account-tab-${a.id}`"
           :key="a.id"
           role="tab"
@@ -829,6 +979,37 @@ onBeforeUnmount(() => {
         >
           {{ a.name }}
         </button>
+      </div>
+      <div
+        v-if="
+          !appMode && workspaceView === 'accounts' && viewingArchived && account
+        "
+        class="lp-reference lp-archived-banner"
+        role="status"
+      >
+        <span
+          >当前正在查看已归档账户「<strong>{{ account.name }}</strong
+          >」（已从单账户页签隐藏，仍正常计入组合收益）。</span
+        >
+        <div class="lp-actions">
+          <button
+            type="button"
+            class="lp-text-button"
+            :disabled="navigationLocked || restoringArchived"
+            @click="restoreCurrentArchived"
+          >
+            {{ restoringArchived ? "恢复中…" : "恢复到首页" }}
+          </button>
+          <button
+            v-if="activeAccounts.length"
+            type="button"
+            class="lp-text-button"
+            :disabled="navigationLocked"
+            @click="exitArchivedView"
+          >
+            返回活跃账户
+          </button>
+        </div>
       </div>
       <p v-if="notice" class="lp-notice" role="status">{{ notice }}</p>
       <p
@@ -863,10 +1044,13 @@ onBeforeUnmount(() => {
         <button :disabled="locked" @click="loadAccounts()">重新读取账户</button>
       </div>
       <div
-        v-else-if="workspaceView === 'accounts' && account"
-        :id="`account-panel-${account.id}`"
+        v-else-if="
+          workspaceView === 'accounts' &&
+          (account || (appMode && accounts.data?.length))
+        "
+        :id="account ? `account-panel-${account.id}` : 'account-panel-archived'"
         role="tabpanel"
-        :aria-labelledby="`account-tab-${account.id}`"
+        :aria-labelledby="account ? `account-tab-${account.id}` : undefined"
         :class="{
           'lp-app-body': appMode,
           'm-swipe-stage': appMode,
@@ -890,6 +1074,7 @@ onBeforeUnmount(() => {
           v-if="
             appMode &&
             returnPortfolio &&
+            !viewingArchived &&
             appTab !== 'portfolios' &&
             appTab !== 'profile'
           "
@@ -907,7 +1092,8 @@ onBeforeUnmount(() => {
         <div
           v-if="
             appMode &&
-            orderedAccounts.length > 1 &&
+            !viewingArchived &&
+            activeAccounts.length > 1 &&
             appTab !== 'profile' &&
             appTab !== 'portfolios'
           "
@@ -916,7 +1102,7 @@ onBeforeUnmount(() => {
           data-test="app-account-dots"
         >
           <button
-            v-for="a in orderedAccounts"
+            v-for="a in activeAccounts"
             :key="a.id"
             type="button"
             class="m-swipe-dot"
@@ -926,8 +1112,13 @@ onBeforeUnmount(() => {
             @click="selectAppAccount(a.id)"
           />
         </div>
-        <div v-if="!appMode" class="lp-account-toolbar">
-          <h2>{{ account.name }}</h2>
+        <div v-if="!appMode && account" class="lp-account-toolbar">
+          <h2>
+            {{ account.name
+            }}<span v-if="account.archived" class="lp-archived-badge"
+              >已归档</span
+            >
+          </h2>
           <button
             class="lp-primary"
             data-ledger-focus
@@ -951,6 +1142,7 @@ onBeforeUnmount(() => {
           </div>
           <div v-show="appTab === 'holdings'" class="m-tab-pane">
             <LedgerHoldings
+              v-if="account"
               ref="holdingsRef"
               :key="account.id"
               :account="account"
@@ -965,10 +1157,23 @@ onBeforeUnmount(() => {
               @ready="onHoldingsReady"
               @changed="onDataChanged"
             />
+            <div v-else class="m-empty-card m-all-archived-card">
+              <strong class="m-empty-title">全部账户已归档</strong>
+              <p>
+                已归档账户的数据仍会正常计入所属组合收益，你可以在「我的」中随时查看或恢复。
+              </p>
+              <button
+                type="button"
+                class="m-btn-solid"
+                @click="selectAppTab('profile')"
+              >
+                前往「我的」查看归档
+              </button>
+            </div>
           </div>
           <div v-show="appTab === 'returns'" class="m-tab-pane">
             <LedgerOverview
-              v-if="returnsOpened"
+              v-if="returnsOpened && account"
               :key="account.id"
               :account="account"
               :refresh-key="refreshKey"
@@ -976,10 +1181,21 @@ onBeforeUnmount(() => {
               @ready="readyAccount = $event"
               @loading="readyAccount = ''"
             />
+            <div v-else-if="!account" class="m-empty-card m-all-archived-card">
+              <strong class="m-empty-title">全部账户已归档</strong>
+              <p>前往「我的」查看已归档账户的历史收益或恢复至首页。</p>
+              <button
+                type="button"
+                class="m-btn-solid"
+                @click="selectAppTab('profile')"
+              >
+                查看已归档账户
+              </button>
+            </div>
           </div>
           <div v-show="appTab === 'records'" class="m-tab-pane">
             <AccountRecords
-              v-if="recordsOpened"
+              v-if="recordsOpened && account"
               :key="account.id"
               ref="records"
               :account="account"
@@ -988,16 +1204,29 @@ onBeforeUnmount(() => {
               @edit="openRecord('edit', $event)"
               @detail="openRecord('detail', $event)"
             />
+            <div v-else-if="!account" class="m-empty-card m-all-archived-card">
+              <strong class="m-empty-title">全部账户已归档</strong>
+              <p>前往「我的」查看已归档账户的资金记录或恢复至首页。</p>
+              <button
+                type="button"
+                class="m-btn-solid"
+                @click="selectAppTab('profile')"
+              >
+                查看已归档账户
+              </button>
+            </div>
           </div>
           <div v-show="appTab === 'profile'" class="m-tab-pane">
             <MobileProfileView
               :accounts="orderedAccounts"
               :selected-id="selected"
               @select-account="jumpToAccountFromProfile"
+              @open-archived="openArchivedFromProfile"
+              @archived-changed="onProfileArchivedChanged"
             />
           </div>
         </template>
-        <template v-else>
+        <template v-else-if="account">
           <LedgerOverview
             :key="account.id"
             :account="account"
@@ -1031,6 +1260,23 @@ onBeforeUnmount(() => {
           />
         </template>
       </div>
+      <section
+        v-else-if="workspaceView === 'accounts' && archivedAccounts.length"
+        class="lp-income lp-empty"
+      >
+        <h2>全部账户已归档</h2>
+        <p>
+          共有
+          {{ archivedAccounts.length }}
+          个已归档账户，其数据仍会正常计入所属组合收益。
+        </p>
+        <div class="lp-actions lp-empty-actions">
+          <button class="lp-primary" @click="manageAccount()">
+            管理已归档账户
+          </button>
+          <button @click="selectWorkspace('portfolios')">查看账户组合</button>
+        </div>
+      </section>
       <section
         v-else-if="workspaceView === 'accounts'"
         class="lp-income lp-empty"
@@ -1073,7 +1319,7 @@ onBeforeUnmount(() => {
       </footer>
     </main>
     <nav
-      v-if="appMode && account"
+      v-if="appMode && accounts.data?.length"
       class="m-tabbar"
       aria-label="主导航"
       data-test="app-tabbar"
@@ -1273,6 +1519,7 @@ onBeforeUnmount(() => {
           @changed="onDataChanged"
           @deleted="deleted"
           @updated="accountUpdated"
+          @view-account="viewManagedAccount"
         />
       </div>
     </LedgerDialog>

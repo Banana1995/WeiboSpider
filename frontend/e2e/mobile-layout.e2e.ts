@@ -442,14 +442,17 @@ test.describe.serial("mobile ledger app end-to-end", () => {
     expect(maotaiBox!.y).toBeLessThan(680);
     await expectNoHorizontalOverflow(page);
 
-    // 卡片金额四舍五入为整数，账户总资金下方三列均匀分布不截断
+    // 卡片金额四舍五入为整数，账户总资金下方三列均匀分布不截断，第 3 列展示全账户累计收益
     await expect(page.locator(".m-hero-figure strong").first()).toHaveText(
       /^\d{1,3}(,\d{3})*$/,
     );
     const statVals = page.locator(".m-hero-card .m-hero-stat-val");
     await expect(statVals.nth(0)).toHaveText(/^\d{1,3}(,\d{3})*$/);
     await expect(statVals.nth(1)).toHaveText("20,000");
-    await expect(statVals.nth(2)).toHaveText("3 只");
+    await expect(
+      page.locator('[data-test="hero-account-profit"] .m-hero-stat-label'),
+    ).toHaveText("累计收益");
+    await expect(statVals.nth(2)).toHaveText(/^[+-]?\d{1,3}(,\d{3})*$/);
     const clippedStats = await statVals.evaluateAll(
       (nodes) =>
         nodes.filter((el) => el.scrollWidth > el.clientWidth + 1).length,
@@ -699,8 +702,23 @@ test.describe.serial("mobile ledger app end-to-end", () => {
     await expect(chartCard.getByText("成员未更新期间")).toBeVisible();
     await chartCard.getByRole("button", { name: "收益率" }).click();
 
-    // 展开成员贡献明细并截屏检查成员卡片、年度对比与底部入口
+    // 展开成员贡献双视图环形图（资产占比 / 收益贡献）与点击联动高亮
     const contrib = page.locator('[data-test="portfolio-contributions"]');
+    const pie = contrib.locator('[data-test="portfolio-contrib-pie"]');
+    await expect(pie).toBeVisible();
+    await expect(pie.locator(".m-pie-center-name")).toHaveText("组合总资产");
+    await expect(pie.locator(".m-pie-center-val")).toHaveText("612,000");
+    await contrib.getByRole("button", { name: "收益贡献" }).click();
+    await expect(pie.locator(".m-pie-center-name")).toHaveText("区间净收益");
+    await expect(pie.locator(".m-pie-center-val")).toHaveText("+142,000");
+    await contrib.locator(".m-contrib-tap").first().click();
+    await expect(pie.locator(".m-pie-center-name")).toHaveText("A股主账户");
+    await expect(pie.locator(".m-pie-center-sub")).toContainText("盈利贡献");
+    await pie.locator(".m-pie-center").click();
+    await expect(pie.locator(".m-pie-center-name")).toHaveText("区间净收益");
+    await contrib.getByRole("button", { name: "资产占比" }).click();
+
+    // 展开成员贡献明细并截屏检查成员卡片、年度对比与底部入口
     await contrib
       .getByRole("button", { name: /查看明细/ })
       .first()
@@ -898,6 +916,86 @@ test.describe.serial("mobile ledger app end-to-end", () => {
     ).toContainText("••••");
     await tabbar.getByRole("button", { name: "我的" }).click();
     await page.getByRole("switch", { name: "切换隐私遮罩模式" }).click();
+
+    // 账户归档全链路：在「我的」归档「稳健定投账户」，验证首页隐藏、组合收益不变且带「已归档」展示、可查看历史与恢复
+    await page.locator('[data-test="profile-manage-accounts"]').click();
+    await page
+      .locator(".m-profile-account-row")
+      .filter({ hasText: "稳健定投账户" })
+      .click();
+    await expect(
+      page.locator('[data-test="archive-confirm-sheet"]'),
+    ).toContainText("核心总组合");
+    await page.locator('[data-test="confirm-archive-btn"]').click();
+    await expect(
+      page.locator('[data-test="profile-archived-entry"]'),
+    ).toContainText("1 个");
+
+    // 首页顶栏已隐藏「稳健定投账户」
+    await tabbar.getByRole("button", { name: "持仓" }).click();
+    const activeStrip = page.locator('[data-test="app-account-strip"]');
+    await expect(
+      activeStrip.getByRole("tab", { name: /稳健定投账户/ }),
+    ).toHaveCount(0);
+
+    // 组合页「核心总组合」收益完全不受影响，且成员贡献保留展示「已归档」并可切至收益贡献环形图
+    await tabbar.getByRole("button", { name: "组合" }).click();
+    await expect(
+      page.locator(".m-portfolio-hero .m-hero-figure strong"),
+    ).toHaveText("612,000");
+    const pfContrib = page.locator('[data-test="portfolio-contributions"]');
+    const archivedCard = pfContrib
+      .locator(".m-contrib-item")
+      .filter({ hasText: "稳健定投账户" });
+    await expect(archivedCard).toBeVisible();
+    await expect(archivedCard.locator(".m-archived-chip")).toHaveText("已归档");
+    await pfContrib.getByRole("button", { name: "收益贡献" }).click();
+    await pfContrib.scrollIntoViewIfNeeded();
+    await page.screenshot({
+      path: "/tmp/ledger-v5-portfolio-pie-archived.png",
+      fullPage: false,
+    });
+
+    // 从组合页钻取查看已归档成员历史，再返回组合
+    await archivedCard
+      .getByRole("button", { name: "查看稳健定投账户" })
+      .click();
+    await expect(
+      page.locator('[data-test="app-archived-topbar"]'),
+    ).toContainText("稳健定投账户");
+    await expect(
+      page.locator('[data-test="app-archived-topbar"]'),
+    ).toContainText("已归档");
+    await page
+      .locator('[data-test="app-archived-topbar"]')
+      .getByRole("button", { name: /返回组合/ })
+      .click();
+    await expect(tabbar.getByRole("button", { name: "组合" })).toHaveAttribute(
+      "aria-current",
+      "page",
+    );
+
+    // 从「我的 → 已归档账户」查看并一键恢复
+    await tabbar.getByRole("button", { name: "我的" }).click();
+    await page.locator('[data-test="profile-archived-entry"]').click();
+    const archivedSheet = page.locator('[data-test="archived-accounts-sheet"]');
+    await expect(archivedSheet).toContainText("稳健定投账户");
+    await expect(archivedSheet).toContainText("核心总组合");
+    await page.screenshot({
+      path: "/tmp/ledger-v5-archived-sheet.png",
+      fullPage: false,
+    });
+    await archivedSheet
+      .getByRole("button", { name: "恢复稳健定投账户" })
+      .click();
+    await expect(
+      page.locator('[data-test="profile-archived-entry"]'),
+    ).toContainText("0 个");
+    await tabbar.getByRole("button", { name: "持仓" }).click();
+    await expect(
+      activeStrip.getByRole("tab", { name: /稳健定投账户/ }),
+    ).toBeVisible();
+    await tabbar.getByRole("button", { name: "我的" }).click();
 
     // 退出后检查毛玻璃登录页
     await page.getByRole("button", { name: "退出登录" }).click();

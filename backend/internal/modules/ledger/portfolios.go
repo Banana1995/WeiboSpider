@@ -186,7 +186,7 @@ func (s *Store) WritePortfolio(ctx context.Context, key string, c PortfolioComma
 			result = PortfolioDeletion{PortfolioID: c.ID, Deleted: true}
 		} else {
 			for _, id := range c.AccountIDs {
-				account, err := scanAccountInfo(ctx, tx.QueryRowContext(ctx, accountInfoSelect+` WHERE id=?`, id))
+				account, err := readAccountInfo(ctx, tx, id)
 				if errors.Is(err, ErrNotFound) {
 					return ErrPortfolioMember
 				}

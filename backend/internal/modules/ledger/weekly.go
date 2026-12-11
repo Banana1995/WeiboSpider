@@ -303,7 +303,7 @@ func (w *WeeklyWorker) completeCarry(ctx context.Context, job WeeklyJob) error {
 		if owns != 1 {
 			return errWeeklyFence
 		}
-		info, err := scanAccountInfo(ctx, tx.QueryRowContext(ctx, accountInfoSelect+` WHERE id=?`, job.AccountID))
+		info, err := readAccountInfo(ctx, tx, job.AccountID)
 		if err != nil {
 			return ErrCorrupt
 		}

@@ -85,7 +85,7 @@ func (s *Store) CurrentHoldings(ctx context.Context, id string) (CurrentHoldings
 		return out, ErrQuery
 	}
 	err := s.db.WithTx(ctx, func(tx *sql.Tx) error {
-		_, err := scanAccountInfo(ctx, tx.QueryRowContext(ctx, accountInfoSelect+` WHERE id=?`, id))
+		_, err := readAccountInfo(ctx, tx, id)
 		if err != nil {
 			return err
 		}
@@ -139,7 +139,7 @@ func (s *Store) PutCurrentHoldings(ctx context.Context, id, key string, input Cu
 			}
 			return nil
 		}
-		_, err = scanAccountInfo(ctx, tx.QueryRowContext(ctx, accountInfoSelect+` WHERE id=?`, id))
+		_, err = readAccountInfo(ctx, tx, id)
 		if err != nil {
 			return err
 		}

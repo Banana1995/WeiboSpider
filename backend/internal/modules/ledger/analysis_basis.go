@@ -103,7 +103,7 @@ func (s *Store) analysisBasis(ctx context.Context, tx *sql.Tx, id, from, to stri
 		return out, ErrQuery
 	}
 	read := func(tx *sql.Tx) error {
-		info, err := scanAccountInfo(ctx, tx.QueryRowContext(ctx, accountInfoSelect+` WHERE id=?`, id))
+		info, err := readAccountInfo(ctx, tx, id)
 		if err != nil {
 			return err
 		}

@@ -231,7 +231,7 @@ func (s MCPService) WriteResult(ctx context.Context, q MCPReceiptQuery) (MCPRece
 		return out, mcpInvalid("account_id", "request_id")
 	}
 	err := s.Store.db.WithTx(ctx, func(tx *sql.Tx) error {
-		if _, err := scanAccountInfo(ctx, tx.QueryRowContext(ctx, accountInfoSelect+` WHERE id=?`, q.AccountID)); err != nil {
+		if _, err := readAccountInfo(ctx, tx, q.AccountID); err != nil {
 			return err
 		}
 		key := mcpWriteKey(q.AccountID, q.RequestID)

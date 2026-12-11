@@ -9,10 +9,20 @@ type accountJSON struct {
 	OpeningDate string   `json:"opening_date"`
 	OpeningCash *Money   `json:"opening_cash"`
 	Version     string   `json:"version"`
+	Archived    bool     `json:"archived,omitempty"`
+	ArchivedAt  string   `json:"archived_at,omitempty"`
 }
 
 func publicAccount(a AccountInfo) accountJSON {
-	return accountJSON{ID: a.ID, Name: a.Name, Currency: a.Currency, OpeningDate: a.OpeningDate, Version: strconv.FormatInt(a.Version, 10)}
+	return accountJSON{
+		ID:          a.ID,
+		Name:        a.Name,
+		Currency:    a.Currency,
+		OpeningDate: a.OpeningDate,
+		Version:     strconv.FormatInt(a.Version, 10),
+		Archived:    a.Archived,
+		ArchivedAt:  a.ArchivedAt,
+	}
 }
 
 type instrumentJSON struct {

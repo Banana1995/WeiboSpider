@@ -225,7 +225,7 @@ func (s MCPService) writeFlow(ctx context.Context, tool string, in MCPFlowInput)
 		}
 	}
 	raw, err := s.Store.accountReceipt(ctx, key, "account_record", intent, func(tx *sql.Tx) (any, int64, error) {
-		info, err := scanAccountInfo(ctx, tx.QueryRowContext(ctx, accountInfoSelect+` WHERE id=?`, in.AccountID))
+		info, err := readAccountInfo(ctx, tx, in.AccountID)
 		if err != nil {
 			return nil, 0, err
 		}
@@ -379,7 +379,7 @@ func (s MCPService) AccountFlows(ctx context.Context, q MCPFlowQuery) (out MCPFl
 		}
 	}
 	err = s.Store.db.WithTx(ctx, func(tx *sql.Tx) error {
-		info, e := scanAccountInfo(ctx, tx.QueryRowContext(ctx, accountInfoSelect+` WHERE id=?`, q.AccountID))
+		info, e := readAccountInfo(ctx, tx, q.AccountID)
 		if e != nil {
 			return e
 		}

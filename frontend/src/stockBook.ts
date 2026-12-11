@@ -116,6 +116,7 @@ export interface StockBook {
   as_of: string;
   positions_value: string | null;
   total_assets: string | null;
+  account_profit?: string | null;
   complete: boolean;
   items: StockItem[];
   entries: StockEntry[];
@@ -218,6 +219,7 @@ export function validateStockBook(
     !(b.cash_date === "" || validDay(b.cash_date)) ||
     !nullable(b.positions_value, 2) ||
     !nullable(b.total_assets, 2) ||
+    (b.account_profit !== undefined && !nullable(b.account_profit, 2, true)) ||
     typeof b.complete !== "boolean" ||
     b.complete !== (b.total_assets !== null) ||
     !Array.isArray(b.items) ||
@@ -387,6 +389,7 @@ export interface StockBookQuotes {
   cash_date: string;
   positions_value: string | null;
   total_assets: string | null;
+  account_profit?: string | null;
   complete: boolean;
   items: StockItemQuote[];
   channel_summaries?: StockChannelSummary[];
@@ -437,6 +440,7 @@ export function applyStockBookQuotes(
     ...book,
     positions_value: quotes.positions_value,
     total_assets: quotes.total_assets,
+    account_profit: quotes.account_profit,
     complete: quotes.complete,
     items: nextItems,
     channel_summaries: quotes.channel_summaries,

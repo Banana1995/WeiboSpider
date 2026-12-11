@@ -408,6 +408,7 @@ function startTabDrag(event: PointerEvent, id: string) {
 }
 function selectAccountTab(id: string) {
   if (suppressTabClick) return;
+  archiveOrigin.value = "";
   selectAccount(id);
 }
 function viewPortfolioAccount(event: { id: string; portfolio: string }) {
@@ -570,8 +571,10 @@ async function restoreCurrentArchived() {
     restoringArchived.value = false;
   }
 }
-function viewManagedAccount(id: string) {
+async function viewManagedAccount(id: string) {
   manage.value = false;
+  await nextTick();
+  if (navigationLocked.value) return;
   workspaceView.value = "accounts";
   archiveOrigin.value = accounts.data?.find((a) => a.id === id)?.archived
     ? "profile"
@@ -738,12 +741,15 @@ function selectAppTab(tab: AppTab) {
     void nextTick(() => records.value?.open());
   }
   if (appMode) {
-    if (tab === "holdings") {
+    if (tab === "holdings" && !viewingArchived.value) {
       clearTabBack();
-    } else if (!releaseTabBack) {
+    } else if (tab !== "holdings" && !releaseTabBack) {
       releaseTabBack = pushBackHandler(() => {
         releaseTabBack = null;
+        const wasArchived = viewingArchived.value;
         clearDrillBack();
+        archiveOrigin.value = "";
+        if (wasArchived) selected.value = activeAccounts.value[0]?.id ?? "";
         appTab.value = "holdings";
       });
     }

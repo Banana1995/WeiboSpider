@@ -318,6 +318,11 @@ const flows = computed(() => {
   }
   return rows;
 });
+async function locateFromBasisSheet(entry: { id: string; date: string }) {
+  basisSheetOpen.value = false;
+  await nextTick();
+  locate(entry);
+}
 function locate(event: { id: string; date: string }) {
   if (props.portfolio) {
     const entry = portfolioData.value?.entries.find((e) => e.id === event.id);
@@ -1094,8 +1099,7 @@ watch([() => props.refreshKey, cacheEpoch], () => {
                 type="button"
                 class="m-inline-link"
                 @click="
-                  basisSheetOpen = false;
-                  locate({ id: entry.id, date: entry.date });
+                  locateFromBasisSheet({ id: entry.id, date: entry.date })
                 "
               >
                 原记录 ›

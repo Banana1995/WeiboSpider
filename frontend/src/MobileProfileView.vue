@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref } from "vue";
+import { computed, nextTick, ref } from "vue";
 import {
   all,
   errorText,
@@ -107,8 +107,9 @@ async function restoreAccount(account: Account) {
   }
 }
 
-function inspectArchived(account: Account) {
+async function inspectArchived(account: Account) {
   archivedSheetOpen.value = false;
+  await nextTick();
   emit("openArchived", account.id);
 }
 

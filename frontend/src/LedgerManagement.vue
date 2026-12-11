@@ -79,6 +79,7 @@ function closeDelete() {
 }
 function openDetail(account: Account) {
   if (locked.value) return;
+  archiveError.value = "";
   detailId.value = detailId.value === account.id ? "" : account.id;
 }
 function closeDetail() {
@@ -87,6 +88,7 @@ function closeDetail() {
   detailId.value = "";
   editId.value = "";
   nameError.value = "";
+  archiveError.value = "";
 }
 function startEdit(account: Account) {
   if (locked.value) return;

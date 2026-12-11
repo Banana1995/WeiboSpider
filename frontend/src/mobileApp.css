@@ -3692,12 +3692,33 @@
   gap: 5px;
 }
 
-.m-pie-neg-row {
+.ledger-page.m-app-shell .m-pie-neg-row,
+.lp-pie-web .m-pie-neg-row {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
+  width: 100%;
+  min-height: 0;
+  padding: 5px 8px;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
   font-size: 12px;
+  text-align: left;
+  box-shadow: none;
+  cursor: pointer;
+}
+
+.ledger-page.m-app-shell .m-pie-neg-row:hover:not(:disabled),
+.lp-pie-web .m-pie-neg-row:hover:not(:disabled) {
+  border-color: transparent;
+  background: rgba(18, 147, 111, 0.08);
+}
+
+.ledger-page.m-app-shell .m-pie-neg-row.is-selected,
+.lp-pie-web .m-pie-neg-row.is-selected {
+  background: rgba(18, 147, 111, 0.14);
 }
 
 .m-pie-neg-name {

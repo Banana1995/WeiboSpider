@@ -38,6 +38,10 @@ const selectedSlice = computed(
   () =>
     model.value.slices.find((s) => s.accountId === props.selectedId) ?? null,
 );
+const selectedMember = computed(
+  () =>
+    props.basis.members.find((m) => m.account_id === props.selectedId) ?? null,
+);
 
 function formatAmount(value: string, signed: boolean): string {
   if (appMode) {
@@ -78,6 +82,36 @@ const centerDisplay = computed(() => {
       clickable: true,
     };
   }
+  const member = selectedMember.value;
+  if (member) {
+    const share = model.value.shareByAccount.get(member.account_id);
+    if (props.mode === "assets") {
+      return {
+        label: member.name,
+        archived: Boolean(member.archived),
+        amount: formatAmount(member.assets, false),
+        tone: "",
+        sub: "资产已清零 (0.00%)",
+        clickable: true,
+      };
+    }
+    const rawProfit = member.profit.value;
+    return {
+      label: member.name,
+      archived: Boolean(member.archived),
+      amount: rawProfit === null ? "—" : formatAmount(rawProfit, true),
+      tone:
+        rawProfit === null
+          ? ""
+          : rawProfit.startsWith("-")
+            ? "stock-loss"
+            : /[1-9]/.test(rawProfit)
+              ? "stock-gain"
+              : "",
+      sub: share?.negative ? "区间负贡献" : "区间无盈利贡献",
+      clickable: true,
+    };
+  }
   const m = model.value;
   return {
     label: m.centerLabel,
@@ -95,11 +129,21 @@ const centerDisplay = computed(() => {
   };
 });
 
+function hasCanvas2D(): boolean {
+  if (typeof document === "undefined") return false;
+  try {
+    const canvas = document.createElement("canvas");
+    return Boolean(canvas.getContext && canvas.getContext("2d"));
+  } catch {
+    return false;
+  }
+}
+
 async function renderChart() {
-  if (disposed) return;
+  if (disposed || !hasCanvas2D()) return;
   await nextTick();
   const el = chartEl.value;
-  if (!el) return;
+  if (disposed || !el) return;
   if (!chart) {
     const { init } = await import("./ledgerEcharts");
     if (disposed || !chartEl.value) return;
@@ -142,18 +186,26 @@ async function renderChart() {
             borderWidth: hasSlices && slices.length > 1 ? 2 : 0,
           },
           data: hasSlices
-            ? slices.map((s) => ({
-                value: s.chartValue,
-                name: s.name,
-                accountId: s.accountId,
-                itemStyle: {
-                  color: s.color,
-                  opacity:
-                    !props.selectedId || props.selectedId === s.accountId
+            ? slices.map((s) => {
+                const hasSelection = Boolean(selectedMember.value);
+                const isSelected =
+                  selectedSlice.value?.accountId === s.accountId;
+                return {
+                  value: s.chartValue,
+                  name: s.name,
+                  accountId: s.accountId,
+                  itemStyle: {
+                    color: s.color,
+                    opacity: !hasSelection
                       ? 1
-                      : 0.34,
-                },
-              }))
+                      : isSelected
+                        ? 1
+                        : selectedSlice.value
+                          ? 0.34
+                          : 0.48,
+                  },
+                };
+              })
             : [
                 {
                   value: 1,
@@ -185,7 +237,11 @@ watch(
 onBeforeUnmount(() => {
   disposed = true;
   observer?.disconnect();
-  chart?.dispose();
+  try {
+    chart?.dispose();
+  } catch {
+    // ignore canvas teardown errors in non-browser environments
+  }
   chart = undefined;
 });
 </script>
@@ -279,10 +335,13 @@ onBeforeUnmount(() => {
         </span>
       </div>
       <div class="m-pie-neg-list">
-        <div
+        <button
           v-for="item in model.negativeItems"
           :key="item.accountId"
+          type="button"
           class="m-pie-neg-row"
+          :class="{ 'is-selected': selectedId === item.accountId }"
+          @click="emit('select', item.accountId)"
         >
           <span class="m-pie-neg-name">
             <i
@@ -296,7 +355,7 @@ onBeforeUnmount(() => {
           <strong class="stock-loss">{{
             formatAmount(item.amount, true)
           }}</strong>
-        </div>
+        </button>
       </div>
     </div>
   </div>

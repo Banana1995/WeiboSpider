@@ -975,7 +975,7 @@ test.describe.serial("mobile ledger app end-to-end", () => {
       "page",
     );
 
-    // 从「我的 → 已归档账户」查看并一键恢复
+    // 从「我的 → 已归档账户」进入归档查看态，验证持仓/收益/记录跨页签保持归档顶栏且 Android 返回键回到「我的」
     await tabbar.getByRole("button", { name: "我的" }).click();
     await page.locator('[data-test="profile-archived-entry"]').click();
     const archivedSheet = page.locator('[data-test="archived-accounts-sheet"]');
@@ -986,15 +986,201 @@ test.describe.serial("mobile ledger app end-to-end", () => {
       fullPage: false,
     });
     await archivedSheet
-      .getByRole("button", { name: "恢复稳健定投账户" })
+      .getByRole("button", { name: "查看已归档账户稳健定投账户" })
       .click();
     await expect(
-      page.locator('[data-test="profile-archived-entry"]'),
-    ).toContainText("0 个");
+      page.locator('[data-test="app-archived-topbar"]'),
+    ).toContainText("稳健定投账户");
+    await tabbar.getByRole("button", { name: "收益" }).click();
+    await expect(
+      page.locator('[data-test="app-archived-topbar"]'),
+    ).toContainText("稳健定投账户");
+    await expect(page.locator(".m-returns-sub")).toContainText("+32,000");
+    await tabbar.getByRole("button", { name: "记录" }).click();
+    await expect(
+      page.locator('[data-test="app-archived-topbar"]'),
+    ).toContainText("稳健定投账户");
+    await expect(recordsSection.getByText("定投年末市值")).toBeVisible();
     await tabbar.getByRole("button", { name: "持仓" }).click();
     await expect(
-      activeStrip.getByRole("tab", { name: /稳健定投账户/ }),
+      page.locator('[data-test="app-archived-topbar"]'),
+    ).toContainText("稳健定投账户");
+    await page.goBack();
+    await expect(tabbar.getByRole("button", { name: "我的" })).toHaveAttribute(
+      "aria-current",
+      "page",
+    );
+
+    // 验证网页端（!appMode）同步隐藏已归档账户、展示双视图环形图、支持查看已归档并恢复
+    await page.goto("/ledger");
+    await expect(
+      page
+        .locator(".lp-account-tabs")
+        .getByRole("tab", { name: "稳健定投账户" }),
+    ).toHaveCount(0);
+    await page.getByRole("button", { name: "账户组合", exact: true }).click();
+    await page.getByRole("button", { name: "账户贡献" }).click();
+    const webContrib = page.locator('[data-test="portfolio-contributions"]');
+    await expect(
+      webContrib.locator('[data-test="portfolio-contrib-pie"]'),
     ).toBeVisible();
+    await webContrib.getByRole("button", { name: "收益贡献" }).click();
+    await expect(webContrib.locator(".lp-archived-badge")).toHaveText("已归档");
+    await page.getByRole("button", { name: "管理账户" }).click();
+    const mgrDialog = page.getByRole("dialog", { name: "管理账户" });
+    await mgrDialog
+      .getByRole("button", { name: /查看稳健定投账户账户资料/ })
+      .click();
+    await mgrDialog.getByRole("button", { name: "查看账户数据" }).click();
+    await expect(page.locator(".lp-archived-banner")).toContainText(
+      "稳健定投账户",
+    );
+    await page
+      .locator(".lp-archived-banner")
+      .getByRole("button", { name: "恢复到首页" })
+      .click();
+    await expect(page.locator(".lp-archived-banner")).toHaveCount(0);
+    await expect(
+      page
+        .locator(".lp-account-tabs")
+        .getByRole("tab", { name: "稳健定投账户" }),
+    ).toBeVisible();
+
+    // 验证复合边界场景：同一组合内同时含「活跃盈利 + 清零已归档盈利 + 亏损成员」
+    const clearedID = "acc-5-cleared";
+    const lossID = "acc-6-loss";
+    const postWrite = async (url: string, data: unknown, method = "POST") => {
+      const fn = method === "PATCH" ? page.request.patch : page.request.post;
+      const res = await fn.call(page.request, url, {
+        headers: {
+          "Content-Type": "application/json",
+          "Idempotency-Key": randomUUID(),
+        },
+        data,
+      });
+      expect(res.status(), await res.text()).toBeLessThan(300);
+    };
+    await postWrite(accountsAPI, {
+      id: clearedID,
+      name: "历史清仓账户",
+      currency: "CNY",
+      opening_date: "2024-01-02",
+    });
+    await postWrite(`${accountsAPI}/${clearedID}/records`, {
+      id: "manual-cleared-open",
+      entry: {
+        date: "2024-01-02",
+        kind: "cash_flow",
+        flow: "100000.00",
+        total_assets: "100000.00",
+        note: "期初转入",
+      },
+      reason: "e2e seed",
+    });
+    await postWrite(`${accountsAPI}/${clearedID}/records`, {
+      id: "manual-cleared-out",
+      entry: {
+        date: "2025-06-30",
+        kind: "cash_flow",
+        flow: "-145000.00",
+        total_assets: "0.00",
+        note: "全部清仓转出",
+      },
+      reason: "e2e seed",
+    });
+    await postWrite(
+      `${accountsAPI}/${clearedID}`,
+      { archived: true, expected_version: "1" },
+      "PATCH",
+    );
+    await postWrite(accountsAPI, {
+      id: lossID,
+      name: "亏损副账户",
+      currency: "CNY",
+      opening_date: "2024-01-02",
+    });
+    await postWrite(`${accountsAPI}/${lossID}/records`, {
+      id: "manual-loss-open",
+      entry: {
+        date: "2024-01-02",
+        kind: "cash_flow",
+        flow: "50000.00",
+        total_assets: "50000.00",
+        note: "期初转入",
+      },
+      reason: "e2e seed",
+    });
+    await postWrite(`${accountsAPI}/${lossID}/records`, {
+      id: "manual-loss-end",
+      entry: {
+        date: "2025-12-31",
+        kind: "asset",
+        total_assets: "38000.00",
+        note: "年末市值",
+      },
+      reason: "e2e seed",
+    });
+    await postWrite(portfoliosAPI, {
+      id: "pf-3-mixed",
+      name: "复合检验组合",
+      currency: "CNY",
+      account_ids: [cnAccountID, clearedID, lossID],
+    });
+
+    await page.goto("/ledger?app=1");
+    await tabbar.getByRole("button", { name: "组合" }).click();
+    await page
+      .locator('[data-test="app-portfolio-strip"]')
+      .getByRole("tab", { name: "复合检验组合" })
+      .click();
+    const mixedContrib = page.locator('[data-test="portfolio-contributions"]');
+    const mixedPie = mixedContrib.locator(
+      '[data-test="portfolio-contrib-pie"]',
+    );
+    await expect(mixedPie).toContainText("含 1 个资产已清零成员（含归档）");
+    // 点击资产已清零的归档成员卡片，环形中心应准确显示该成员而不是停留在总资产
+    await mixedContrib
+      .locator(".m-contrib-item")
+      .filter({ hasText: "历史清仓账户" })
+      .locator(".m-contrib-tap")
+      .click();
+    await expect(mixedPie.locator(".m-pie-center-name")).toHaveText(
+      "历史清仓账户",
+    );
+    await expect(mixedPie.locator(".m-pie-center-arch")).toHaveText("已归档");
+    await expect(mixedPie.locator(".m-pie-center-val")).toHaveText("0");
+    await expect(mixedPie.locator(".m-pie-center-sub")).toContainText(
+      "资产已清零",
+    );
+    // 经快捷链接切至「收益贡献」：历史清仓归档户成为盈利扇区，亏损副账户单列负贡献并支持点击联动
+    await mixedPie
+      .getByRole("button", { name: /切至「收益贡献」看历史盈利/ })
+      .click();
+    await expect(mixedPie.locator(".m-pie-center-name")).toHaveText(
+      "盈利成员合计",
+    );
+    await expect(mixedPie.locator(".m-pie-center-val")).toHaveText("+155,000");
+    const negBox = mixedPie.locator('[data-test="portfolio-pie-negatives"]');
+    await expect(negBox).toContainText("亏损副账户");
+    await expect(negBox).toContainText("-12,000");
+    await negBox.getByRole("button", { name: /亏损副账户/ }).click();
+    await expect(mixedPie.locator(".m-pie-center-name")).toHaveText(
+      "亏损副账户",
+    );
+    await expect(mixedPie.locator(".m-pie-center-val")).toHaveText("-12,000");
+    await expect(mixedPie.locator(".m-pie-center-sub")).toHaveText(
+      "区间负贡献",
+    );
+    await mixedPie.locator(".m-pie-center").click();
+    await expect(mixedPie.locator(".m-pie-center-name")).toHaveText(
+      "盈利成员合计",
+    );
+    await mixedContrib.scrollIntoViewIfNeeded();
+    await page.screenshot({
+      path: "/tmp/ledger-v5-pie-mixed-archived.png",
+      fullPage: false,
+    });
+
     await tabbar.getByRole("button", { name: "我的" }).click();
 
     // 退出后检查毛玻璃登录页

@@ -393,11 +393,18 @@ test.describe.serial("mobile ledger app end-to-end", () => {
     ).toBe(200);
   }
 
-  test("web mobile viewport stays usable without horizontal overflow", async ({
+  test("web mobile viewport stays usable without horizontal overflow and defaults to web even after legacy flag", async ({
     page,
   }) => {
     await loginPage(page);
-    await page.goto("/ledger?app=0");
+    await page.goto("/ledger?app=1");
+    await page.evaluate(() => localStorage.setItem("ledger.mobile-app", "1"));
+    await page.goto("/ledger");
+    await expect(page.locator(".m-app-shell")).toHaveCount(0);
+    await expect(page.getByText("个人投资账本").first()).toBeVisible();
+    expect(
+      await page.evaluate(() => localStorage.getItem("ledger.mobile-app")),
+    ).toBeNull();
     await expect(page.getByText("A股主账户").first()).toBeVisible();
     await page.getByText("我的持仓").first().click();
     await expect(page.getByText("贵州茅台").first()).toBeVisible();

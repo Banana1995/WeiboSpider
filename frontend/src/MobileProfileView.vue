@@ -23,7 +23,13 @@ async function logout() {
     await accountRequest("logout", {});
     siteUser.value = undefined;
     notifySessionChange();
-    location.replace("/login");
+    const previewQuery =
+      new URLSearchParams(location.search).get("app") === "1";
+    location.replace(
+      previewQuery
+        ? "/login?app=1&next=%2Fledger%3Fapp%3D1"
+        : "/login?next=%2Fledger",
+    );
   } catch (e) {
     error.value = e instanceof Error ? e.message : "退出失败，请重试";
     busy.value = false;

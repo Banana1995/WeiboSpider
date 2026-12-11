@@ -34,7 +34,15 @@ async function submit() {
       await accountRequest("logout", {});
       siteUser.value = undefined;
       notifySessionChange();
-      location.replace("/login");
+      const previewQuery =
+        new URLSearchParams(location.search).get("app") === "1";
+      location.replace(
+        previewQuery
+          ? "/login?app=1&next=%2Fledger%3Fapp%3D1"
+          : appMode
+            ? "/login?next=%2Fledger"
+            : "/login",
+      );
       return;
     }
     await accountRequest(props.setupCode ? "activate" : "login", {

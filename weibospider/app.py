@@ -451,13 +451,21 @@ XUEQIU_UA = ('Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) '
 
 
 def _xueqiu_clean_html(h):
-    """Strip HTML tags and unescape entities from xueqiu description/text."""
+    """Strip HTML tags but keep the author's line breaks and paragraphs."""
     import re as _re
     import html as _html
     if not h:
         return ''
+    # Xueqiu uses <br/> for line breaks and <p>/<div> for paragraphs.
+    h = _re.sub(r'(?i)<br\s*/?>', '\n', h)
+    h = _re.sub(r'(?i)</(?:p|div|li|h[1-6]|blockquote|tr)\s*>', '\n', h)
+    h = _re.sub(r'(?i)<li[^>]*>', '- ', h)
     h = _re.sub(r'<[^>]+>', '', h)
-    return _html.unescape(h).strip()
+    h = _html.unescape(h).replace('\xa0', ' ')
+    h = h.replace('\r\n', '\n').replace('\r', '\n')
+    h = '\n'.join(line.rstrip() for line in h.split('\n'))
+    h = _re.sub(r'\n{3,}', '\n\n', h)
+    return h.strip()
 
 
 def _xueqiu_to_item(s, fallback_user_id=None):
@@ -735,7 +743,7 @@ def _fetch_xueqiu_comments_v3(xq_id, headers, hot=True, max_pages=50):
     return all_comments, page
 
 
-def _fetch_xueqiu_child_comments_v3(parent_id, xq_id, headers, max_pages=20):
+def _fetch_xueqiu_child_comments_v3(parent_id, xq_id, headers, max_pages=30):
     """Fetch ALL child replies of a comment via the v3 comments API.
 
     The top-level comments.json only embeds the first few child replies in

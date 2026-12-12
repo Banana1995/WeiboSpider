@@ -422,3 +422,16 @@ def test_multi_author_crawl_stops_immediately_on_cancel_between_bloggers(db, mon
     assert requested == ['42']
     assert db.get_config('xq_timeline_checkpoint_42') == 'xq101'
     assert db.get_config('xq_timeline_checkpoint_99') is None
+
+
+def test_xueqiu_clean_html_preserves_paragraphs_and_lists():
+    raw = '<p>第一段&nbsp;内容  </p><p>第二行<br/>第三行</p><ul><li>条目一</li><li>条目二</li></ul><div><br><br><br>尾段</div>'
+    cleaned = app._xueqiu_clean_html(raw)
+    assert cleaned == '第一段 内容\n第二行\n第三行\n- 条目一\n- 条目二\n\n尾段'
+    assert app._xueqiu_clean_html('') == ''
+
+
+def test_xueqiu_child_comments_default_max_pages_is_30():
+    import inspect
+    sig = inspect.signature(app._fetch_xueqiu_child_comments_v3)
+    assert sig.parameters['max_pages'].default == 30

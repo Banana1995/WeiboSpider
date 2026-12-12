@@ -435,3 +435,155 @@ def test_xueqiu_child_comments_default_max_pages_is_30():
     import inspect
     sig = inspect.signature(app._fetch_xueqiu_child_comments_v3)
     assert sig.parameters['max_pages'].default == 30
+
+
+class TextResponse:
+    def __init__(self, body):
+        self.body = body
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *args):
+        pass
+
+    def read(self):
+        return self.body.encode('utf-8')
+
+
+def test_crawl_xueqiu_fetches_full_column_article_detail_and_skips_when_already_cached(db, monkeypatch):
+    detail_calls = []
+    full_article_payload = {
+        'id': 9001,
+        'user_id': 42,
+        'title': '深度长文标题',
+        'is_column': True,
+        'text': (
+            '<p><strong>一、核心逻辑</strong></p>'
+            '<p><img class="ke_img" src="https://xqimg.imedao.com/chart1.jpg!800.jpg"/></p>'
+            '<p>这是非常详细的全文内容，远超摘要长度。</p>'
+        ),
+        'created_at': int(datetime.fromisoformat('2026-12-11T07:10:31+00:00').timestamp() * 1000),
+        'reply_count': 20,
+        'fav_count': 52,
+        'retweet_count': 4,
+        'target': '/42/9001',
+        'user': {'screen_name': '测试作者'},
+    }
+    timeline_items = [
+        {
+            'id': 9001, 'user_id': 42, 'title': '深度长文标题', 'is_column': True,
+            'text': '', 'description': '一、核心逻辑...', 'target': '/42/9001',
+            'created_at': full_article_payload['created_at'], 'reply_count': 20,
+            'user': {'screen_name': '测试作者'},
+        },
+        {
+            'id': 9000, 'user_id': 42, 'title': '', 'is_column': False,
+            'text': '<p>普通短帖内容</p>', 'description': '普通短帖内容', 'target': '/42/9000',
+            'created_at': full_article_payload['created_at'] - 60000, 'reply_count': 1,
+            'user': {'screen_name': '测试作者'},
+        },
+    ]
+
+    def fetch(req, **kw):
+        url = req.full_url
+        if 'user_timeline.json' in url:
+            return Response({'statuses': timeline_items, 'maxPage': 1})
+        if url == 'https://xueqiu.com/42/9001':
+            detail_calls.append(url)
+            html = f'<html><script>window.SNOWMAN_STATUS = {json.dumps(full_article_payload, ensure_ascii=False)};</script></html>'
+            return TextResponse(html)
+        raise AssertionError(f'Unexpected URL: {url}')
+
+    monkeypatch.setattr('urllib.request.urlopen', fetch)
+    res1 = app._crawl_xueqiu(mode='full')
+    assert res1['status'] == 'completed'
+    assert detail_calls == ['https://xueqiu.com/42/9001']
+
+    article = db.get_tweet('xq9001')
+    assert article['is_article'] is True
+    assert article['title'] == '深度长文标题'
+    assert '这是非常详细的全文内容' in article['content']
+    assert '<strong>一、核心逻辑</strong>' in article['content_html']
+    assert 'https://xqimg.imedao.com/chart1.jpg!800.jpg' in article['pic_urls']
+
+    short = db.get_tweet('xq9000')
+    assert short['is_article'] is False
+    assert short['content'] == '普通短帖内容'
+
+    # Second full crawl skips detail fetch for already-archived full article.
+    detail_calls.clear()
+    res2 = app._crawl_xueqiu(mode='full')
+    assert res2['status'] == 'completed'
+    assert detail_calls == []
+    assert '这是非常详细的全文内容' in db.get_tweet('xq9001')['content']
+
+
+def test_crawl_xueqiu_comments_missing_mode_filters_user_skips_zero_and_resumes(db, monkeypatch):
+    for sid, uid, cc in [(1, '42', 10), (2, '42', 0), (3, '42', 2), (4, '99', 8)]:
+        db.insert_tweet({
+            '_id': f'xq{sid}', 'mblogid': str(sid), 'user_id': uid,
+            'content': f'post {sid}', 'comments_count': cc,
+            'created_at': f'2026-12-0{sid} 10:00:00', 'platform': 'xueqiu',
+        }, queue_comment=False)
+
+    seen_ids = []
+
+    def fetch(req, **kw):
+        qid = parse_qs(urlparse(req.full_url).query)['id'][0]
+        seen_ids.append(qid)
+        if qid == '1':
+            return Response({'comments': [status(11)], 'next_max_id': -1})
+        return Response({'comments': [], 'next_max_id': -1})
+
+    monkeypatch.setattr('urllib.request.urlopen', fetch)
+    res = app._crawl_xueqiu_comments(mode='missing', user_id='42')
+    assert res['status'] == 'completed'
+    assert seen_ids == ['3', '1']
+    assert db.get_comment_ids('xq1') == {'xc11'}
+
+    # Resuming missing mode for user 42 now finds 0 remaining targets.
+    seen_ids.clear()
+    res2 = app._crawl_xueqiu_comments(mode='missing', user_id='42')
+    assert res2['status'] == 'completed'
+    assert res2['stats']['tweets'] == 0
+    assert seen_ids == []
+
+
+def test_crawl_xueqiu_comments_missing_mode_circuit_breaks_after_5_consecutive_failures(db, monkeypatch):
+    for sid in range(1, 9):
+        db.insert_tweet({
+            '_id': f'xq{sid}', 'mblogid': str(sid), 'user_id': '42',
+            'content': f'post {sid}', 'comments_count': 5,
+            'created_at': f'2026-12-0{sid} 10:00:00', 'platform': 'xueqiu',
+        }, queue_comment=False)
+
+    attempts = []
+
+    def fail_fetch(req, **kw):
+        attempts.append(req.full_url)
+        raise OSError('blocked')
+
+    monkeypatch.setattr('urllib.request.urlopen', fail_fetch)
+    res = app._crawl_xueqiu_comments(mode='missing', user_id='42')
+    assert res['status'] == 'failed'
+    assert len(attempts) == 5
+
+
+def test_scheduler_single_user_full_crawl_chains_missing_comments_for_that_user():
+    events = []
+
+    def posts(sch, **kw):
+        events.append(('posts', kw))
+        return {'status': 'completed'}
+
+    def comments(sch, **kw):
+        events.append(('comments', kw))
+        return {'status': 'completed'}
+
+    sch = CrawlScheduler(None, None, posts, comments)
+    sch._execute_xueqiu_job(mode='full', with_comments=True, user_id='99', comment_mode='missing')
+    assert events == [
+        ('posts', {'mode': 'full', 'user_id': '99'}),
+        ('comments', {'mode': 'missing', 'user_id': '99'}),
+    ]

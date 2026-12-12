@@ -40,6 +40,8 @@ body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-
 .uid-tag .btn-crawl-mini:hover { background: #cf6d17; }
 .uid-tag.xueqiu .btn-crawl-mini { background: #3377aa; }
 .uid-tag.xueqiu .btn-crawl-mini:hover { background: #265f8a; }
+.uid-tag.xueqiu .btn-crawl-mini.secondary { background: #fff; color: #215b86; border: 1px solid #9ec2df; }
+.uid-tag.xueqiu .btn-crawl-mini.secondary:hover { background: #e3f0fa; }
 .uid-tag .remove { cursor: pointer; font-weight: bold; opacity: 0.55; padding: 0 2px; line-height: 1; background: none; border: none; color: inherit; font-size: 14px; }
 .uid-tag .remove:hover { opacity: 1; color: #e74c3c; }
 .uid-input-row { display: flex; gap: 6px; align-items: center; }
@@ -156,6 +158,78 @@ body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-
 .platform-badge { display: inline-block; padding: 1px 6px; border-radius: 4px; font-size: 10px; color: #fff; vertical-align: 1px; margin-right: 4px; }
 .platform-badge.weibo { background: #e67e22; }
 .platform-badge.xueqiu { background: #3377aa; }
+.platform-badge.xueqiu-article { background: #1e5a88; }
+
+/* Xueqiu long-form articles */
+.card.card-article { border-left: 3px solid #3377aa; padding: 16px 18px; }
+.article-stats-inline { color: #64748b; font-size: 11px; margin-left: 4px; }
+.article-title { font-size: 18px; font-weight: 700; line-height: 1.4; color: #111827; margin: 4px 0 10px; letter-spacing: -0.01em; cursor: pointer; }
+.article-title:hover { color: #215b86; }
+.article-body-wrap { position: relative; }
+.article-body-wrap.collapsed { max-height: 224px; overflow: hidden; }
+.article-body-wrap.collapsed::after {
+  content: '';
+  position: absolute;
+  left: 0; right: 0; bottom: 0;
+  height: 64px;
+  background: linear-gradient(to bottom, rgba(255,255,255,0), #ffffff 88%);
+  pointer-events: none;
+}
+.article-prose { font-size: 14.5px; line-height: 1.8; color: #1f2937; word-break: break-word; }
+.article-prose p { margin: 0 0 0.85em; }
+.article-prose p:last-child { margin-bottom: 0; }
+.article-prose h1, .article-prose h2, .article-prose h3, .article-prose h4 { font-weight: 700; color: #111827; margin: 1.15em 0 0.5em; line-height: 1.4; }
+.article-prose h1 { font-size: 17px; }
+.article-prose h2 { font-size: 16px; }
+.article-prose h3, .article-prose h4 { font-size: 15px; }
+.article-prose strong, .article-prose b { color: #111827; font-weight: 650; }
+.article-prose blockquote { margin: 0.9em 0; padding: 8px 12px; border-left: 3px solid #3377aa; background: #f4f8fb; color: #334155; border-radius: 0 6px 6px 0; }
+.article-prose ul, .article-prose ol { margin: 0.6em 0 0.9em; padding-left: 1.5em; }
+.article-prose li { margin: 0.25em 0; }
+.article-prose hr { border: none; border-top: 1px solid #e5e7eb; margin: 1.2em 0; }
+.article-prose a { color: #215b86; text-decoration: none; }
+.article-prose a:hover { text-decoration: underline; }
+.article-prose a.xq-stock-link { background: #eef5fb; padding: 0 4px; border-radius: 3px; font-weight: 500; }
+.article-prose img.article-img { display: block; max-width: min(100%, 560px); height: auto; margin: 12px 0; border-radius: 8px; border: 1px solid #e5e7eb; background: #f3f4f6; cursor: zoom-in; }
+.article-table-wrap { overflow-x: auto; margin: 0.9em 0; }
+.article-prose table { border-collapse: collapse; width: 100%; font-size: 13px; }
+.article-prose th, .article-prose td { border: 1px solid #e5e7eb; padding: 6px 10px; text-align: left; }
+.article-prose th { background: #f8fafc; font-weight: 600; }
+.article-read-bar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 10px 0 10px; padding-top: 8px; border-top: 1px dashed #e5e7eb; }
+.btn-article-expand { background: #fff; color: #215b86; border: 1px solid #b5d0e6; border-radius: 999px; padding: 4px 12px; font-size: 12px; font-weight: 600; cursor: pointer; }
+.btn-article-expand:hover { background: #eef5fb; }
+.btn-article-reader { background: #3377aa; color: #fff; border: 1px solid #3377aa; border-radius: 999px; padding: 4px 12px; font-size: 12px; font-weight: 600; cursor: pointer; }
+.btn-article-reader:hover { background: #265f8a; }
+.article-read-meta { font-size: 11.5px; color: #6b7280; margin-left: auto; }
+
+/* Immersive Article Reader Modal */
+.reader-overlay { display: none; position: fixed; inset: 0; background: rgba(15, 23, 42, 0.56); z-index: 9200; align-items: center; justify-content: center; padding: 16px; backdrop-filter: blur(2px); }
+.reader-overlay.show { display: flex; }
+.reader-dialog { background: #fff; width: min(780px, 100%); max-height: 92vh; border-radius: 14px; box-shadow: 0 24px 64px rgba(15, 23, 42, 0.28); display: flex; flex-direction: column; overflow: hidden; }
+.reader-header { padding: 12px 20px; border-bottom: 1px solid #e5e7eb; background: #fafbfc; display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-shrink: 0; }
+.reader-header-meta { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; min-width: 0; font-size: 12px; color: #64748b; }
+.reader-header-actions { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
+.reader-close-btn { border: 1px solid #d5dae0; background: #fff; color: #475569; border-radius: 6px; padding: 4px 10px; font-size: 12px; cursor: pointer; }
+.reader-close-btn:hover { background: #f1f5f9; color: #0f172a; }
+.reader-scroll { overflow-y: auto; padding: 26px 28px 34px; flex: 1; }
+.reader-article { max-width: 660px; margin: 0 auto; }
+.reader-title { font-size: 23px; font-weight: 700; line-height: 1.38; color: #0f172a; margin: 0 0 10px; letter-spacing: -0.015em; }
+.reader-submeta { font-size: 12.5px; color: #64748b; margin-bottom: 20px; padding-bottom: 14px; border-bottom: 1px solid #eef0f3; display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
+.reader-article .article-prose { font-size: 16px; line-height: 1.88; color: #1f2937; }
+.reader-article .article-prose p { margin: 0 0 1.05em; }
+.reader-article .article-prose h2 { font-size: 18px; margin-top: 1.5em; }
+.reader-article .article-prose h3 { font-size: 16.5px; margin-top: 1.35em; }
+.reader-article .article-prose img.article-img { max-width: 100%; margin: 16px auto; }
+.reader-comments { max-width: 660px; margin: 28px auto 0; padding-top: 20px; border-top: 1px solid #e5e7eb; }
+.reader-comments-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 12px; }
+.reader-comments-head h3 { font-size: 15px; font-weight: 600; color: #1f2937; }
+.reader-comments-list { background: #f8fafc; border: 1px solid #ebedf0; border-radius: 10px; padding: 10px 14px; }
+@media (max-width: 640px) {
+  .reader-overlay { padding: 0; }
+  .reader-dialog { width: 100%; max-height: 100vh; height: 100vh; border-radius: 0; }
+  .reader-scroll { padding: 18px 16px 28px; }
+  .reader-title { font-size: 20px; }
+}
 .pagination { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 6px; padding: 16px; font-size: 13px; }
 .pagination .page-btn { padding: 5px 10px; border: 1px solid #d0d0d0; border-radius: 6px; background: #fff; color: #333; cursor: pointer; font-size: 12px; }
 .pagination .page-btn:hover { background: #f0f0f0; }
@@ -504,7 +578,7 @@ mark { background: #fff3a3; color: inherit; padding: 0 1px; border-radius: 2px; 
             <input type="text" id="xq-uid-input" inputmode="numeric" placeholder="输入雪球用户 ID（纯数字），回车添加">
             <button type="button" class="btn btn-sm btn-primary" onclick="addXqUid()">添加</button>
           </div>
-          <div class="config-hint">新增博主会在下次「雪球增量」或每天 21:00 定时同步时自动拉取全部历史帖子；也可点击标签上的「抓取」单独拉取。</div>
+          <div class="config-hint">新增博主会在下次「雪球增量」或每天 21:00 定时同步时自动拉取历史与新帖；点标签「抓取」可拉取全部文章全文并补抓评论，点「补评论」可断点续抓缺失评论。</div>
         </div>
       </div>
 
@@ -649,6 +723,33 @@ mark { background: #fff3a3; color: inherit; padding: 0 1px; border-radius: 2px; 
 
 <div class="toast" id="toast"></div>
 
+<div class="reader-overlay" id="article-reader-overlay" role="dialog" aria-modal="true" aria-labelledby="reader-title" onclick="if(event.target===this)closeArticleReader()">
+  <div class="reader-dialog">
+    <div class="reader-header">
+      <div class="reader-header-meta" id="reader-header-meta"></div>
+      <div class="reader-header-actions">
+        <span id="reader-orig-link"></span>
+        <button type="button" class="favorite-toggle" id="reader-fav-btn"></button>
+        <button type="button" class="reader-close-btn" onclick="closeArticleReader()">关闭</button>
+      </div>
+    </div>
+    <div class="reader-scroll" id="reader-scroll">
+      <article class="reader-article">
+        <h2 class="reader-title" id="reader-title"></h2>
+        <div class="reader-submeta" id="reader-submeta"></div>
+        <div class="article-prose" id="reader-body"></div>
+      </article>
+      <section class="reader-comments" aria-label="文章热评">
+        <div class="reader-comments-head">
+          <h3>最热评论 <span id="reader-comments-count" style="font-weight:normal;color:#64748b;font-size:12px;"></span></h3>
+          <button type="button" class="btn-article-expand" id="reader-crawl-comments-btn" onclick="crawlReaderComments()">抓取 / 刷新评论</button>
+        </div>
+        <div class="reader-comments-list" id="reader-comments-list"></div>
+      </section>
+    </div>
+  </div>
+</div>
+
 <div class="lightbox" id="lightbox" onclick="if(event.target===this)closeLightbox()">
   <span class="lb-close" onclick="closeLightbox()">&times;</span>
   <img id="lightbox-img" alt="">
@@ -672,6 +773,8 @@ let scheduleEnabledState = false;
 let listRequestSeq = 0;
 const pendingFavorites = new Set();
 const pendingPsMarks = new Set();
+const renderedTweetsById = new Map();
+let activeReaderTweetId = null;
 
 document.getElementById('btn-crawl').addEventListener('click', () => triggerCrawl());
 document.getElementById('btn-incremental').addEventListener('click', () => triggerIncremental());
@@ -936,6 +1039,7 @@ function renderXqUidTags() {
       <div class="uid-tag xueqiu">
         ${nameHtml}
         <button type="button" class="btn-crawl-mini" onclick="triggerXueqiuUser('${esc(uid)}')">抓取</button>
+        <button type="button" class="btn-crawl-mini secondary" onclick="triggerXueqiuCommentsUser('${esc(uid)}')">补评论</button>
         <button type="button" class="remove" aria-label="移除 ${esc(uid)}" onclick="removeXqUid('${esc(uid)}')">&times;</button>
       </div>
     `;
@@ -1178,7 +1282,19 @@ function commentCountLabel(counts) {
 }
 
 function renderOriginalPostLink(t) {
-  if (t.platform === 'xueqiu') return esc(t.source);
+  if (t.platform === 'xueqiu') {
+    const candidate = t.url || '';
+    try {
+      const url = new URL(candidate);
+      if (['http:', 'https:'].includes(url.protocol) &&
+          ['xueqiu.com', 'www.xueqiu.com'].includes(url.hostname) &&
+          !url.username && !url.password && !url.port) {
+        url.protocol = 'https:';
+        return `<a class="original-post-link" href="${escapeHtml(url.href)}" target="_blank" rel="noopener noreferrer">雪球原文</a>`;
+      }
+    } catch(e) { /* Fall back to source label if URL missing or invalid. */ }
+    return esc(t.source || '雪球');
+  }
   const candidates = [t.url];
   if (/^\d+$/.test(t.user_id) && /^[A-Za-z0-9]+$/.test(t.mblogid || '')) {
     candidates.push(`https://weibo.com/${t.user_id}/${t.mblogid}`);
@@ -1305,31 +1421,239 @@ function appendCommentShortLinkImage(link, imageUrl) {
   box.appendChild(img);
 }
 
+function normalizeImgKey(u) {
+  return String(u || '').replace(/^http:/, 'https:').replace(/!(?:thumb|raw|\d+)\.jpg$/i, '');
+}
+
+function renderArticleHtml(rawHtml) {
+  if (!rawHtml) return '';
+  const tpl = document.createElement('template');
+  tpl.innerHTML = rawHtml;
+  tpl.content.querySelectorAll('img').forEach(img => {
+    const rawSrc = img.getAttribute('src') || '';
+    if (!rawSrc) { img.remove(); return; }
+    img.dataset.origSrc = rawSrc;
+    img.setAttribute('src', proxyImg(rawSrc));
+    img.setAttribute('loading', 'lazy');
+    img.setAttribute('referrerpolicy', 'no-referrer');
+    img.classList.add('article-img');
+  });
+  tpl.content.querySelectorAll('table').forEach(tbl => {
+    if (tbl.parentElement && tbl.parentElement.classList.contains('article-table-wrap')) return;
+    const wrap = document.createElement('div');
+    wrap.className = 'article-table-wrap';
+    tbl.parentNode.insertBefore(wrap, tbl);
+    wrap.appendChild(tbl);
+  });
+  return tpl.innerHTML;
+}
+
+function estimateArticleStats(t) {
+  const plain = String(t.content || '').replace(/\s+/g, '');
+  const charCount = plain.length;
+  const minutes = Math.max(1, Math.round(charCount / 450));
+  const imgMatches = String(t.content_html || '').match(/<img\b/gi);
+  const inlineImgCount = imgMatches ? imgMatches.length : 0;
+  return { charCount, minutes, inlineImgCount };
+}
+
+function expandArticleCard(tweetId) {
+  const row = document.querySelector(`.tweet-row[data-id="${tweetId}"]`);
+  if (!row) return;
+  const wrap = row.querySelector('.article-body-wrap');
+  const btn = row.querySelector('.btn-article-expand');
+  if (wrap && wrap.classList.contains('collapsed')) {
+    wrap.classList.remove('collapsed');
+    if (btn) btn.textContent = '收起全文';
+    adjustRowHeight(tweetId);
+  }
+}
+
+function toggleArticleExpand(tweetId, btn) {
+  const row = document.querySelector(`.tweet-row[data-id="${tweetId}"]`);
+  if (!row) return;
+  const wrap = row.querySelector('.article-body-wrap');
+  if (!wrap) return;
+  const willCollapse = !wrap.classList.contains('collapsed');
+  wrap.classList.toggle('collapsed', willCollapse);
+  if (btn) btn.textContent = willCollapse ? '展开全文' : '收起全文';
+  adjustRowHeight(tweetId);
+}
+
+async function openArticleReader(tweetId) {
+  let t = renderedTweetsById.get(tweetId);
+  if (!t || !t.content_html) {
+    try {
+      const resp = await fetch(`/api/tweets/${encodeURIComponent(tweetId)}`);
+      if (resp.ok) {
+        const data = await resp.json();
+        t = data.tweet;
+        if (t) {
+          t.comment_counts = data.comment_counts;
+          renderedTweetsById.set(tweetId, t);
+        }
+      }
+    } catch(e) { toast('文章加载失败', true); return; }
+  }
+  if (!t) return;
+  activeReaderTweetId = tweetId;
+  const stats = estimateArticleStats(t);
+  const titleText = t.title || (String(t.content || '').split('\n')[0] || '雪球长文');
+  $('reader-title').textContent = titleText;
+  $('reader-header-meta').innerHTML =
+    `<span class="platform-badge xueqiu-article">雪球 · 长文</span>` +
+    `<strong>${esc(t.screen_name || '')}</strong>` +
+    `<span>${esc(t.created_at || '')}</span>`;
+  const subParts = [`约 ${stats.charCount.toLocaleString()} 字`, `预计阅读 ${stats.minutes} 分钟`];
+  if (stats.inlineImgCount > 0) subParts.push(`含 ${stats.inlineImgCount} 张插图`);
+  $('reader-submeta').innerHTML = subParts.map(s => `<span>${esc(s)}</span>`).join('<span>&middot;</span>');
+  $('reader-orig-link').innerHTML = renderOriginalPostLink(t);
+
+  const favBtn = $('reader-fav-btn');
+  favBtn.dataset.tweetId = tweetId;
+  updateFavoriteButton(favBtn, !!t.is_favorited);
+  favBtn.onclick = () => toggleFavorite(tweetId, favBtn);
+
+  $('reader-body').innerHTML = t.content_html
+    ? renderArticleHtml(t.content_html)
+    : `<p style="white-space:pre-wrap">${esc(t.content || '')}</p>`;
+  $('reader-comments-count').textContent = '';
+  $('reader-comments-list').innerHTML = '<div class="comment" style="color:#94a3b8">加载评论中...</div>';
+  $('reader-scroll').scrollTop = 0;
+  $('article-reader-overlay').classList.add('show');
+  document.body.style.overflow = 'hidden';
+
+  try {
+    const resp = await fetch(`/api/tweets/${encodeURIComponent(tweetId)}`);
+    if (!resp.ok || activeReaderTweetId !== tweetId) return;
+    const data = await resp.json();
+    renderReaderComments(data.comments || [], data.comment_counts);
+  } catch(e) {
+    if (activeReaderTweetId === tweetId) {
+      $('reader-comments-list').innerHTML = '<div class="comment" style="color:#e74c3c">评论加载失败</div>';
+    }
+  }
+}
+
+function renderReaderComments(comments, counts) {
+  const countEl = $('reader-comments-count');
+  if (counts) countEl.textContent = `(${counts.total} 条)`;
+  const listEl = $('reader-comments-list');
+  if (!comments || !comments.length) {
+    listEl.innerHTML = '<div class="comment" style="color:#94a3b8">暂无已抓评论，可点击右上角「抓取 / 刷新评论」获取热评</div>';
+    return;
+  }
+  listEl.innerHTML = comments.map(c => renderComment(c)).join('');
+}
+
+async function crawlReaderComments() {
+  const tweetId = activeReaderTweetId;
+  if (!tweetId) return;
+  const btn = $('reader-crawl-comments-btn');
+  btn.disabled = true;
+  btn.textContent = '抓取中...';
+  try {
+    const resp = await fetch(`/api/tweets/${encodeURIComponent(tweetId)}/crawl-comments`, { method: 'POST' });
+    const data = await resp.json();
+    if (!resp.ok) {
+      toast(data.error || '评论抓取失败', true);
+      return;
+    }
+    renderReaderComments(data.comments || [], data.comment_counts);
+    const cached = renderedTweetsById.get(tweetId);
+    if (cached && data.comment_counts) cached.comment_counts = data.comment_counts;
+    const cardToggle = document.querySelector(`.card[data-id="${tweetId}"] .comments-toggle`);
+    if (cardToggle && data.comment_counts) cardToggle.textContent = commentCountLabel(data.comment_counts);
+    toast(`已获取 ${data.count} 条评论（新增 ${data.new_count} 条）`);
+  } catch(e) {
+    toast('评论抓取失败', true);
+  } finally {
+    btn.disabled = false;
+    btn.textContent = '抓取 / 刷新评论';
+  }
+}
+
+function closeArticleReader() {
+  activeReaderTweetId = null;
+  $('article-reader-overlay').classList.remove('show');
+  document.body.style.overflow = '';
+}
+
 function renderCard(t, container) {
   container = container || $('cards-container');
+  renderedTweetsById.set(t.id, t);
   const row = document.createElement('div');
   row.className = 'tweet-row';
   row.dataset.id = t.id;
 
+  const isLongArticle = t.platform === 'xueqiu' && !!t.is_article && !!t.content_html;
   const card = document.createElement('div');
-  card.className = 'card';
+  card.className = isLongArticle ? 'card card-article' : 'card';
   card.dataset.id = t.id;
 
   const pics = (typeof t.pic_urls === 'string' ? JSON.parse(t.pic_urls || '[]') : (t.pic_urls || []));
   const commentCount = commentCountLabel(t.comment_counts);
+  const anns = t.annotations_list || [];
+
+  let badgeClass = t.platform === 'xueqiu' ? 'xueqiu' : 'weibo';
+  let badgeText = t.platform === 'xueqiu' ? '雪球' : '微博';
+  let metaExtra = '';
+  let bodyHtml = '';
+  let extraPics = pics;
+
+  if (isLongArticle) {
+    badgeClass = 'xueqiu-article';
+    badgeText = '雪球 · 长文';
+    const stats = estimateArticleStats(t);
+    metaExtra = `<span class="article-stats-inline">&bull; 约 ${stats.charCount.toLocaleString()} 字 · ${stats.minutes} 分钟</span>`;
+    const inlineKeys = new Set();
+    const imgRegex = /<img[^>]+src="([^"]+)"/gi;
+    let m;
+    while ((m = imgRegex.exec(t.content_html)) !== null) {
+      inlineKeys.add(normalizeImgKey(m[1]));
+    }
+    extraPics = pics.filter(p => !inlineKeys.has(normalizeImgKey(p)));
+
+    if (t.content_hl) {
+      bodyHtml = `
+        ${t.title ? `<h3 class="article-title" onclick="openArticleReader('${t.id}')">${esc(t.title)}</h3>` : ''}
+        <div class="card-content" data-field="content" data-tweet-id="${t.id}">${t.content_hl ? t.content_hl : esc(t.content)}</div>
+        <div class="article-read-bar">
+          <button type="button" class="btn-article-reader" onclick="openArticleReader('${t.id}')">阅读模式</button>
+        </div>
+      `;
+    } else {
+      const metaBits = [];
+      if (stats.inlineImgCount > 0) metaBits.push(`含 ${stats.inlineImgCount} 张插图`);
+      if (anns.length > 0) metaBits.push(`含 ${anns.length} 条笔记`);
+      bodyHtml = `
+        ${t.title ? `<h3 class="article-title" onclick="openArticleReader('${t.id}')">${esc(t.title)}</h3>` : ''}
+        <div class="article-body-wrap collapsed">
+          <div class="article-prose" data-field="content" data-tweet-id="${t.id}">${renderArticleHtml(t.content_html)}</div>
+        </div>
+        <div class="article-read-bar">
+          <button type="button" class="btn-article-expand" onclick="toggleArticleExpand('${t.id}', this)">展开全文</button>
+          <button type="button" class="btn-article-reader" onclick="openArticleReader('${t.id}')">阅读模式</button>
+          ${metaBits.length ? `<span class="article-read-meta">${esc(metaBits.join(' · '))}</span>` : ''}
+        </div>
+      `;
+    }
+  } else {
+    bodyHtml = `<div class="card-content" data-field="content" data-tweet-id="${t.id}">${t.content_hl ? t.content_hl : esc(t.content)}</div>`;
+  }
 
   card.innerHTML = `
     <input type="checkbox" data-id="${t.id}" onchange="toggleOne(this)" ${selected.has(t.id) ? 'checked' : ''}>
     <div class="card-body">
       <div class="card-meta">
-        <span class="card-meta-left"><span class="platform-badge ${t.platform === 'xueqiu' ? 'xueqiu' : 'weibo'}">${t.platform === 'xueqiu' ? '雪球' : '微博'}</span>${esc(t.screen_name || '')} &bull; ${esc(t.created_at)} &bull; ${renderOriginalPostLink(t)}</span>
+        <span class="card-meta-left"><span class="platform-badge ${badgeClass}">${badgeText}</span>${esc(t.screen_name || '')} &bull; ${esc(t.created_at)} &bull; ${renderOriginalPostLink(t)}${metaExtra}</span>
         <span class="card-meta-right">
           <button class="btn-del" onclick="deleteOne('${t.id}')">&times;</button>
         </span>
       </div>
-      <div class="card-content" data-field="content" data-tweet-id="${t.id}">${t.content_hl ? t.content_hl : esc(t.content)}</div>
+      ${bodyHtml}
       ${t.retweet_content ? renderRetweet(t) : ''}
-      ${pics.length ? `<div class="card-images">${pics.map(p => `<img src="${esc(proxyImg(p))}" loading="lazy" referrerpolicy="no-referrer">`).join('')}</div>` : ''}
+      ${extraPics.length ? `<div class="card-images">${extraPics.map(p => `<img src="${esc(proxyImg(p))}" loading="lazy" referrerpolicy="no-referrer">`).join('')}</div>` : ''}
       <div class="card-actions">
         <span>转发 ${t.reposts_count}</span>
         <span>赞 ${t.attitudes_count}</span>
@@ -1376,7 +1700,6 @@ function renderCard(t, container) {
   container.appendChild(row);
 
   if (t.platform !== 'xueqiu') linkifyWeiboImages(card);
-  const anns = t.annotations_list || [];
   renderAnnotationPanel(t.id, anns);
   setTimeout(() => applyHighlights(t.id, anns), 0);
 }
@@ -1406,6 +1729,8 @@ async function toggleFavorite(tweetId, button) {
       throw new Error(data.error || '收藏状态保存失败，请重试');
     }
     buttons().forEach(b => updateFavoriteButton(b, data.is_favorited));
+    const cachedTweet = renderedTweetsById.get(tweetId);
+    if (cachedTweet) cachedTweet.is_favorited = data.is_favorited;
     toast(data.is_favorited ? '已收藏' : '已取消收藏');
     if (currentTab === 'notes') await loadNotes();
   } catch(e) {
@@ -1577,7 +1902,7 @@ function esc(s) {
 }
 
 function proxyImg(u) {
-  if (u && (u.indexOf('sinaimg.cn') !== -1 || u.indexOf('xqimg.imedao.com') !== -1 || u.indexOf('img.xueqiu.com') !== -1)) {
+  if (u && (u.indexOf('sinaimg.cn') !== -1 || u.indexOf('xqimg.imedao.com') !== -1 || u.indexOf('img.xueqiu.com') !== -1 || u.indexOf('assets.imedao.com') !== -1)) {
     return '/api/img?url=' + encodeURIComponent(u);
   }
   return u;
@@ -1588,7 +1913,7 @@ function toFullSize(u) {
     return u.replace(/\/(orj960|wap720|mw690|bmiddle|thumbnail)\//, '/large/');
   }
   if (u && u.indexOf('xqimg.imedao.com') !== -1) {
-    return u.replace(/!thumb\.jpg$/, '!raw.jpg');
+    return u.replace(/!thumb\.jpg$/, '!raw.jpg').replace(/!\d+\.jpg$/, '!raw.jpg');
   }
   return u;
 }
@@ -1622,9 +1947,9 @@ document.addEventListener('click', (e) => {
     openLightbox(link.dataset.imageUrl);
     return;
   }
-  const img = e.target.closest('.card-images img');
+  const img = e.target.closest('.card-images img, .article-prose img');
   if (img) {
-    let orig = img.getAttribute('src');
+    let orig = img.dataset.origSrc || img.getAttribute('src');
     const m = orig.match(/url=([^&]+)/);
     if (m) orig = decodeURIComponent(m[1]);
     openLightbox(orig);
@@ -1632,8 +1957,12 @@ document.addEventListener('click', (e) => {
 });
 
 document.addEventListener('keydown', (e) => {
-  if (e.key === 'Escape' && $('lightbox').classList.contains('show')) {
-    closeLightbox();
+  if (e.key === 'Escape') {
+    if ($('lightbox').classList.contains('show')) {
+      closeLightbox();
+    } else if ($('article-reader-overlay').classList.contains('show')) {
+      closeArticleReader();
+    }
   }
 });
 
@@ -1823,27 +2152,36 @@ async function triggerXueqiuUser(userId) {
   return runXueqiuCrawl('full', userId);
 }
 
-async function triggerXueqiuComments(mode) {
+async function runXueqiuComments(mode, userId = null) {
   const btn = $('btn-xueqiu-comments');
   btn.disabled = true;
-  btn.textContent = '抓取中...';
+  btn.textContent = userId ? `补评论 ${userId}...` : '抓取中...';
   $('crawl-log').classList.remove('collapsed', 'error');
   $('crawl-log-toggle').textContent = '收起 ▲';
-  $('crawl-log-body').textContent = '正在抓取雪球评论...';
+  $('crawl-log-body').textContent = userId ? `正在补抓雪球博主 ${userId} 评论...` : '正在抓取雪球评论...';
   try {
+    const payload = userId ? {mode, user_id: userId} : {mode};
     const resp = await fetch('/api/crawl/xueqiu-comments', {
       method: 'POST',
       headers: {'Content-Type': 'application/json'},
-      body: JSON.stringify({mode}),
+      body: JSON.stringify(payload),
     });
     const data = await resp.json();
     if (data.status === 'started') {
-      toast('雪球评论抓取已启动');
+      toast(userId ? `已启动雪球博主 ${userId} 评论补抓` : '雪球评论抓取已启动');
       $('crawl-log-body').textContent = '等待日志...';
     } else toast(data.message || data.error, true);
   } catch(e) { toast('请求失败', true); }
   btn.disabled = false;
   btn.textContent = '雪球评论';
+}
+
+async function triggerXueqiuComments(mode) {
+  return runXueqiuComments(mode, null);
+}
+
+async function triggerXueqiuCommentsUser(userId) {
+  return runXueqiuComments('missing', userId);
 }
 
 let lastCrawlResult = null;
@@ -2642,6 +2980,7 @@ function flashAnnotation(annId) {
 }
 
 function scrollToHighlight(tweetId, annId) {
+  expandArticleCard(tweetId);
   const mark = document.querySelector(`.tweet-row[data-id="${tweetId}"] mark[data-annotation-id="${annId}"]`);
   if (mark) {
     mark.scrollIntoView({ behavior: 'smooth', block: 'center' });

@@ -17,6 +17,13 @@ from flask import Flask, jsonify, request, send_from_directory, Response
 from db import TweetDB
 from scheduler import CrawlScheduler
 from weibo_links import resolve_image_link
+from xueqiu_article import (
+    ArticleGoneError,
+    fetch_xueqiu_article_detail,
+    is_xueqiu_article,
+    needs_full_article_fetch,
+    sanitize_xueqiu_html,
+)
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
@@ -468,20 +475,42 @@ def _xueqiu_clean_html(h):
     return h.strip()
 
 
-def _xueqiu_to_item(s, fallback_user_id=None):
-    """Convert a xueqiu timeline status dict into our tweets-table item dict."""
+def _xueqiu_to_item(s, fallback_user_id=None, full_detail=None):
+    """Convert a xueqiu timeline status dict (optionally enriched with full detail) into a tweets item."""
+    src = full_detail if isinstance(full_detail, dict) else s
     created = None
-    if s.get('created_at'):
+    created_ms = src.get('created_at') or s.get('created_at')
+    if created_ms:
         created = datetime.fromtimestamp(
-            s['created_at'] / 1000, timezone(timedelta(hours=8))
+            created_ms / 1000, timezone(timedelta(hours=8))
         ).strftime('%Y-%m-%d %H:%M:%S')
-    title = (s.get('title') or '').strip()
-    text = _xueqiu_clean_html(s.get('text') or s.get('description') or '')
+    title = ((full_detail or {}).get('title') or s.get('title') or '').strip()
+    article_flag = is_xueqiu_article(s) or is_xueqiu_article(full_detail)
+    raw_body = (src.get('text') or '').strip() or (src.get('description') or '').strip()
+    content_html = ''
+    inline_pics = []
+    if full_detail is not None and raw_body:
+        content_html, inline_pics, text = sanitize_xueqiu_html(raw_body)
+        if not text:
+            text = _xueqiu_clean_html(raw_body)
+    elif article_flag and (s.get('text') or '').strip():
+        content_html, inline_pics, text = sanitize_xueqiu_html(s['text'])
+        if not text:
+            text = _xueqiu_clean_html(s['text'])
+    else:
+        text = _xueqiu_clean_html(raw_body)
     content = title
     if text and text != title:
         content = (title + '\n' + text) if title else text
     content = content.strip() or '(无内容)'
-    pics = [p for p in (s.get('pic') or '').split(',') if p]
+    pics = []
+    for p in (src.get('pic') or s.get('pic') or '').split(','):
+        p = p.strip()
+        if p and p not in pics:
+            pics.append(p)
+    for p in inline_pics:
+        if p and p not in pics:
+            pics.append(p)
     rid = s.get('retweeted_status') or {}
     retweet_content, retweet_user, retweet_user_id, retweet_pics = '', '', '', []
     if rid:
@@ -495,13 +524,17 @@ def _xueqiu_to_item(s, fallback_user_id=None):
         retweet_user = ruser.get('screen_name') or ''
         retweet_user_id = str(ruser.get('id') or '')
         retweet_pics = [p for p in (rid.get('pic') or '').split(',') if p]
-    user = s.get('user') or {}
+    user = s.get('user') or (full_detail or {}).get('user') or {}
     ext = s.get('extend_st_home_page') or {}
+    target = s.get('target') or (full_detail or {}).get('target') or ''
     return {
         '_id': 'xq' + str(s['id']),
         'mblogid': str(s['id']),
+        'title': title,
         'content': content,
-        'user_id': str(s.get('user_id') or fallback_user_id or ''),
+        'content_html': content_html,
+        'is_article': article_flag,
+        'user_id': str(s.get('user_id') or (full_detail or {}).get('user_id') or fallback_user_id or ''),
         'created_at': created,
         'reposts_count': s.get('retweet_count', 0),
         'comments_count': s.get('reply_count', 0),
@@ -512,7 +545,7 @@ def _xueqiu_to_item(s, fallback_user_id=None):
         'ip_location': ext.get('ip_location', ''),
         'is_retweet': bool(rid),
         'retweet_id': str(rid.get('id')) if rid else None,
-        'url': 'https://xueqiu.com' + (s.get('target') or ''),
+        'url': 'https://xueqiu.com' + target if target else '',
         'crawl_time': int(time.time()),
         'screen_name': user.get('screen_name') or '',
         'retweet_content': retweet_content,
@@ -793,27 +826,28 @@ def _fetch_xueqiu_child_comments_v3(parent_id, xq_id, headers, max_pages=30):
     return children
 
 
-def _crawl_xueqiu_comments(scheduler=None, mode='ps'):
-    """Crawl xueqiu comments via api.xueqiu.com v3 type=4 (最热 order).
+def _crawl_xueqiu_comments(scheduler=None, mode='ps', user_id=None):
+    """Crawl xueqiu comments via api.xueqiu.com v3 (最热 order).
 
-    mode='ps' targets xueqiu PS图 posts (small batch); 'all' targets every
-    xueqiu post. 'incremental' covers the last 48 Beijing hours plus queued
-    new posts/failed attempts, retaining previously archived comments.
-    The v3 API returns comments already sorted by server-side
-    "最热" (hot) ranking, matching the website's 最热 tab. We keep only the top
-    MAX_XUEQIU_COMMENTS top-level comments per post (like weibo's top-100 hot
-    view), attach their replies. Incremental runs upsert without deleting
-    historical comments; explicit ps/all refreshes replace the old hot set.
+    mode='ps' targets xueqiu PS图 posts; 'missing' backfills uncrawled posts
+    with upstream comments_count > 0 (resumable); 'incremental' covers the
+    last 48 Beijing hours plus queued posts; 'all' targets every xueqiu post.
+    Optional user_id restricts targets to a single blogger.
     """
     cookie = DB.get_config('xq_cookie', '')
     if not cookie:
         return {'status': 'failed', 'error': '未配置雪球 Cookie'}
     log_file = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'crawl.log')
     _log, _ = _make_log_helpers('xueqiu_comment', log_file, {})
-    _log(f"====== 开始抓取雪球评论 (mode={mode}) ======")
+    scope = f', user={user_id}' if user_id else ''
+    _log(f"====== 开始抓取雪球评论 (mode={mode}{scope}) ======")
 
     targets = DB.get_xueqiu_tweets_for_comment_crawl(
-        ps_only=(mode == 'ps'), incremental=(mode == 'incremental'))
+        ps_only=(mode == 'ps'),
+        incremental=(mode == 'incremental'),
+        user_id=user_id,
+        missing_only=(mode == 'missing'),
+    )
     _log(f"目标帖子数: {len(targets)}")
     if not targets:
         _log("没有需要抓评论的雪球帖子")
@@ -834,6 +868,7 @@ def _crawl_xueqiu_comments(scheduler=None, mode='ps'):
     new_count = 0
     failed_posts = 0
     fetched_posts = 0
+    consecutive_failures = 0
     for idx, (tweet_id, xq_id) in enumerate(targets, 1):
         if scheduler is not None and getattr(scheduler, 'xueqiu_comment_cancelled', False):
             _log("用户取消了雪球评论抓取")
@@ -851,19 +886,26 @@ def _crawl_xueqiu_comments(scheduler=None, mode='ps'):
             if scheduler is not None and scheduler.xueqiu_comment_cancelled:
                 return {'status': 'cancelled'}
             comments_before = DB.get_comment_ids(tweet_id)
-            if items and mode != 'incremental':
+            if items and mode not in ('incremental', 'missing'):
                 DB.delete_xueqiu_comments(tweet_id)
             DB.batch_insert_comments(items, xueqiu_tweet_id=tweet_id)
             new_count += len({item['_id'] for item in items} - comments_before)
             total_kept += len({item['_id'] for item in items})
             fetched_posts += 1
+            consecutive_failures = 0
         except Exception as e:
-            # No acknowledgement on failure: queued posts retry next day.
+            # No acknowledgement on failure: queued/missing posts retry later.
             failed_posts += 1
+            consecutive_failures += 1
             _log(f'[{idx}/{len(targets)}] {tweet_id} 评论抓取失败: {e}')
+            if mode == 'missing' and consecutive_failures >= 5:
+                _log('连续 5 帖评论抓取失败，提前停止以避免触发风控（下次补评论可断点续抓）')
+                break
             continue
         _log(f"[{idx}/{len(targets)}] {tweet_id} 评论 {len(items)} 条 (最热前{MAX_XUEQIU_COMMENTS}, pages={pages})")
-    _log(f"雪球评论抓取完成 (保留 {total_kept} 条, 抓取 {fetched_posts} 帖)")
+        if idx < len(targets):
+            time.sleep(0.6)
+    _log(f"雪球评论抓取完成 (保留 {total_kept} 条, 抓取 {fetched_posts} 帖, 失败 {failed_posts} 帖)")
     return {'status': 'failed' if failed_posts else 'completed', 'stats': {
         'new': new_count, 'processed': total_kept, 'tweets': len(targets),
         'fetched': fetched_posts, 'failed': failed_posts,
@@ -953,9 +995,30 @@ def _crawl_single_xueqiu_user(user_id, cookie, scheduler=None, mode='full', max_
                         continue
                 except (KeyError, ValueError, TypeError):
                     pass
+            full_detail = None
+            tweet_id = 'xq' + str(s['id'])
+            if needs_full_article_fetch(s) and not DB.has_full_xueqiu_article(tweet_id):
+                if scheduler is not None and getattr(scheduler, 'xueqiu_cancelled', False):
+                    _log(f"[{user_id}] 用户取消了雪球抓取")
+                    return {'user_id': user_id, 'status': 'cancelled',
+                            'new': new_count, 'updated': updated_count, 'pages': page}
+                target = (s.get('target') or '').strip() or f'/{user_id}/{s["id"]}'
+                try:
+                    full_detail = fetch_xueqiu_article_detail(
+                        target, user_id, cookie, XUEQIU_UA, sleep_func=time.sleep)
+                    time.sleep(0.8)
+                except ArticleGoneError as e:
+                    _log(f"[{user_id}] {tweet_id} {e}，保留时间线摘要")
+                except Exception as e:
+                    _log(f"[{user_id}] {tweet_id} 长文详情抓取失败: {e}")
+                    return {'user_id': user_id, 'status': 'failed',
+                            'error': f'雪球长文 {tweet_id} 详情抓取失败',
+                            'new': new_count, 'updated': updated_count, 'pages': page}
             try:
-                if DB.insert_tweet(_xueqiu_to_item(s, fallback_user_id=user_id),
-                                   queue_comment=queue_comment):
+                if DB.insert_tweet(
+                    _xueqiu_to_item(s, fallback_user_id=user_id, full_detail=full_detail),
+                    queue_comment=queue_comment,
+                ):
                     new_count += 1
                 else:
                     updated_count += 1
@@ -1072,10 +1135,10 @@ def api_img():
     if not url.startswith(('https://wx1.sinaimg.cn/', 'https://wx2.sinaimg.cn/',
                            'https://wx3.sinaimg.cn/', 'https://wx4.sinaimg.cn/',
                            'https://xqimg.imedao.com/', 'https://img.xueqiu.com/',
-                           'https://xueqiu.com/')):
+                           'https://assets.imedao.com/', 'https://xueqiu.com/')):
         return Response('invalid url', status=400)
 
-    referer = 'https://xueqiu.com/' if url.startswith('https://xqimg.') or url.startswith('https://img.xueqiu.com/') or url.startswith('https://xueqiu.com/') else 'https://weibo.com/'
+    referer = 'https://xueqiu.com/' if url.startswith(('https://xqimg.', 'https://img.xueqiu.com/', 'https://assets.imedao.com/', 'https://xueqiu.com/')) else 'https://weibo.com/'
 
     with _img_cache_lock:
         cached = _img_cache.get(url)
@@ -1420,7 +1483,7 @@ def _crawl_single_xueqiu_comments(tweet_id):
     items = _select_top_xueqiu_items(all_comments, tweet_id)
     if items:
         DB.delete_xueqiu_comments(tweet_id)
-        DB.batch_insert_comments(items)
+    DB.batch_insert_comments(items, xueqiu_tweet_id=tweet_id)
     comments = DB.get_comments(tweet_id, sort='hot')
     counts = DB.get_comment_counts([tweet_id])[tweet_id]
     new_count = len({str(item['_id']) for item in items} - comments_before)
@@ -1561,8 +1624,10 @@ def api_crawl_xueqiu_comments():
         return jsonify({'status': 'error', 'message': 'Scheduler not available'})
     data = request.get_json(silent=True) or {}
     mode = data.get('mode', 'ps')
-    DB.insert_log('crawl', 'xueqiu_comments_' + mode, detail=f'mode={mode}', user='web')
-    return jsonify(SCHEDULER.manual_xueqiu_comments(mode=mode))
+    user_id = data.get('user_id')
+    detail = f'mode={mode} user_id={user_id}' if user_id else f'mode={mode}'
+    DB.insert_log('crawl', 'xueqiu_comments_' + mode, detail=detail, user='web')
+    return jsonify(SCHEDULER.manual_xueqiu_comments(mode=mode, user_id=user_id))
 
 
 def _read_log_tail(max_lines=200, log_file=None):

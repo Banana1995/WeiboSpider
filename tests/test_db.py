@@ -789,3 +789,66 @@ class TestAuthorsAndXueqiuQueue:
             {'user_id': '300', 'screen_name': '雪球乙', 'count': 2},
             {'user_id': '200', 'screen_name': '雪球甲', 'count': 0},
         ]
+
+    def test_xueqiu_article_fields_upgrade_and_protect_against_truncation(self, db):
+        # Initially stored as truncated summary
+        db.insert_tweet({
+            '_id': 'xq500', 'mblogid': '500', 'user_id': '7368170779',
+            'content': '文章标题\n开头摘要...', 'created_at': '2026-12-11 15:10:31',
+            'platform': 'xueqiu', 'screen_name': '浩然斯坦',
+        }, queue_comment=False)
+        assert db.has_full_xueqiu_article('xq500') is False
+
+        # Upgraded with full article content + safe HTML + inline pics
+        db.insert_tweet({
+            '_id': 'xq500', 'mblogid': '500', 'user_id': '7368170779',
+            'title': '文章标题',
+            'content': '文章标题\n这是非常完整的长文正文内容，包含很多分析和细节。',
+            'content_html': '<p>这是非常完整的长文正文内容，包含很多分析和细节。</p>',
+            'is_article': True,
+            'pic_urls': ['https://xqimg.imedao.com/a.jpg'],
+            'pic_num': 1,
+            'created_at': '2026-12-11 15:10:31',
+            'platform': 'xueqiu', 'screen_name': '浩然斯坦',
+        }, queue_comment=False)
+        assert db.has_full_xueqiu_article('xq500') is True
+        saved = db.get_tweet('xq500')
+        assert saved['title'] == '文章标题'
+        assert saved['is_article'] is True
+        assert '<p>这是非常完整的长文正文内容' in saved['content_html']
+        assert saved['pic_urls'] == ['https://xqimg.imedao.com/a.jpg']
+
+        # Re-inserting truncated summary must not overwrite full article
+        db.insert_tweet({
+            '_id': 'xq500', 'mblogid': '500', 'user_id': '7368170779',
+            'content': '文章标题\n开头摘要...', 'created_at': '2026-12-11 15:10:31',
+            'platform': 'xueqiu', 'screen_name': '浩然斯坦',
+        }, queue_comment=False)
+        still = db.get_tweet('xq500')
+        assert still['is_article'] is True
+        assert '非常完整的长文正文内容' in still['content']
+        assert '<p>这是非常完整的长文正文内容' in still['content_html']
+
+    def test_get_xueqiu_tweets_for_comment_crawl_missing_only_and_user_filter(self, db):
+        # User A: post 1 has comments, post 2 has 0 comments, post 3 already has comments in DB,
+        # post 4 has comments_count>0 but gets marked crawled with empty result.
+        for sid, uid, cc in [(1, '7368170779', 10), (2, '7368170779', 0),
+                             (3, '7368170779', 5), (4, '7368170779', 2),
+                             (5, '8790885129', 9)]:
+            db.insert_tweet({
+                '_id': f'xq{sid}', 'mblogid': str(sid), 'user_id': uid,
+                'content': f'post {sid}', 'comments_count': cc,
+                'created_at': f'2026-12-0{sid} 10:00:00', 'platform': 'xueqiu',
+            }, queue_comment=False)
+        db.insert_comment({
+            '_id': 'xc300', 'tweet_id': 'xq3', 'content': '已有评论', 'platform': 'xueqiu',
+        })
+        assert db.get_xueqiu_tweets_for_comment_crawl(
+            ps_only=False, user_id='7368170779', missing_only=True
+        ) == [('xq4', '4'), ('xq1', '1')]
+
+        # Confirming an empty valid response marks comment_crawled_at so it won't loop
+        db.batch_insert_comments([], xueqiu_tweet_id='xq4')
+        assert db.get_xueqiu_tweets_for_comment_crawl(
+            ps_only=False, user_id='7368170779', missing_only=True
+        ) == [('xq1', '1')]

@@ -491,3 +491,32 @@ class TestConfigPanelRefactorAndAuthorFilter:
         body = INDEX_HTML[start:end]
         assert "currentTab === 'xueqiu'" in body
         assert "switchConfigTab(" in body
+
+
+class TestXueqiuLongArticleAndCommentBackfillUI:
+    def test_long_article_card_and_dual_reading_functions_exist(self):
+        assert 'card-article' in INDEX_HTML
+        assert 'article-title' in INDEX_HTML
+        assert 'article-prose' in INDEX_HTML
+        assert '雪球 · 长文' in INDEX_HTML
+        assert 'function renderArticleHtml(' in INDEX_HTML
+        assert 'function toggleArticleExpand(' in INDEX_HTML
+        assert 'function openArticleReader(' in INDEX_HTML
+        assert 'function closeArticleReader(' in INDEX_HTML
+
+    def test_article_reader_modal_has_prose_and_comments_section(self):
+        assert 'id="article-reader-overlay"' in INDEX_HTML
+        assert 'id="reader-body"' in INDEX_HTML
+        assert 'id="reader-comments-list"' in INDEX_HTML
+        assert 'async function crawlReaderComments(' in INDEX_HTML
+
+    def test_xueqiu_blogger_tag_has_missing_comment_backfill_action(self):
+        assert 'async function triggerXueqiuCommentsUser(' in INDEX_HTML
+        assert "runXueqiuComments('missing', userId)" in INDEX_HTML
+        assert '补评论' in INDEX_HTML
+
+    def test_scroll_to_highlight_auto_expands_collapsed_article(self):
+        start = INDEX_HTML.index('function scrollToHighlight(')
+        end = INDEX_HTML.index('function ', start + 25)
+        body = INDEX_HTML[start:end]
+        assert 'expandArticleCard(' in body

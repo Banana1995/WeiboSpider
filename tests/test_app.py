@@ -679,3 +679,22 @@ class TestXueqiuMultiAuthorConfigAPI:
             assert calls == [('full', '200')]
         finally:
             app_module.SCHEDULER = old
+
+    def test_crawl_xueqiu_comments_endpoint_forwards_user_id(self, client):
+        import app as app_module
+        calls = []
+
+        class FakeScheduler:
+            def manual_xueqiu_comments(self, mode='ps', user_id=None):
+                calls.append((mode, user_id))
+                return {'status': 'started', 'message': 'ok'}
+
+        old = app_module.SCHEDULER
+        app_module.SCHEDULER = FakeScheduler()
+        try:
+            rv = client.post('/api/crawl/xueqiu-comments',
+                             json={'mode': 'missing', 'user_id': '7368170779'})
+            assert rv.status_code == 200
+            assert calls == [('missing', '7368170779')]
+        finally:
+            app_module.SCHEDULER = old

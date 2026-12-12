@@ -94,6 +94,10 @@ class TweetDB:
             "ALTER TABLE comments ADD COLUMN pic_urls TEXT DEFAULT '[]'",
             "ALTER TABLE tweets ADD COLUMN created_at_timezone TEXT",
             "ALTER TABLE comments ADD COLUMN created_at_timezone TEXT",
+            "ALTER TABLE tweets ADD COLUMN title TEXT DEFAULT ''",
+            "ALTER TABLE tweets ADD COLUMN content_html TEXT DEFAULT ''",
+            "ALTER TABLE tweets ADD COLUMN is_article INTEGER DEFAULT 0",
+            "ALTER TABLE tweets ADD COLUMN comment_crawled_at INTEGER DEFAULT 0",
             ]:
                 try:
                     self.conn.execute(sql)
@@ -424,10 +428,25 @@ class TweetDB:
              source, ip_location, is_retweet, retweet_id, deleted,
              deleted_at, url, crawl_time, screen_name, retweet_content,
              retweet_user, retweet_user_id, retweet_pic_urls, retweet_has_video,
-             platform, created_at_timezone)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+             platform, created_at_timezone, title, content_html, is_article)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(id) DO UPDATE SET
-            content=excluded.content,
+            content=CASE WHEN excluded.platform='xueqiu'
+                AND tweets.is_article=1
+                AND TRIM(COALESCE(tweets.content_html, '')) != ''
+                AND TRIM(COALESCE(excluded.content_html, '')) = ''
+                AND length(tweets.content) > length(excluded.content)
+                THEN tweets.content ELSE excluded.content END,
+            title=CASE WHEN TRIM(COALESCE(excluded.title, '')) != ''
+                THEN excluded.title ELSE tweets.title END,
+            content_html=CASE WHEN TRIM(COALESCE(excluded.content_html, '')) != ''
+                THEN excluded.content_html ELSE tweets.content_html END,
+            is_article=CASE WHEN excluded.is_article=1
+                THEN 1 ELSE tweets.is_article END,
+            pic_urls=CASE WHEN excluded.pic_num > 0
+                THEN excluded.pic_urls ELSE tweets.pic_urls END,
+            pic_num=CASE WHEN excluded.pic_num > 0
+                THEN excluded.pic_num ELSE tweets.pic_num END,
             created_at=CASE WHEN excluded.platform='xueqiu'
                 AND excluded.created_at_timezone='Asia/Shanghai'
                 AND excluded.created_at IS NOT NULL
@@ -469,13 +488,30 @@ class TweetDB:
                 int(item.get('retweet_has_video', False)),
                 item.get('platform', 'weibo'),
                 item.get('created_at_timezone'),
+                item.get('title', '') or '',
+                item.get('content_html', '') or '',
+                int(bool(item.get('is_article', False))),
             ))
                 if is_new and queue_comment and item.get('platform') == 'xueqiu':
                     self.conn.execute(
                         "INSERT OR IGNORE INTO xueqiu_comment_queue(tweet_id) VALUES (?)",
                         (item['_id'],),
                     )
-                self._index_tweet(item)
+                if not is_new:
+                    persisted = self.conn.execute(
+                        "SELECT content, retweet_content FROM tweets WHERE id=?",
+                        (item['_id'],),
+                    ).fetchone()
+                    if persisted:
+                        self._index_tweet({
+                            '_id': item['_id'],
+                            'content': persisted['content'] or '',
+                            'retweet_content': persisted['retweet_content'] or '',
+                        })
+                    else:
+                        self._index_tweet(item)
+                else:
+                    self._index_tweet(item)
                 self.conn.commit()
                 return is_new
             except Exception:
@@ -630,6 +666,10 @@ class TweetDB:
                         "DELETE FROM xueqiu_comment_queue WHERE tweet_id=?",
                         (xueqiu_tweet_id,),
                     )
+                    self.conn.execute(
+                        "UPDATE tweets SET comment_crawled_at=? WHERE id=?",
+                        (crawl_time, xueqiu_tweet_id),
+                    )
                 self.conn.commit()
             except Exception:
                 self.conn.rollback()
@@ -664,6 +704,9 @@ class TweetDB:
                 d['retweet_pic_urls'] = json.loads(d.get('retweet_pic_urls', '[]') or '[]')
                 d['is_retweet'] = bool(d.get('is_retweet'))
                 d['deleted'] = bool(d.get('deleted'))
+                d['is_article'] = bool(d.get('is_article'))
+                d['title'] = d.get('title') or ''
+                d['content_html'] = d.get('content_html') or ''
                 results.append(d)
             return results
 
@@ -734,6 +777,9 @@ class TweetDB:
                 d['retweet_pic_urls'] = json.loads(d.get('retweet_pic_urls', '[]') or '[]')
                 d['is_retweet'] = bool(d.get('is_retweet'))
                 d['deleted'] = bool(d.get('deleted'))
+                d['is_article'] = bool(d.get('is_article'))
+                d['title'] = d.get('title') or ''
+                d['content_html'] = d.get('content_html') or ''
                 results.append(d)
             return results
 
@@ -887,6 +933,9 @@ class TweetDB:
                 d['is_retweet'] = bool(d.get('is_retweet'))
                 d['deleted'] = bool(d.get('deleted'))
                 d['is_favorited'] = bool(d.get('is_favorited'))
+                d['is_article'] = bool(d.get('is_article'))
+                d['title'] = d.get('title') or ''
+                d['content_html'] = d.get('content_html') or ''
                 results.append(d)
             return results
 
@@ -899,6 +948,9 @@ class TweetDB:
             d['pic_urls'] = json.loads(d.get('pic_urls', '[]') or '[]')
             d['is_retweet'] = bool(d.get('is_retweet'))
             d['deleted'] = bool(d.get('deleted'))
+            d['is_article'] = bool(d.get('is_article'))
+            d['title'] = d.get('title') or ''
+            d['content_html'] = d.get('content_html') or ''
             return d
 
     def get_comment_ids(self, tweet_id):
@@ -1076,24 +1128,48 @@ class TweetDB:
             ).fetchall()
             return [(r[0], r[1]) for r in rows]
 
-    def get_xueqiu_tweets_for_comment_crawl(self, ps_only=True, incremental=False):
+    def has_full_xueqiu_article(self, tweet_id):
+        """Return True if this Xueqiu post already has sanitized full HTML stored."""
+        with self._lock:
+            row = self.conn.execute(
+                "SELECT 1 FROM tweets WHERE id=? AND TRIM(COALESCE(content_html, '')) != ''",
+                (tweet_id,),
+            ).fetchone()
+            return row is not None
+
+    def get_xueqiu_tweets_for_comment_crawl(self, ps_only=True, incremental=False,
+                                             user_id=None, missing_only=False):
         """Return (id, xq_id) tuples for xueqiu tweets eligible for comment crawl.
 
         ps_only=True limits to non-deleted xueqiu posts classified as PS图
-        by keyword or manual mark. Returns stored id
-        (with 'xq' prefix) and the numeric xueqiu id.
+        by keyword or manual mark. missing_only=True selects posts with upstream
+        comments_count > 0 that have not been crawled yet and have no stored
+        comments (resumable backfill). Returns stored id (with 'xq' prefix)
+        and the numeric xueqiu id.
         """
         with self._lock:
-            sql = ("SELECT id FROM tweets WHERE platform='xueqiu' AND deleted=0")
+            conditions = ["platform='xueqiu'", "deleted=0"]
+            params = []
+            if user_id:
+                conditions.append("user_id=?")
+                params.append(str(user_id))
             if ps_only:
-                sql += f" AND {_PS_TWEET_CONDITION}"
+                conditions.append(_PS_TWEET_CONDITION)
             if incremental:
                 # Two daily runs cover late-arriving comments. The durable
                 # queue also covers older newly discovered posts and retries.
-                sql += (" AND (created_at >= datetime('now', '+8 hours', '-48 hours')"
-                        " OR id IN (SELECT tweet_id FROM xueqiu_comment_queue))")
-            sql += " ORDER BY created_at DESC"
-            rows = self.conn.execute(sql).fetchall()
+                conditions.append(
+                    "(created_at >= datetime('now', '+8 hours', '-48 hours')"
+                    " OR id IN (SELECT tweet_id FROM xueqiu_comment_queue))"
+                )
+            if missing_only:
+                conditions.append("COALESCE(comments_count, 0) > 0")
+                conditions.append("COALESCE(comment_crawled_at, 0) = 0")
+                conditions.append(
+                    "NOT EXISTS (SELECT 1 FROM comments c WHERE c.tweet_id = tweets.id)"
+                )
+            sql = "SELECT id FROM tweets WHERE " + " AND ".join(conditions) + " ORDER BY created_at DESC"
+            rows = self.conn.execute(sql, params).fetchall()
             return [(r[0], r[0][2:]) for r in rows]
 
     def queue_xueqiu_comments(self, tweet_ids):
@@ -1292,6 +1368,9 @@ class TweetDB:
         results = []
         for r in rows:
             d = dict(r)
+            d['is_article'] = bool(d.get('is_article'))
+            d['title'] = d.get('title') or ''
+            d['content_html'] = d.get('content_html') or ''
             for _k in ('pic_urls', 'retweet_pic_urls'):
                 if isinstance(d.get(_k), str):
                     try:

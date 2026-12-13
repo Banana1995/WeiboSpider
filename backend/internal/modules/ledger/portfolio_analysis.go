@@ -35,6 +35,7 @@ type PortfolioContribution struct {
 	SourceDate    string       `json:"source_date"`
 	From          string       `json:"from"`
 	To            string       `json:"to"`
+	NativeAssets  *Money       `json:"native_assets"` // member currency; Assets is in the portfolio currency
 	Assets        Money        `json:"assets"`
 	AssetShare    ReturnMetric `json:"asset_share"`
 	Profit        ReturnMetric `json:"profit"`
@@ -470,10 +471,26 @@ func (s *Store) PortfolioAnalysis(ctx context.Context, id, from, to string, prov
 		}
 		return a.ID < b.ID
 	})
-	for _, member := range members {
+	for i, member := range members {
 		contribution, err := portfolioContribution(ctx, member, out)
 		if err != nil {
 			return out, err
+		}
+		if contribution.State == "active" {
+			contribution.NativeAssets = copyMoney(&contribution.Assets)
+			if member.info.Currency != out.Portfolio.Currency {
+				// Use the unconverted points from this exact snapshot. Reversing
+				// a rounded FX conversion (especially a carried flow) loses cents.
+				native := snap.members[i]
+				if _, err := normalizePortfolioMember(ctx, &native); err != nil {
+					return out, err
+				}
+				day := portfolioAsOf(native.days, out.Returns.EffectiveTo)
+				if day == nil {
+					return out, ErrPortfolioBasis
+				}
+				contribution.NativeAssets = copyMoney(&day.assets)
+			}
 		}
 		out.Members = append(out.Members, contribution)
 	}

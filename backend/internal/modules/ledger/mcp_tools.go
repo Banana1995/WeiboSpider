@@ -73,7 +73,27 @@ func mcpInstrumentSchema() mcpSchema {
 	}, "market", "code"), "证券身份", "", "instrument", "调用ledger_search_instruments确定唯一市场和代码；有歧义时向用户确认。")
 }
 
+func mcpRecordListSchema(allRecords bool) mcpSchema {
+	fields := mcpSchema{
+		"account_id": mcpID("准确账户ID"), "record_id": mcpID("精确查找账户记录，返回最近变更原因"), "from": mcpDate("起日"), "to": mcpDate("止日"), "status": mcpEnum("active", "voided", "all"), "limit": mcpLimit(), "cursor": mcpString("上一页next_cursor", 1024), "include_summary": mcpSchema{"type": "boolean", "description": "同时读取全账户在该日期区间的有效净流入和收益，不是当页合计"},
+	}
+	if allRecords {
+		fields["kind"] = mcpEnum("all", "asset", "cash_flow", "log")
+	}
+	return mcpObject(fields, "account_id")
+}
+
 func registerLedgerTools(server *mcp.Server, s MCPService, logger *slog.Logger) {
+	addLedgerTool(server, logger, "ledger_get_account", "按准确账户ID读取账户资料和网页同口径的期末总资产、来源日期、净流入与收益。支持归档账户和日期区间，空账户资产为null。", mcpObject(mcpSchema{
+		"account_id": mcpID("从ledger_list_accounts取得准确ID"), "from": mcpDate("区间起日"), "to": mcpDate("区间止日"),
+	}, "account_id"), true, false, s.AccountDetail)
+	addLedgerTool(server, logger, "ledger_list_account_records", "分页查询账户全部记录，包括独立总资产(asset)、转入转出(cash_flow)和投资日志(log)。默认全部类型的有效记录。", mcpRecordListSchema(true), true, false, s.AccountRecords)
+	addLedgerTool(server, logger, "ledger_list_portfolios", "查询已保存的账户组合、展示币种及成员账户ID，不请求行情。重名时先向用户确认。", mcpObject(mcpSchema{
+		"query": mcpString("组合名称包含匹配", 512), "limit": mcpLimit(), "cursor": mcpID("上一页next_cursor"),
+	}), true, false, s.Portfolios)
+	addLedgerTool(server, logger, "ledger_get_portfolio", "读取网页同口径的组合总资产、收益、成员及汇率。成员currency和native_assets为原币，assets和profit为组合币种。跨币种全区间使用本次最新汇率，carried表示沿用。", mcpObject(mcpSchema{
+		"portfolio_id": mcpID("从ledger_list_portfolios取得准确组合ID"), "from": mcpDate("区间起日"), "to": mcpDate("区间止日"),
+	}, "portfolio_id"), true, true, s.PortfolioDetail)
 	addLedgerTool(server, logger, repairPreviewTool, "只读核对指定旧币种切换造成的证券结算汇率变动。按原回执和逐条审计返回切换前原值、现版本及清单摘要；有后续编辑或涉及其他账务时停止。", mcpObject(mcpSchema{"account_id": mcpID("准确账户ID"), "switch_request_id": mcpID("原币种切换的业务请求ID")}, "account_id", "switch_request_id"), true, false, s.PreviewSettlementRepair)
 	addLedgerTool(server, logger, repairApplyTool, "核对原始成交与只读预览后，按清单摘要整体恢复旧版切换改动的证券结算证据。保留审计，不接受替代汇率；版本或范围有变则整批拒绝。", mcpWriteSchema(repairApplyTool), false, false, s.RestoreSettlementEvidence)
 	addLedgerTool(server, logger, assetReadTool, "按账户和日期查询当日明确记录的资产观察值，返回有效条数和最后一条原记录；不把沿用或推算金额当观察值。", mcpObject(mcpSchema{"account_id": mcpID("准确账户ID"), "date": mcpDate("观察日期")}, "account_id", "date"), true, false, s.AssetDay)
@@ -83,17 +103,17 @@ func registerLedgerTools(server *mcp.Server, s MCPService, logger *slog.Logger) 
 		return s.Write(ctx, brokerChannelTool, in)
 	})
 	addLedgerTool(server, logger, brokerAccountTool, "只新建投资账本账户；名称、本位币及开始日期须确认。可在同一事务导入完整、按实际日期排序的券商历史（通过日及之前到账的分红以该清单为准）。每行保留独立来源，普通买卖核对金额，LOF 申购保留实际扣款；失败整体回滚。超时以同一 request_id 和相同参数重试。", brokerAccountSchema(), false, true, s.createBrokerAccount)
-	addLedgerTool(server, logger, flowListTool, "查询账户转入/转出，flow为带符号的账户币种金额，正为转入。可按日期、状态分页或按record_id精确读取，version是该条记录版本。", mcpObject(mcpSchema{
-		"account_id": mcpID("准确账户ID"), "record_id": mcpID("精确查找的账户流水，返回最近变更原因"), "from": mcpDate("起日"), "to": mcpDate("止日"), "status": mcpEnum("active", "voided", "all"), "limit": mcpLimit(), "cursor": mcpString("上一页next_cursor", 1024), "include_summary": mcpSchema{"type": "boolean", "description": "同时读取全账户在该日期区间的有效净流入和收益，不是当页合计"},
-	}, "account_id"), true, false, s.AccountFlows)
+	addLedgerTool(server, logger, flowListTool, "查询账户转入/转出，flow为带符号的账户币种金额，正为转入。可按日期、状态分页或按record_id精确读取，version是该条记录版本。", mcpRecordListSchema(false), true, false, s.AccountFlows)
 	addLedgerTool(server, logger, flowCreateTool, "记录一笔实际发生的账户外部转入或转出。使用账户币种与真实金额，不从股票成交推算转账。", mcpWriteSchema(flowCreateTool), false, false, func(ctx context.Context, in MCPFlowInput) (MCPFlowWriteResult, error) {
 		return s.writeFlow(ctx, flowCreateTool, in)
 	})
 	addLedgerTool(server, logger, flowEditTool, "按准确账户资金流水ID和该条记录版本更正。只改明确提供的字段；金额和方向一起填写，股票持仓不受影响。", mcpWriteSchema(flowEditTool), false, false, func(ctx context.Context, in MCPFlowInput) (MCPFlowWriteResult, error) {
 		return s.writeFlow(ctx, flowEditTool, in)
 	})
-	addLedgerTool(server, logger, "ledger_list_accounts", "查询已有账户；名称匹配不唯一时先向用户澄清。profile_version不是持仓版本。",
-		mcpObject(mcpSchema{"query": mcpString("账户名称包含匹配", 512), "limit": mcpLimit(), "cursor": mcpID("上一页next_cursor；省略表示第一页")}), true, false, s.Accounts)
+	addLedgerTool(server, logger, "ledger_list_accounts", "查询所有账户（含归档）；名称匹配不唯一时先向用户澄清。profile_version不是持仓版本。",
+		mcpObject(mcpSchema{"query": mcpString("账户名称包含匹配", 512), "limit": mcpLimit(), "cursor": mcpID("上一页next_cursor；省略表示第一页"),
+			"include_summary": mcpSchema{"type": "boolean", "description": "按账户ID返回本页各户的记录数、总投入、总转出、最新资产及观察日期。资产含后续净流入，币种以各账户为准。"},
+		}), true, false, s.ListAccounts)
 	addLedgerTool(server, logger, "ledger_search_instruments", "查询受支持股票的准确市场、代码和币种；查询不会创建证券。",
 		mcpObject(mcpSchema{"query": mcpString("证券名称或准确代码", 96), "market": mcpEnum("SH", "SZ", "HK")}, "query"), true, true, s.SearchInstruments)
 	addLedgerTool(server, logger, "ledger_get_stock_book", "读取当前持仓version、现金余额和成本。cash_balances按渠道、币种列出；cash仅为账户币种的原币小计。默认无交易明细，include_entries=true可分页。无行情依赖。",

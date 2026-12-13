@@ -352,7 +352,27 @@ type MCPFlowPerformance struct {
 	XIRR    ReturnMetric `json:"xirr"`
 }
 
-func (s MCPService) AccountFlows(ctx context.Context, q MCPFlowQuery) (out MCPFlowPage, err error) {
+func (s MCPService) AccountFlows(ctx context.Context, q MCPFlowQuery) (MCPFlowPage, error) {
+	return s.accountRecordPage(ctx, q, "cash_flow")
+}
+
+type MCPRecordQuery struct {
+	MCPFlowQuery
+	Kind string `json:"kind,omitempty"`
+}
+
+func (s MCPService) AccountRecords(ctx context.Context, q MCPRecordQuery) (MCPFlowPage, error) {
+	switch q.Kind {
+	case "", "all":
+		q.Kind = "all"
+	case "cash_flow", "asset", "log":
+	default:
+		return MCPFlowPage{}, mcpInvalid("kind")
+	}
+	return s.accountRecordPage(ctx, q.MCPFlowQuery, q.Kind)
+}
+
+func (s MCPService) accountRecordPage(ctx context.Context, q MCPFlowQuery, kind string) (out MCPFlowPage, err error) {
 	var basis AnalysisBasis
 	out.Items = []AccountRecord{}
 	if q.Limit == 0 {
@@ -368,6 +388,9 @@ func (s MCPService) AccountFlows(ctx context.Context, q MCPFlowQuery) (out MCPFl
 	filter.Cursor, filter.Limit = "", 0
 	data, _ := json.Marshal(filter)
 	hash := receiptDigest(string(data))
+	if kind != "cash_flow" {
+		hash = receiptDigest(kind + ":" + string(data))
+	}
 	var cursor mcpEntryCursor
 	if q.Cursor != "" {
 		if len(q.Cursor) > 1024 {
@@ -388,8 +411,12 @@ func (s MCPService) AccountFlows(ctx context.Context, q MCPFlowQuery) (out MCPFl
 		if e := tx.QueryRowContext(ctx, `SELECT CAST(coalesce(max(id),0) AS TEXT) FROM audit_log WHERE entity_type='account_record' AND account_id=?`, q.AccountID).Scan(&rev); e != nil {
 			return e
 		}
-		sqlq := accountRecordSelect + ` WHERE account_id=? AND kind='cash_flow'`
+		sqlq := accountRecordSelect + ` WHERE account_id=?`
 		args := []any{q.AccountID}
+		if kind != "all" {
+			sqlq += ` AND kind=?`
+			args = append(args, kind)
+		}
 		if q.Status != "all" {
 			sqlq += ` AND voided=?`
 			args = append(args, q.Status == "voided")
@@ -444,11 +471,11 @@ func (s MCPService) AccountFlows(ctx context.Context, q MCPFlowQuery) (out MCPFl
 			return e
 		}
 		if q.RecordID != "" && len(out.Items) == 0 {
-			return mcpIssue("record_not_found", "没有匹配的账户资金流水，请核对筛选条件", "select_existing", "record_id")
+			return mcpIssue("record_not_found", "没有匹配的账户记录，请核对筛选条件", "select_existing", "record_id")
 		}
 		if q.RecordID != "" {
 			var reason string
-			e := tx.QueryRowContext(ctx, `SELECT json_extract(metadata_json,'$.reason') FROM audit_log WHERE entity_type='account_record' AND account_id=? AND entity_id=? AND version=?`, q.AccountID, q.RecordID, out.Items[0].Version).Scan(&reason)
+			e := tx.QueryRowContext(ctx, `SELECT coalesce(json_extract(metadata_json,'$.reason'),'') FROM audit_log WHERE entity_type='account_record' AND account_id=? AND entity_id=? AND version=?`, q.AccountID, q.RecordID, out.Items[0].Version).Scan(&reason)
 			if e != nil {
 				return e
 			}

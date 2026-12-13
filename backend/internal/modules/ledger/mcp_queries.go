@@ -17,6 +17,11 @@ type MCPAccountQuery struct {
 	Cursor string `json:"cursor,omitempty"`
 }
 
+type MCPAccountListQuery struct {
+	MCPAccountQuery
+	IncludeSummary bool `json:"include_summary,omitempty"`
+}
+
 type MCPAccount struct {
 	ID             string   `json:"id"`
 	Name           string   `json:"name"`
@@ -32,10 +37,29 @@ func mcpAccount(a AccountInfo) MCPAccount {
 }
 
 type MCPAccounts struct {
-	BusinessDate string       `json:"business_date"`
-	Timezone     string       `json:"timezone"`
-	Items        []MCPAccount `json:"items"`
-	NextCursor   *string      `json:"next_cursor"`
+	BusinessDate string                      `json:"business_date"`
+	Timezone     string                      `json:"timezone"`
+	Items        []MCPAccount                `json:"items"`
+	NextCursor   *string                     `json:"next_cursor"`
+	Summaries    map[string]EffectiveSummary `json:"summaries,omitempty"`
+}
+
+func (s MCPService) ListAccounts(ctx context.Context, q MCPAccountListQuery) (MCPAccounts, error) {
+	page, err := s.Accounts(ctx, q.MCPAccountQuery)
+	if err != nil || !q.IncludeSummary {
+		return page, err
+	}
+	// Lazy, per-account web summaries. A combined total must come from the
+	// portfolio snapshot, not from summing amounts in different currencies.
+	page.Summaries = make(map[string]EffectiveSummary, len(page.Items))
+	for _, a := range page.Items {
+		summary, err := s.Store.EffectiveSummary(ctx, a.ID)
+		if err != nil {
+			return MCPAccounts{}, err
+		}
+		page.Summaries[a.ID] = summary
+	}
+	return page, nil
 }
 
 func (s MCPService) Accounts(ctx context.Context, q MCPAccountQuery) (MCPAccounts, error) {

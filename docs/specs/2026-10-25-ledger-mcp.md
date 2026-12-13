@@ -2,6 +2,14 @@
 
 日期：2026-10-25。本文描述本分支的 V1 实现及后续规划；发布状态以部署记录为准。
 
+## 1.16.0 只读账户和组合查询
+
+- `ledger_list_accounts` 默认只列资料（含归档）。传 `include_summary:true` 可按 `summaries[账户ID]` 读取本页各户的有效记录数量、累计转入转出、最近观察日及含后续净流入的资产；无已知资产时为 null。各户各用自己的币种。
+- `ledger_get_account` 传 `account_id`；`ledger_get_portfolio` 传 `portfolio_id`。两者均可传北京时间 `from`、`to`。`summary` 返回网页分析的期初、期末 `total_assets`、资产日期及来源、有效区间、净流入、收益及各收益率和可用性。收益口径的净流入不含已计入期初的流水。估计、沿用和空值不能当成新的资产观察。
+- `ledger_list_account_records` 传 `account_id`，默认所有有效账户记录；`kind` 可选 `asset`、`cash_flow`、`log`、`all`。带总资产的转账仍属 `cash_flow`。可按日期、状态及记录 ID 检索。`ledger_list_account_cash_flows` 保持只查转入转出。
+- `ledger_list_portfolios` 返回组合名称、ID、版本、展示币种、成员 ID，无需汇率。两个目录可用 `query` 按名称筛选，重名应先确认。列表使用 `limit`（默认 20，最大 100）和 `next_cursor` → `cursor` 翻页，翻页保留筛选条件。
+- `ledger_get_portfolio` 复用网页组合快照。`members[].currency` 与 `native_assets` 是账户本位币及原金额，`assets`、`initial_assets`、`profit` 使用组合币种；检查 `state`、`carried`、`source_date`、`archived`。`fx_mode:latest` 表示同一币种全区间用本次报价，`fx` 列明方向、来源、日期和汇率。折算逐条舍入，不能反推原币。缺报价时返回 `fx_unavailable`，不输出部分合计。
+
 ## 1. 目标与交付边界
 
 AI 将已经发生的交易整理成结构化事实，后端完成校验、精确计算和持久化。MCP 与网页共用账本数据与交易内核，覆盖已有账户的完整单股记账闭环。

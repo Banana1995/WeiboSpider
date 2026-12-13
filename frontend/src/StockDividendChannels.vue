@@ -10,7 +10,10 @@ defineProps<{ event: DividendEvent; parts?: DividendChannel[] }>();
   <div v-if="parts?.length" class="dividend-channels">
     <div class="dividend-basis">
       渠道分配 ·
-      <template v-if="event.market === 'HK'">按除息前持股</template>
+      <template
+        v-if="event.market === 'HK' || event.record_date > event.ex_date"
+        >按除息前持股</template
+      >
       <template v-else>按 {{ event.record_date }} 登记持股</template>
     </div>
     <ul aria-label="分红渠道明细">

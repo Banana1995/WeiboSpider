@@ -286,13 +286,10 @@ func (st stockState) cashCovered(e StockEntry) bool {
 // Automatic dividends use the entitled shares on the record date, not today's
 // channel weights. Allocate in cents with a final remainder to conserve cash.
 func (st stockState) dividendCashParts(e StockEntry, amount Money, today string) ([]cashPart, error) {
-	cut := e.Event.RecordDate
-	if e.Event.Market == "HK" {
-		cut = e.Event.ExDate
-	}
+	cut := e.Event.entitlementCutoff()
 	var trades []StockEntry
 	for _, t := range st.entries {
-		if t.InstrumentID == e.InstrumentID && (t.Kind == "buy" || t.Kind == "sell") && (t.Date < cut || e.Event.Market != "HK" && t.Date == cut) {
+		if t.InstrumentID == e.InstrumentID && (t.Kind == "buy" || t.Kind == "sell") && t.Date <= cut {
 			trades = append(trades, t)
 		}
 	}

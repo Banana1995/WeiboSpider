@@ -15,7 +15,7 @@ func (e DividendEvent) matchesPaymentDate(day string) bool {
 	if e.Market == "HK" {
 		return false
 	}
-	return day == e.RecordDate || listedFundName(e.Market, e.Code) != "" && day > e.ExDate && day < e.PayDate
+	return day == e.RecordDate || (e.bShare() || listedFundName(e.Market, e.Code) != "") && day > e.ExDate && day < e.PayDate
 }
 
 var etfTable = regexp.MustCompile(`(?is)<table\b[^>]*>.*?</table>`)

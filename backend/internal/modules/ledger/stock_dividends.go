@@ -32,8 +32,35 @@ type DividendEvent struct {
 }
 
 func (e DividendEvent) valid() bool {
-	return validID(e.ID) && e.ID == dividendID(e.Market, e.Code, e.ExDate) && e.Currency.valid() && e.PerShare > 0 && validDate(e.ExDate) && validDate(e.PayDate) && e.PayDate >= e.ExDate && (e.Market == "HK" || validDate(e.RecordDate) && e.RecordDate <= e.ExDate) && (e.Source == "Tencent" || e.Source == "Eastmoney")
+	if !validID(e.ID) || e.ID != dividendID(e.Market, e.Code, e.ExDate) || !e.Currency.valid() || e.PerShare <= 0 || !validDate(e.ExDate) || !validDate(e.PayDate) || e.PayDate < e.ExDate || (e.Source != "Tencent" && e.Source != "Eastmoney") {
+		return false
+	}
+	if e.Market == "HK" {
+		return true
+	}
+	if !validDate(e.RecordDate) {
+		return false
+	}
+	if e.bShare() {
+		return e.ExDate < e.RecordDate && e.RecordDate <= e.PayDate && (e.Market == "SZ" && e.Currency == HKD || e.Market == "SH" && e.Currency == USD)
+	}
+	return e.RecordDate <= e.ExDate
 }
+
+func (e DividendEvent) bShare() bool {
+	return nativeBShare(Instrument{Market: e.Market, Code: e.Code})
+}
+
+// Inclusive trade-date cutoff for both entitlement and its broker allocation.
+// B-share registration reflects settlement after ex, not the position then.
+func (e DividendEvent) entitlementCutoff() string {
+	if e.Market == "HK" || e.bShare() {
+		ex, _ := time.Parse(time.DateOnly, e.ExDate) // validated by DividendEvent.valid
+		return ex.AddDate(0, 0, -1).Format(time.DateOnly)
+	}
+	return e.RecordDate
+}
+
 func dividendID(market, code, date string) string {
 	return "div-" + receiptDigest(market + "/" + code + "/" + date)[:32]
 }
@@ -128,7 +155,8 @@ func dividendDate(s string) string {
 }
 func (p *PublicDividends) FetchDividends(ctx context.Context, i Instrument) (DividendCache, error) {
 	c := DividendCache{Events: []DividendEvent{}, FX: map[string]FXQuote{}, Blocks: []string{}, Message: "自动现金分红按公告金额计算，可编辑为实际到账金额。较早历史及送转、拆合股请核对。"}
-	if _, code := quoteSymbol(i); code != "" {
+	symbol, code := quoteSymbol(i)
+	if code != "" {
 		return c, ErrUnsupported
 	}
 	if isSubscriptionFund(i.Market, i.Code) {
@@ -206,7 +234,7 @@ func (p *PublicDividends) FetchDividends(ctx context.Context, i Instrument) (Div
 			}
 		}
 	} else {
-		if i.Currency != CNY {
+		if i.Currency != CNY && !nativeBShare(i) {
 			return c, ErrUnsupported
 		}
 		var response struct {
@@ -226,6 +254,15 @@ func (p *PublicDividends) FetchDividends(ctx context.Context, i Instrument) (Div
 			return c, ErrOperation
 		}
 		c.Message = "沪深自动分红覆盖来源返回的近期实施方案；更早分红可手工补录。金额为公告口径。"
+		var foreign *bShareDistributions
+		if nativeBShare(i) {
+			var err error
+			foreign, err = p.bShareDistributions(ctx, i, symbol)
+			if err != nil {
+				return c, err
+			}
+			c.Message = "B 股仅自动记录近期可核对的原币现金分红，按除息前持股计算。"
+		}
 		for _, r := range response.Rows {
 			if r.Code != i.Code {
 				return c, ErrOperation
@@ -234,14 +271,24 @@ func (p *PublicDividends) FetchDividends(ctx context.Context, i Instrument) (Div
 				continue
 			}
 			ex := dividendDate(r.ExDate)
-			price, ok := dividendPrice(r.Content, false, i.Currency)
-			if !ok {
+			plan := aCashPlan.FindStringSubmatch(strings.TrimSpace(r.Content))
+			if plan == nil {
 				if strings.Contains(r.Content, "送") || strings.Contains(r.Content, "转") {
 					c.Blocks = append(c.Blocks, ex)
 				}
 				continue
 			}
-			e := DividendEvent{dividendID(i.Market, i.Code, ex), i.Market, i.Code, i.Currency, price, dividendDate(r.RecordDate), ex, dividendDate(r.PayDate), "Eastmoney", r.Content}
+			e := DividendEvent{dividendID(i.Market, i.Code, ex), i.Market, i.Code, i.Currency, 0, dividendDate(r.RecordDate), ex, dividendDate(r.PayDate), "Eastmoney", r.Content}
+			if foreign != nil {
+				if ex != "" && (ex < foreign.first || ex > foreign.last) {
+					continue // outside the quote history, including upcoming ex dates
+				}
+				if err := foreign.apply(&e, plan[1]); err != nil {
+					return c, err
+				}
+			} else {
+				e.PerShare, _ = dividendPrice(r.Content, false, CNY)
+			}
 			if e.valid() {
 				c.Events = append(c.Events, e)
 			}
@@ -298,10 +345,7 @@ func reconcileStockDividends(ctx context.Context, tx *sql.Tx, st *stockState, to
 			if event.ExDate > today || st.journal.StatementThrough != "" && event.PayDate <= st.journal.StatementThrough {
 				continue
 			}
-			cutoff := event.RecordDate
-			if event.Market == "HK" {
-				cutoff = event.ExDate
-			}
+			cutoff := event.entitlementCutoff()
 			trades := []StockEntry{}
 			first := ""
 			// A quantity-only opening is not proof of ownership before the
@@ -313,7 +357,7 @@ func reconcileStockDividends(ctx context.Context, tx *sql.Tx, st *stockState, to
 				}
 			}
 			for _, e := range st.entries {
-				if e.InstrumentID != id || e.Voided || e.Event != nil || e.Kind == "closed" || e.Kind == "tax" || e.Date > cutoff || event.Market == "HK" && e.Date == cutoff {
+				if e.InstrumentID != id || e.Voided || e.Event != nil || e.Kind == "closed" || e.Kind == "tax" || e.Date > cutoff {
 					continue
 				}
 				if d, ok := observed[e.Channel]; ok && (d == "" || e.Date < d) {
@@ -328,7 +372,7 @@ func reconcileStockDividends(ctx context.Context, tx *sql.Tx, st *stockState, to
 			}
 			unverified := false
 			for _, d := range observed {
-				if d == "" || d > cutoff || event.Market == "HK" && d == cutoff {
+				if d == "" || d > cutoff {
 					unverified = true
 				} else if first == "" || d < first {
 					first = d

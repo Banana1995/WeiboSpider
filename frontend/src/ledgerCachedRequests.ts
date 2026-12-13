@@ -32,7 +32,7 @@ type AccountIdentity = Pick<Account, "id" | "currency">;
 export const defaultBenchmarks: BenchmarkCode[] = ["H00300", "usINX"];
 
 export function stockBookCacheKey(a: AccountIdentity): string {
-  return `stock-book|${a.id}|${a.currency}`;
+  return `stock-book-v2|${a.id}|${a.currency}`;
 }
 
 export function stockBookRequest(

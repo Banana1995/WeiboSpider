@@ -384,24 +384,30 @@ onBeforeUnmount(() => {
               }}
             </strong>
             <span class="m-record-secondary">
-              <template
-                v-if="
-                  r.flow !== null &&
-                  (r.reporting?.total_assets ?? r.total_assets) !== null
-                "
+              <template v-if="r.reporting"
+                >{{ account.currency }} · 原币
+                {{ maskMoney(r.flow ?? r.total_assets ?? "—") }}
+                {{ r.currency }}</template
               >
+              <template v-else-if="r.flow !== null && r.total_assets !== null">
                 总资产
-                {{
-                  maskMoney(
-                    wholeMoney(r.reporting?.total_assets ?? r.total_assets),
-                  )
-                }}
+                {{ maskMoney(wholeMoney(r.total_assets)) }}
               </template>
               <template v-else-if="r.channel_assets?.length">
                 {{ r.channel_assets.length }} 个渠道
               </template>
               <template v-else>{{ account.currency }}</template>
             </span>
+            <span
+              v-if="
+                r.reporting &&
+                r.flow !== null &&
+                r.reporting.total_assets != null
+              "
+              class="m-record-secondary"
+              >总资产 {{ maskMoney(wholeMoney(r.reporting.total_assets)) }}
+              {{ account.currency }}</span
+            >
           </span>
         </button>
       </article>

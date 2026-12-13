@@ -1029,6 +1029,7 @@ type StockBook struct {
 	PositionsValue     *Money                `json:"positions_value"`
 	TotalAssets        *Money                `json:"total_assets"`
 	AccountProfit      *Money                `json:"account_profit"`
+	RecordSummary      *EffectiveSummary     `json:"record_summary,omitempty"`
 	Complete           bool                  `json:"complete"`
 	Items              []StockItem           `json:"items"`
 	Entries            []StockEntry          `json:"entries"`
@@ -1062,6 +1063,7 @@ type StockBookQuotes struct {
 	PositionsValue   *Money                `json:"positions_value"`
 	TotalAssets      *Money                `json:"total_assets"`
 	AccountProfit    *Money                `json:"account_profit"`
+	RecordSummary    *EffectiveSummary     `json:"record_summary,omitempty"`
 	Complete         bool                  `json:"complete"`
 	Items            []StockItemQuote      `json:"items"`
 	ChannelSummaries []StockChannelSummary `json:"channel_summaries,omitempty"`
@@ -1103,6 +1105,7 @@ func (h Handler) pricedStockBookQuotes(ctx context.Context, id string) (StockBoo
 		PositionsValue:   book.PositionsValue,
 		TotalAssets:      book.TotalAssets,
 		AccountProfit:    book.AccountProfit,
+		RecordSummary:    book.RecordSummary,
 		Complete:         book.Complete,
 		Items:            items,
 		ChannelSummaries: book.ChannelSummaries,
@@ -1280,6 +1283,15 @@ func (h Handler) pricedStockBook(ctx context.Context, id string, refresh bool) (
 	out.ChannelSummaries, err = stockChannelSummaries(&out, st.journal, view.cashFX)
 	if err != nil {
 		return out, err
+	}
+	// Record-only accounts have no securities valuation. Keep their latest
+	// observation separate from the zero-valued empty stock projection.
+	if out.Version == "0" {
+		summary, err := h.Store.EffectiveSummary(ctx, id)
+		if err != nil {
+			return out, err
+		}
+		out.RecordSummary = &summary
 	}
 	out.AccountProfit, err = h.Store.accountCumulativeProfit(ctx, id, today, out.Version != "0", out.TotalAssets)
 	return out, err

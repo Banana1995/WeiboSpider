@@ -426,6 +426,15 @@ function subtractCents(a: string, b: string): string | null {
     return null;
   }
 }
+const fromRecords = computed(() => read.data?.version === "0");
+const recordSummary = computed(() =>
+  fromRecords.value ? read.data?.record_summary : undefined,
+);
+const displayAssets = computed(() =>
+  fromRecords.value
+    ? recordSummary.value?.latest_assets
+    : read.data?.total_assets,
+);
 const heroCashDisplay = computed(() => {
   const book = read.data;
   if (!book) return { primary: "—", showBreakdown: false };
@@ -509,7 +518,8 @@ defineExpose({ load, openAction, refreshPrices });
     <section class="m-hero-card" aria-label="账户资产概览">
       <div class="m-hero-top">
         <span class="m-hero-label"
-          >账户总资金 <em class="m-hero-ccy">{{ account.currency }}</em></span
+          >{{ fromRecords ? "账本总资产" : "账户总资金" }}
+          <em class="m-hero-ccy">{{ account.currency }}</em></span
         >
         <span
           v-if="read.loading"
@@ -528,9 +538,22 @@ defineExpose({ load, openAction, refreshPrices });
         >
       </div>
       <div class="m-hero-figure">
-        <strong>{{ maskMoney(wholeMoney(read.data?.total_assets)) }}</strong>
+        <strong>{{
+          maskMoney(
+            fromRecords && displayAssets != null
+              ? holdingNumber(displayAssets, 2)
+              : wholeMoney(displayAssets),
+          )
+        }}</strong>
       </div>
-      <p v-if="read.data && !read.data.complete" class="m-hero-note">
+      <p v-if="fromRecords" class="m-hero-note" data-test="asset-observation">
+        {{
+          recordSummary?.latest_asset_date
+            ? `最近记录 · ${recordSummary.latest_asset_date}`
+            : "暂无总资产记录"
+        }}
+      </p>
+      <p v-else-if="read.data && !read.data.complete" class="m-hero-note">
         {{
           read.data.positions_value === null
             ? "部分报价或汇率暂缺"
@@ -539,17 +562,29 @@ defineExpose({ load, openAction, refreshPrices });
       </p>
       <div class="m-hero-stats">
         <div class="m-hero-stat">
-          <span class="m-hero-stat-label">持仓市值</span>
+          <span class="m-hero-stat-label">{{
+            fromRecords ? "累计转入" : "持仓市值"
+          }}</span>
           <strong class="m-hero-stat-val">{{
-            maskMoney(wholeMoney(read.data?.positions_value))
+            maskMoney(
+              wholeMoney(
+                fromRecords
+                  ? recordSummary?.total_in
+                  : read.data?.positions_value,
+              ),
+            )
           }}</strong>
         </div>
         <div class="m-hero-stat">
-          <span class="m-hero-stat-label">现金余额</span>
+          <span class="m-hero-stat-label">{{
+            fromRecords ? "累计转出" : "现金余额"
+          }}</span>
           <strong class="m-hero-stat-val">{{
-            heroCashDisplay.primary === "分币种"
-              ? "分币种"
-              : maskMoney(heroCashDisplay.primary)
+            fromRecords
+              ? maskMoney(wholeMoney(recordSummary?.total_out))
+              : heroCashDisplay.primary === "分币种"
+                ? "分币种"
+                : maskMoney(heroCashDisplay.primary)
           }}</strong>
         </div>
         <div class="m-hero-stat" data-test="hero-account-profit">
@@ -700,6 +735,12 @@ defineExpose({ load, openAction, refreshPrices });
         </button>
       </section>
 
+      <div
+        v-else-if="fromRecords && recordSummary?.latest_asset_date"
+        class="m-empty-card"
+      >
+        按最近一次总资产记录展示。可在「收益」查看走势，在「记录」核对明细。
+      </div>
       <div v-else-if="showPositions && !rows.length" class="m-empty-card">
         <p>
           {{
@@ -816,11 +857,9 @@ defineExpose({ load, openAction, refreshPrices });
       </h2>
       <span class="stock-totals">
         <span class="stock-total">
-          <small>总资金</small>
-          <strong>{{ holdingNumber(read.data?.total_assets, 2) }}</strong>
-          <small v-if="read.data?.total_assets != null">{{
-            account.currency
-          }}</small>
+          <small>{{ fromRecords ? "账本总资产" : "总资金" }}</small>
+          <strong>{{ holdingNumber(displayAssets, 2) }}</strong>
+          <small v-if="displayAssets != null">{{ account.currency }}</small>
         </span>
         <span class="stock-total">
           <small>{{

@@ -398,11 +398,8 @@ it.each([false, true])(
     await flushPromises();
     expect(wrapper.find("#account-tab-a").exists()).toBe(false);
     expect(wrapper.findComponent(manager).exists()).toBe(true);
-    expect(wrapper.get(".lp-account-heading").text()).toContain("返回账户");
-    await wrapper
-      .findAll("button")
-      .find((button) => button.text() === "返回账户")!
-      .trigger("click");
+    expect(wrapper.get("dialog h2").text()).toBe("管理账户");
+    await wrapper.get('dialog [aria-label="关闭弹窗"]').trigger("click");
     await flushPromises();
     if (!last)
       expect(wrapper.get("#account-tab-b").attributes("aria-selected")).toBe(
@@ -485,23 +482,14 @@ it("opens management from the page heading and keeps recording inside the select
     .find((button) => button.text() === "管理账户")!
     .trigger("click");
   await flushPromises();
-  expect(wrapper.get(".lp-account-heading h1").text()).toBe("管理账户");
-  expect(
-    wrapper
-      .get(".lp-account-heading")
-      .findAll("button")
-      .map((b) => b.text()),
-  ).toEqual(["返回账户"]);
-  expect(
-    wrapper.find('[role="tabpanel"] .lp-account-toolbar .lp-primary').exists(),
-  ).toBe(false);
+  expect(wrapper.get("dialog h2").text()).toBe("管理账户");
+  expect(wrapper.get("dialog").find(".lp-account-toolbar").exists()).toBe(
+    false,
+  );
   expect(wrapper.findComponent(manager).exists()).toBe(true);
-  await wrapper
-    .get(".lp-account-heading")
-    .findAll("button")
-    .find((button) => button.text() === "返回账户")!
-    .trigger("click");
+  await wrapper.get('dialog [aria-label="关闭弹窗"]').trigger("click");
   await flushPromises();
+  expect(wrapper.findComponent(manager).exists()).toBe(false);
   expect(wrapper.get(".lp-account-heading h1").text()).toBe("投资账本");
   expect(wrapper.get("#account-panel-b .lp-account-toolbar").text()).toContain(
     "＋ 记一笔",

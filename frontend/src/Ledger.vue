@@ -699,6 +699,8 @@ const accountSwipe = useAccountSwipe({
 });
 function handleAppRefresh() {
   if (navigationLocked.value) return;
+  // Another device may have imported, archived or renamed an account.
+  void loadAccounts(selected.value);
   if (appTab.value === "holdings" && holdingsRef.value) {
     holdingsRef.value.refreshPrices();
   } else {
@@ -782,7 +784,25 @@ function guardLink(event: MouseEvent) {
   )
     event.preventDefault();
 }
+function resumeLedger() {
+  if (
+    !appMode ||
+    document.visibilityState !== "visible" ||
+    navigationLocked.value ||
+    document.querySelector("dialog[open]")
+  )
+    return;
+  refresh();
+  void loadAccounts(selected.value);
+}
+function restoreLedger(event: PageTransitionEvent) {
+  if (event.persisted) resumeLedger();
+}
 onMounted(() => {
+  if (appMode) {
+    document.addEventListener("visibilitychange", resumeLedger);
+    window.addEventListener("pageshow", restoreLedger);
+  }
   void loadAccounts();
   if (!appMode) loadInstruments();
   window.addEventListener("beforeunload", beforeUnload);
@@ -790,6 +810,8 @@ onMounted(() => {
   document.addEventListener("auxclick", guardLink, true);
 });
 onBeforeUnmount(() => {
+  document.removeEventListener("visibilitychange", resumeLedger);
+  window.removeEventListener("pageshow", restoreLedger);
   accountSwipe.cleanup();
   pullToRefresh.cleanup();
   releaseDrillBack = null;

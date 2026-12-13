@@ -7,7 +7,8 @@ import {
   type Instrument,
   type StockQuote,
 } from "./ledger";
-import { opaqueID, validDay, versionString } from "./ledgerView";
+import { opaqueID, validDay, validSummary, versionString } from "./ledgerView";
+import type { EffectiveSummary } from "./accountRecords";
 import { validCashBalances, type CashBalance } from "./cashBalances";
 import { validChannelName } from "./ledgerChannels";
 
@@ -123,6 +124,7 @@ export interface StockBook {
   positions_value: string | null;
   total_assets: string | null;
   account_profit?: string | null;
+  record_summary?: EffectiveSummary;
   complete: boolean;
   items: StockItem[];
   entries: StockEntry[];
@@ -220,6 +222,8 @@ export function validateStockBook(
     b.account_id !== account.id ||
     b.currency !== account.currency ||
     !(b.version === "0" || versionString(b.version)) ||
+    (b.record_summary !== undefined &&
+      (b.version !== "0" || !validSummary(b.record_summary))) ||
     !number(b.cash, 2) ||
     (b.cash_balances !== undefined && !validCashBalances(b.cash_balances)) ||
     (b.hk_local_channels !== undefined &&
@@ -414,6 +418,7 @@ export interface StockItemQuote {
   metrics: StockMetrics;
 }
 export interface StockBookQuotes {
+  record_summary?: EffectiveSummary;
   account_id: string;
   currency: Currency;
   version: string;
@@ -474,6 +479,7 @@ export function applyStockBookQuotes(
     positions_value: quotes.positions_value,
     total_assets: quotes.total_assets,
     account_profit: quotes.account_profit,
+    record_summary: quotes.record_summary,
     complete: quotes.complete,
     items: nextItems,
     channel_summaries: quotes.channel_summaries,

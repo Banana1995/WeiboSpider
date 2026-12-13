@@ -79,6 +79,7 @@ let cnAccountID = "";
 let hkAccountID = "";
 let emptyAccountID = "";
 let fundAccountID = "";
+let setupCookies: Awaited<ReturnType<ReturnType<Page["context"]>["cookies"]>>;
 
 test.describe.serial("mobile ledger app end-to-end", () => {
   test.beforeAll(async ({ request }) => {
@@ -381,6 +382,7 @@ test.describe.serial("mobile ledger app end-to-end", () => {
       fundAccountID,
     ]);
     await createPortfolio("pf-2-hk", "港股精选组合", "HKD", [hkAccountID]);
+    setupCookies = (await request.storageState()).cookies;
   });
 
   async function loginPage(page: Page) {
@@ -409,6 +411,52 @@ test.describe.serial("mobile ledger app end-to-end", () => {
     await page.getByText("我的持仓").first().click();
     await expect(page.getByText("贵州茅台").first()).toBeVisible();
     await expectNoHorizontalOverflow(page);
+  });
+
+  test("record-only accounts show the dated balance instead of a zero stock projection after switching, reload and resume", async ({
+    page,
+  }) => {
+    await page.context().addCookies(setupCookies);
+    await page.goto("/ledger?app=1");
+    const strip = page.locator('[data-test="app-account-strip"]');
+    const hero = page.locator(".m-hero-card:visible").first();
+    for (const viewport of [
+      { width: 360, height: 800 },
+      { width: 430, height: 932 },
+    ]) {
+      await page.setViewportSize(viewport);
+      await strip.getByRole("tab", { name: /稳健定投账户/ }).click();
+      await expect(hero).toContainText("账本总资产");
+      await expect(hero.locator(".m-hero-figure")).toHaveText("152,000.00");
+      await expect(
+        hero.locator('[data-test="asset-observation"]'),
+      ).toContainText("2025-12-31");
+      await expect(hero.locator(".m-hero-stat-val")).toHaveText([
+        "120,000",
+        "0",
+        "+32,000",
+      ]);
+      await expectNoHorizontalOverflow(page);
+      await strip.getByRole("tab", { name: /空观察账户/ }).click();
+      await expect(hero).toContainText("暂无总资产记录");
+      await expect(hero).not.toContainText("152,000");
+      await strip.getByRole("tab", { name: /A股主账户/ }).click();
+      await expect(hero).toContainText("持仓市值");
+      await expect(hero).toContainText("现金余额");
+      await page.reload();
+    }
+    await strip.getByRole("tab", { name: /稳健定投账户/ }).click();
+    await expect(hero).toContainText("152,000.00");
+    const fetched = page.waitForResponse(
+      (r) =>
+        r.url().includes(`/accounts/${fundAccountID}/stock-book`) &&
+        r.status() < 400,
+    );
+    await page.evaluate(() =>
+      document.dispatchEvent(new Event("visibilitychange")),
+    );
+    await fetched;
+    await expect(hero).toContainText("152,000.00");
   });
 
   test("app mode uses 5-tab glass dock, pure full-width topbar, pull-to-refresh, and swipe switching", async ({
@@ -988,6 +1036,9 @@ test.describe.serial("mobile ledger app end-to-end", () => {
     await archivedSheet
       .getByRole("button", { name: "查看已归档账户稳健定投账户" })
       .click();
+    await expect(
+      page.locator(".m-hero-card:visible .m-hero-figure"),
+    ).toHaveText("152,000.00");
     await expect(
       page.locator('[data-test="app-archived-topbar"]'),
     ).toContainText("稳健定投账户");

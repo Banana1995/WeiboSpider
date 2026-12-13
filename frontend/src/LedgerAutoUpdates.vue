@@ -71,7 +71,7 @@ watch(() => props.account?.id, refresh, { immediate: true });
       </button>
     </div>
     <p class="lp-muted">
-      仅查看服务器已有状态，不启用任务、不获取行情，也不触发保存。
+      每周只为有持仓的活跃账户记录总资产，包含持仓市值和各渠道现金余额。已归档或无持仓的账户会跳过。刷新状态不会触发记账。
     </p>
     <p v-if="status.loading" role="status">正在读取计划…</p>
     <p v-if="status.error" class="lp-error" role="alert">

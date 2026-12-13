@@ -318,7 +318,7 @@ it("an account without any prior total stays missing rather than becoming fake z
   await wrapper.get('[name="weekly_account"]').setValue("b");
   await flushPromises();
   expect(wrapper.find('[data-test="weekly-history"]').exists()).toBe(false);
-  expect(wrapper.text()).toContain("沿用最近明确资产并保留原始来源");
+  expect(wrapper.text()).toContain("已归档或无持仓的账户不新增记录");
   expect(wrapper.text()).toContain(
     "没有可沿用的历史总资产，本周未更新（不是失败或零资产）",
   );

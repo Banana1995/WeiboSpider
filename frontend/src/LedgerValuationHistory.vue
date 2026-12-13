@@ -93,7 +93,7 @@ watch(() => props.refreshKey, first);
   >
     <h2>历史估值记录</h2>
     <p class="ledger-notice">
-      按请求时间采样，非当日收盘；同日可多条；交易更正后历史不自动重算。读取历史不查询行情、不新增记录；收益分析会检查端点版本。周六任务默认关闭，来源可在独立调度面板核对；历史行情回填已取消。
+      估值按请求时间采样，同日可有多条。交易更正后历史不自动重算。读取历史不查询行情、不新增记录。周六任务状态可在「自动更新记录」中核对。
     </p>
     <form class="ledger-form" @submit.prevent="applyFilters">
       <label

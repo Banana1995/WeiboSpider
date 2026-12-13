@@ -38,6 +38,11 @@ func weeklyFixture(t *testing.T, stock bool) (*WeeklyWorker, *weeklyClock) {
 	clock := &weeklyClock{}
 	clock.set("2026-09-12T08:00:00+08:00")
 	s.now = clock.now
+	return weeklyTestWorker(t, s, clock), clock
+}
+
+func weeklyTestWorker(t *testing.T, s *Store, clock *weeklyClock) *WeeklyWorker {
+	t.Helper()
 	w, err := NewWeeklyWorker(s, valuationQuotes(func(ctx context.Context, is []Instrument) map[string]QuoteResult {
 		deadline, ok := ctx.Deadline()
 		require.True(t, ok)
@@ -56,7 +61,7 @@ func weeklyFixture(t *testing.T, stock bool) (*WeeklyWorker, *weeklyClock) {
 		return FXQuote{Base: r.Base, Quote: r.Quote, Mode: "latest", RequestedDate: "2026-09-12", Rate: 91_234_567, Date: "2026-09-11", Source: "Tencent/spot/HKDCNY", QuotedAt: "2026-09-11T16:00:00+08:00", FetchedAt: clock.now().Format(time.RFC3339Nano)}, nil
 	}), WeeklyConfig{Enabled: true, Time: DefaultWeeklyTime}, nil)
 	require.NoError(t, err)
-	return w, clock
+	return w
 }
 
 func weeklyJobFor(t *testing.T, w *WeeklyWorker, account string) WeeklyJob {
@@ -72,6 +77,15 @@ func cashAccount(t *testing.T, s *Store, id string, currency Currency, cash Mone
 	_, err := s.CreateReportedAccount(t.Context(), "create-"+id, ReportedAccountInput{ID: id, Name: "Synthetic " + id, Currency: currency, OpeningDate: "2026-01-01"})
 	require.NoError(t, err)
 	putSource(t, s, id, "source-"+id, "0", cash)
+}
+
+func weeklyStockAccount(t *testing.T, s *Store, id string) {
+	t.Helper()
+	_, err := s.CreateReportedAccount(t.Context(), "create-"+id, ReportedAccountInput{ID: id, Name: "Synthetic " + id, Currency: CNY, OpeningDate: "2026-01-01"})
+	require.NoError(t, err)
+	security := Instrument{ID: "stock-" + id, Market: "SH", Code: "600000", Name: "Synthetic", Currency: CNY}
+	require.NoError(t, s.AddInstrument(t.Context(), security))
+	putSource(t, s, id, "source-"+id, "0", 123, CurrentPosition{security.ID, 1_000_000})
 }
 
 func weeklyCount(t *testing.T, w *WeeklyWorker, want int) {
@@ -95,10 +109,9 @@ func TestWeeklyScheduleWindowDisabledAndCatchup(t *testing.T) {
 		{"2026-09-12T08:00:00+08:00", false, false, "2026-09-19T08:00:00+08:00"},
 	} {
 		t.Run(tc.stamp+strconv.FormatBool(tc.enabled), func(t *testing.T) {
-			w, clock := weeklyFixture(t, false)
+			w, clock := weeklyFixture(t, true)
 			clock.set(tc.stamp)
 			w.cfg.Enabled = tc.enabled
-			w.quotes = valuationQuotes(func(context.Context, []Instrument) map[string]QuoteResult { t.Fatal("cash must not fetch"); return nil })
 			require.Equal(t, tc.next, w.next(clock.now()).Format(time.RFC3339))
 			for range 3 {
 				require.NoError(t, w.Tick(t.Context()))
@@ -161,8 +174,12 @@ func TestWeeklyCompleteExactFrozenAndManualAppend(t *testing.T) {
 	require.Zero(t, flows)
 }
 
-func TestWeeklyCashZeroReportedCarryAndNoSource(t *testing.T) {
+func TestWeeklySkipUninvestedAndReadHistoricalCarry(t *testing.T) {
 	w, _ := weeklyFixture(t, false)
+	w.quotes = valuationQuotes(func(context.Context, []Instrument) map[string]QuoteResult {
+		t.Fatal("no securities to price")
+		return nil
+	})
 	cashAccount(t, w.store, "zero", USD, 0)
 	_, err := w.store.CreateReportedAccount(t.Context(), "reported", ReportedAccountInput{ID: "reported", Name: "Synthetic", Currency: CNY, OpeningDate: "2020-01-01"})
 	require.NoError(t, err)
@@ -172,6 +189,12 @@ func TestWeeklyCashZeroReportedCarryAndNoSource(t *testing.T) {
 	_, err = w.store.WriteAccountRecord(t.Context(), "asset", AccountRecordCommand{Action: CreateOperation, AccountID: "reported", ID: "manual-old", Entry: &AccountEntry{Kind: "asset", Date: "2026-09-01", TotalAssets: &amount}})
 	require.NoError(t, err)
 	require.NoError(t, w.Tick(t.Context()))
+	weeklyCount(t, w, 0)
+	historyCount(t, w.store, 0)
+	var count int
+	require.NoError(t, w.store.db.QueryRowContext(t.Context(), `SELECT count(*) FROM account_records`).Scan(&count))
+	require.Equal(t, 1, count)
+	seedLegacyWeekly(t, w, "reported", "account_record_carry")
 	j := weeklyJobFor(t, w, "reported")
 	require.Equal(t, "succeeded", j.Status)
 	require.Empty(t, j.ErrorCode)
@@ -203,63 +226,92 @@ func TestWeeklyCashZeroReportedCarryAndNoSource(t *testing.T) {
 	require.Contains(t, string(wired), `"carry":{"id":"`)
 	require.Contains(t, string(wired), `"total_assets":"900.00"`)
 
-	empty := weeklyJobFor(t, w, "empty")
-	require.Equal(t, "skipped", empty.Status)
-	require.Equal(t, "no_source", empty.ErrorCode)
-	require.Equal(t, "account_record_carry", empty.Source)
-	require.Nil(t, empty.HistoryID)
-	require.Equal(t, 1, empty.Attempts)
-	j = weeklyJobFor(t, w, "zero")
-	require.Equal(t, "succeeded", j.Status)
-	id, err := strconv.ParseInt(*j.HistoryID, 10, 64)
-	require.NoError(t, err)
-	h, err := w.store.ValuationHistory(t.Context(), "zero", id)
-	require.NoError(t, err)
-	require.Zero(t, *h.Valuation.TotalAssets)
-	var count int
+	require.NoError(t, w.Tick(t.Context()))
+	weeklyCount(t, w, 1)
 	require.NoError(t, w.store.db.QueryRowContext(t.Context(), `SELECT count(*) FROM account_records WHERE account_id='reported'`).Scan(&count))
 	require.Equal(t, 2, count)
 	require.NoError(t, w.store.db.QueryRowContext(t.Context(), `SELECT count(*) FROM audit_log WHERE account_id='reported' AND entity_type='weekly_carry'`).Scan(&count))
 	require.Equal(t, 1, count)
-	historyCount(t, w.store, 2)
+	historyCount(t, w.store, 0)
 }
 
-func TestWeeklyCarryCompletionIsAtomicAndRetries(t *testing.T) {
-	w, clock := weeklyFixture(t, false)
-	_, err := w.store.CreateReportedAccount(t.Context(), "reported", ReportedAccountInput{ID: "reported", Name: "Synthetic", Currency: CNY, OpeningDate: "2020-01-01"})
+func TestWeeklyStockJournalWithMulticurrencyChannelCash(t *testing.T) {
+	s, now := stockFixture(t)
+	seed := buyCommand("history", "0", "2026-09-04", 100, 5)
+	seed.Entry.Channel, seed.Entry.FX = "A", 0
+	seed.Security = &instrumentJSON{"i", "SZ", "200596", "Synthetic B", HKD}
+	stockWrite(t, s, "seed-key", seed)
+	stockWrite(t, s, "cash-key", StockCommand{Action: "cash", ExpectedVersion: "1", CashBalances: []CashBalanceInput{cashInput("A", HKD, 10000), cashInput("B", CNY, 5000), cashInput("A", CNY, 15000)}})
+	clock := &weeklyClock{}
+	clock.set("2026-09-12T08:00:00+08:00")
+	*now = clock.now()
+	w := weeklyTestWorker(t, s, clock)
+	for range 2 {
+		require.NoError(t, w.Tick(t.Context()))
+	}
+	j := weeklyJobFor(t, w, "a")
+	require.Equal(t, "succeeded", j.Status, j.ErrorCode)
+	h, err := s.ValuationHistory(t.Context(), "a", mustInt(t, *j.HistoryID))
 	require.NoError(t, err)
-	amount := Money(12345)
-	_, err = w.store.WriteAccountRecord(t.Context(), "asset", AccountRecordCommand{Action: CreateOperation, AccountID: "reported", ID: "manual-source", Entry: &AccountEntry{Kind: "asset", Date: "2026-09-01", TotalAssets: &amount}})
-	require.NoError(t, err)
-	_, err = w.store.db.ExecContext(t.Context(), `CREATE TRIGGER weekly_carry_fault BEFORE INSERT ON audit_log WHEN NEW.entity_type='weekly_carry' BEGIN SELECT RAISE(ABORT,'synthetic private exception'); END`)
-	require.NoError(t, err)
-	require.NoError(t, w.Tick(t.Context()))
-	j := weeklyJobFor(t, w, "reported")
-	require.Equal(t, "failed", j.Status)
-	require.Equal(t, "storage_error", j.ErrorCode)
-	require.Equal(t, 1, j.Attempts)
-	var count int
-	require.NoError(t, w.store.db.QueryRowContext(t.Context(), `SELECT count(*) FROM account_records WHERE account_id='reported'`).Scan(&count))
-	require.Equal(t, 1, count)
-	require.NoError(t, w.store.db.QueryRowContext(t.Context(), `SELECT count(*) FROM audit_log WHERE entity_type='weekly_carry'`).Scan(&count))
-	require.Zero(t, count)
-	_, err = w.store.db.ExecContext(t.Context(), `DROP TRIGGER weekly_carry_fault`)
-	require.NoError(t, err)
-	clock.set("2026-09-12T08:05:00+08:00")
-	require.NoError(t, w.Tick(t.Context()))
-	j = weeklyJobFor(t, w, "reported")
-	require.Equal(t, "succeeded", j.Status)
-	require.Equal(t, 2, j.Attempts)
-	require.NotNil(t, j.HistoryID)
-	require.NoError(t, w.store.db.QueryRowContext(t.Context(), `SELECT count(*) FROM account_records WHERE account_id='reported'`).Scan(&count))
-	require.Equal(t, 2, count)
+	// CNY 200 + HKD 100 × 0.91234567 + 100 shares × HKD 12.345678 × 0.91234567.
+	require.Equal(t, Money(29123), h.Valuation.Cash)
+	require.Equal(t, Money(112635), *h.Valuation.PositionsValue)
+	require.Equal(t, Money(141758), *h.Valuation.TotalAssets)
+	var rows int
+	require.NoError(t, s.db.QueryRowContext(t.Context(), `SELECT count(*) FROM account_records WHERE origin='weekly' AND kind='asset' AND flow_minor IS NULL AND business_date='2026-09-12' AND total_assets_minor=?`, *h.Valuation.TotalAssets).Scan(&rows))
+	require.Equal(t, 1, rows)
+}
+
+func TestWeeklyArchiveAndCloseDuringQuotes(t *testing.T) {
+	for _, mode := range []string{"already_archived", "archive_in_flight", "sell_all_in_flight"} {
+		t.Run(mode, func(t *testing.T) {
+			w, clock := weeklyFixture(t, true)
+			archive := func() {
+				_, err := w.store.SetAccountArchived(t.Context(), "archive-a", "a", true, "1")
+				require.NoError(t, err)
+			}
+			if mode == "already_archived" {
+				archive()
+			}
+			provider, calls := w.quotes, 0
+			w.quotes = valuationQuotes(func(ctx context.Context, is []Instrument) map[string]QuoteResult {
+				calls++
+				if mode == "archive_in_flight" {
+					archive()
+				} else if mode == "sell_all_in_flight" {
+					putSource(t, w.store, "a", "closed", "1", 50000)
+				}
+				return provider.Fetch(ctx, is)
+			})
+			require.NoError(t, w.Tick(t.Context()))
+			clock.set("2026-09-12T08:05:00+08:00")
+			require.NoError(t, w.Tick(t.Context()))
+			if mode == "already_archived" {
+				weeklyCount(t, w, 0)
+				require.Zero(t, calls)
+			} else {
+				require.Equal(t, 1, calls)
+				require.Equal(t, "basis_changed", weeklyJobFor(t, w, "a").ErrorCode)
+			}
+			var n int
+			require.NoError(t, w.store.db.QueryRowContext(t.Context(), `SELECT count(*) FROM account_records`).Scan(&n))
+			require.Zero(t, n)
+		})
+	}
 }
 
 func TestWeeklyIncompleteRetriesCapAndOtherAccounts(t *testing.T) {
 	w, clock := weeklyFixture(t, true)
 	var calls int
-	w.quotes = valuationQuotes(func(context.Context, []Instrument) map[string]QuoteResult { calls++; return nil })
-	cashAccount(t, w.store, "z", CNY, 100)
+	provider := w.quotes
+	w.quotes = valuationQuotes(func(ctx context.Context, is []Instrument) map[string]QuoteResult {
+		if is[0].ID == "i" {
+			calls++
+			return nil
+		}
+		return provider.Fetch(ctx, is)
+	})
+	weeklyStockAccount(t, w.store, "z")
 	require.NoError(t, w.Tick(t.Context()))
 	j := weeklyJobFor(t, w, "a")
 	require.Equal(t, "failed", j.Status)
@@ -338,7 +390,7 @@ func TestWeeklyBasisChangedDuringIOAndUnrelatedAllowed(t *testing.T) {
 			} else {
 				require.Equal(t, "succeeded", j.Status)
 			}
-			historyCount(t, w.store, 2)
+			historyCount(t, w.store, 1)
 		})
 	}
 }
@@ -473,7 +525,7 @@ func TestWeeklyCrossMidnightAndOldSlotsNeverBackfill(t *testing.T) {
 func TestWeeklyAtomicCompletionRollbackAndFence(t *testing.T) {
 	for _, table := range []string{"audit_log", "account_records", "weekly_jobs"} {
 		t.Run(table, func(t *testing.T) {
-			w, clock := weeklyFixture(t, false)
+			w, clock := weeklyFixture(t, true)
 			statement := `CREATE TRIGGER weekly_fault BEFORE INSERT ON ` + table + ` BEGIN SELECT RAISE(ABORT,'synthetic private exception'); END`
 			if table == "audit_log" {
 				statement = `CREATE TRIGGER weekly_fault BEFORE INSERT ON audit_log WHEN NEW.entity_type='valuation' BEGIN SELECT RAISE(ABORT,'synthetic private exception'); END`
@@ -501,7 +553,9 @@ func TestWeeklyAtomicCompletionRollbackAndFence(t *testing.T) {
 			require.Equal(t, 2, successful.Attempts)
 			v, is, err := w.store.valuationInputs(t.Context(), "a")
 			require.NoError(t, err)
-			require.NoError(t, valuePositions(t.Context(), &v, is, nil, nil, w.store.now))
+			ctx, cancel := context.WithTimeout(t.Context(), valuationTimeout)
+			defer cancel()
+			require.NoError(t, valuePositions(ctx, &v, is, w.quotes, w.fx, w.store.now))
 			require.ErrorIs(t, w.complete(t.Context(), j, v, is), errWeeklyFence)
 			require.NoError(t, w.fail(t.Context(), j, "timeout"))
 			require.Equal(t, successful, weeklyJobFor(t, w, "a"))
@@ -533,7 +587,7 @@ func TestWeeklyRestartRecoversRunningAndPreservesSuccess(t *testing.T) {
 	clock := &weeklyClock{}
 	clock.set("2026-09-12T08:00:00+08:00")
 	s := NewStore(db, clock.now)
-	cashAccount(t, s, "a", CNY, 123)
+	weeklyStockAccount(t, s, "a")
 	_, err = db.ExecContext(t.Context(), `INSERT INTO weekly_jobs(account_id,scheduled_business_date,source,status,attempts,created_at,started_at,lease_until) VALUES('a','2026-09-12','holdings_current','running',1,?,?,?)`, clock.now().Format(weeklyStamp), clock.now().Format(weeklyStamp), clock.now().Add(time.Minute).Format(weeklyStamp))
 	require.NoError(t, err)
 	require.NoError(t, db.Close())
@@ -541,8 +595,7 @@ func TestWeeklyRestartRecoversRunningAndPreservesSuccess(t *testing.T) {
 		db, err = Open(t.Context(), root)
 		require.NoError(t, err)
 		s = NewStore(db, clock.now)
-		w, err := NewWeeklyWorker(s, nil, nil, WeeklyConfig{Enabled: true, Time: DefaultWeeklyTime}, nil)
-		require.NoError(t, err)
+		w := weeklyTestWorker(t, s, clock)
 		require.NoError(t, w.Tick(t.Context()))
 		if n == 0 {
 			j := weeklyJobFor(t, w, "a")
@@ -561,8 +614,8 @@ func TestWeeklyRestartRecoversRunningAndPreservesSuccess(t *testing.T) {
 }
 
 func TestWeeklyFailedCleanupLeaseRecoveryDoesNotBlockOtherAccounts(t *testing.T) {
-	w, clock := weeklyFixture(t, false)
-	cashAccount(t, w.store, "b", CNY, 0)
+	w, clock := weeklyFixture(t, true)
+	weeklyStockAccount(t, w.store, "b")
 	_, err := w.store.db.ExecContext(t.Context(), `CREATE TRIGGER weekly_fault BEFORE UPDATE ON weekly_jobs WHEN OLD.account_id='a' AND OLD.status='running' BEGIN SELECT RAISE(ABORT,'synthetic private detail'); END`)
 	require.NoError(t, err)
 	require.Error(t, w.Tick(t.Context()))
@@ -587,7 +640,7 @@ func TestWeeklyFailedCleanupLeaseRecoveryDoesNotBlockOtherAccounts(t *testing.T)
 }
 
 func TestWeeklyCompletionLateClockRollsBackBeforeCommit(t *testing.T) {
-	w, clock := weeklyFixture(t, false)
+	w, clock := weeklyFixture(t, true)
 	_, err := w.store.db.ExecContext(t.Context(), `INSERT INTO weekly_jobs(account_id,scheduled_business_date,source,status,created_at) VALUES('a','2026-09-12','holdings_current','pending',?)`, clock.now().Format(weeklyStamp))
 	require.NoError(t, err)
 	j, err := w.claim(t.Context(), "2026-09-12")
@@ -595,7 +648,9 @@ func TestWeeklyCompletionLateClockRollsBackBeforeCommit(t *testing.T) {
 	require.NotNil(t, j)
 	v, is, err := w.store.valuationInputs(t.Context(), "a")
 	require.NoError(t, err)
-	require.NoError(t, valuePositions(t.Context(), &v, is, nil, nil, clock.now))
+	ctx, cancel := context.WithTimeout(t.Context(), valuationTimeout)
+	defer cancel()
+	require.NoError(t, valuePositions(ctx, &v, is, w.quotes, w.fx, clock.now))
 	before := weeklyJobFor(t, w, "a")
 	_, err = w.store.db.ExecContext(t.Context(), `CREATE TRIGGER weekly_ignore BEFORE UPDATE ON weekly_jobs WHEN NEW.status='succeeded' BEGIN SELECT RAISE(IGNORE); END`)
 	require.NoError(t, err)
@@ -638,16 +693,16 @@ func TestWeeklyPartialPositionsNeverSaveCashOnly(t *testing.T) {
 }
 
 func TestWeeklyBoundedEnrollmentAndLateAccounts(t *testing.T) {
-	w, _ := weeklyFixture(t, false)
+	w, _ := weeklyFixture(t, true)
 	for n := range weeklyBatch + 2 {
-		cashAccount(t, w.store, fmt.Sprintf("b%03d", n), CNY, 0)
+		weeklyStockAccount(t, w.store, fmt.Sprintf("b%03d", n))
 	}
 	require.NoError(t, w.Tick(t.Context()))
 	weeklyCount(t, w, weeklyBatch)
 	historyCount(t, w.store, weeklyBatch)
 	require.NoError(t, w.Tick(t.Context()))
 	weeklyCount(t, w, weeklyBatch+3)
-	cashAccount(t, w.store, "late", CNY, 0)
+	weeklyStockAccount(t, w.store, "late")
 	require.NoError(t, w.Tick(t.Context()))
 	require.Equal(t, "succeeded", weeklyJobFor(t, w, "late").Status)
 	historyCount(t, w.store, weeklyBatch+4)
@@ -656,7 +711,7 @@ func TestWeeklyBoundedEnrollmentAndLateAccounts(t *testing.T) {
 func TestWeeklyRunWaitsRatherThanSpinsAndDisabledDoesNotWrite(t *testing.T) {
 	for _, enabled := range []bool{false, true} {
 		t.Run(strconv.FormatBool(enabled), func(t *testing.T) {
-			w, _ := weeklyFixture(t, false)
+			w, _ := weeklyFixture(t, true)
 			w.cfg.Enabled = enabled
 			var reads atomic.Int64
 			now := w.store.now
@@ -677,7 +732,7 @@ func TestWeeklyRunWaitsRatherThanSpinsAndDisabledDoesNotWrite(t *testing.T) {
 }
 
 func TestWeeklyReadAPIsStrictIsolatedAndNeverTrigger(t *testing.T) {
-	w, _ := weeklyFixture(t, false)
+	w, _ := weeklyFixture(t, true)
 	mux := http.NewServeMux()
 	Handler{Store: w.store, Weekly: w}.Register(mux)
 	call := func(method, path string, status int) []byte {

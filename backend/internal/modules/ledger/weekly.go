@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"errors"
 	"log/slog"
-	"strconv"
 	"sync"
 	"time"
 	_ "time/tzdata"
@@ -20,12 +19,17 @@ const (
 )
 
 var (
-	weeklyBeijing, _  = time.LoadLocation("Asia/Shanghai") // Embedded tzdata.
-	errWeeklyBasis    = errors.New("weekly basis changed")
-	errWeeklyExpired  = errors.New("weekly slot expired")
-	errWeeklyFence    = errors.New("weekly attempt no longer owns claim")
-	errWeeklyNoSource = errors.New("weekly carry source unavailable")
+	weeklyBeijing, _ = time.LoadLocation("Asia/Shanghai") // Embedded tzdata.
+	errWeeklyBasis   = errors.New("weekly basis changed")
+	errWeeklyExpired = errors.New("weekly slot expired")
+	errWeeklyFence   = errors.New("weekly attempt no longer owns claim")
 )
+
+// A validated snapshot only contains positive quantities. A balance alone or an
+// imported account total is not a holding. Reuse this test at each write boundary.
+const weeklyEligibleAccounts = `SELECT c.account_id FROM current_holdings c
+	WHERE json_array_length(c.payload,'$.positions') > 0
+	AND NOT EXISTS (SELECT 1 FROM account_archives a WHERE a.account_id=c.account_id)`
 
 type WeeklyConfig struct {
 	Enabled bool
@@ -143,9 +147,9 @@ func (w *WeeklyWorker) Tick(ctx context.Context) error {
 			return err
 		}
 		_, err = tx.ExecContext(ctx, `INSERT INTO weekly_jobs(account_id,scheduled_business_date,source,status,created_at)
-			SELECT a.id,?,CASE WHEN EXISTS(SELECT 1 FROM current_holdings c WHERE c.account_id=a.id) THEN 'holdings_current' ELSE 'account_record_carry' END,'pending',?
-			FROM accounts a WHERE NOT EXISTS(SELECT 1 FROM weekly_jobs j WHERE j.account_id=a.id AND j.scheduled_business_date=?)
-			ORDER BY a.id LIMIT ?`, date, stamp, date, weeklyBatch)
+			SELECT e.account_id,?,'holdings_current','pending',? FROM (`+weeklyEligibleAccounts+`) e
+			WHERE NOT EXISTS(SELECT 1 FROM weekly_jobs j WHERE j.account_id=e.account_id AND j.scheduled_business_date=?)
+			ORDER BY e.account_id LIMIT ?`, date, stamp, date, weeklyBatch)
 		return err
 	})
 	if err != nil {
@@ -183,22 +187,19 @@ func (w *WeeklyWorker) claim(ctx context.Context, date string) (*WeeklyJob, erro
 			return nil
 		}
 		stamp := now.UTC().Format(weeklyStamp)
-		j, err := scanWeeklyJob(tx.QueryRowContext(ctx, weeklySelect+` WHERE scheduled_business_date=? AND (status='pending' OR (status='failed' AND next_attempt_at<=?)) AND attempts<3 ORDER BY id LIMIT 1`, date, stamp))
+		// Do not claim a queued job after a sale or archive. It can become
+		// eligible again during the same Saturday, or expire normally.
+		j, err := scanWeeklyJob(tx.QueryRowContext(ctx, weeklySelect+` WHERE scheduled_business_date=?
+			AND (status='pending' OR (status='failed' AND next_attempt_at<=?)) AND attempts<3
+			AND account_id IN (`+weeklyEligibleAccounts+`) ORDER BY id LIMIT 1`, date, stamp))
 		if errors.Is(err, ErrNotFound) {
 			return nil
 		}
 		if err != nil {
 			return err
 		}
-		// A not-yet-claimed carry may acquire a current source in this window.
-		// Source assignment and claim share the transaction and trigger audit.
-		var configured bool
-		if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM current_holdings WHERE account_id=?)`, j.AccountID).Scan(&configured); err != nil {
-			return err
-		}
-		if configured {
-			j.Source = "holdings_current"
-		}
+		// A pending pre-upgrade carry can only run as a fresh valuation.
+		j.Source = "holdings_current"
 		result, err := tx.ExecContext(ctx, `UPDATE weekly_jobs SET source=?,status='running',attempts=attempts+1,started_at=?,finished_at=NULL,next_attempt_at=NULL,error_code='',lease_until=? WHERE id=?`, j.Source,
 			stamp, now.Add(valuationTimeout+time.Minute).UTC().Format(weeklyStamp), j.ID)
 		if err != nil {
@@ -219,40 +220,21 @@ func (w *WeeklyWorker) claim(ctx context.Context, date string) (*WeeklyJob, erro
 func (w *WeeklyWorker) execute(ctx context.Context, job WeeklyJob) error {
 	budget, cancel := context.WithTimeout(ctx, valuationTimeout)
 	defer cancel()
-	if job.Source == "account_record_carry" {
-		err := w.completeCarry(budget, job)
-		code := "storage_error"
-		switch {
-		case err == nil, errors.Is(err, errWeeklyFence):
-			return nil
-		case errors.Is(err, errWeeklyNoSource):
-			code = "no_source"
-		case errors.Is(err, errWeeklyBasis):
-			code = "basis_changed"
-		case errors.Is(err, errWeeklyExpired):
-			code = "expired"
-		case errors.Is(err, ErrCorrupt):
-			code = "invalid_valuation"
-		case errors.Is(err, context.Canceled):
-			code = "canceled"
-		case errors.Is(err, context.DeadlineExceeded):
-			code = "timeout"
-		}
-		cleanup, stop := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
-		defer stop()
-		return w.fail(cleanup, job, code)
-	}
 	if job.Source != "holdings_current" {
 		cleanup, stop := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
 		defer stop()
 		return w.fail(cleanup, job, "invalid_valuation")
 	}
 	v, instruments, err := w.store.valuationInputs(budget, job.AccountID)
-	if err == nil {
+	if err == nil && len(instruments) == 0 {
+		err = errWeeklyBasis
+	} else if err == nil {
 		err = valuePositions(budget, &v, instruments, w.quotes, w.fx, w.store.now)
 	}
 	code := ""
-	if err != nil {
+	if errors.Is(err, errWeeklyBasis) {
+		code = "basis_changed"
+	} else if err != nil {
 		code = "invalid_valuation"
 	} else if !v.Complete {
 		code = "incomplete_valuation"
@@ -294,89 +276,6 @@ func (w *WeeklyWorker) execute(ctx context.Context, job WeeklyJob) error {
 	return w.fail(cleanup, job, code)
 }
 
-func (w *WeeklyWorker) completeCarry(ctx context.Context, job WeeklyJob) error {
-	return w.store.db.WithTx(ctx, func(tx *sql.Tx) error {
-		var owns int
-		if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM weekly_jobs WHERE id=? AND account_id=? AND source='account_record_carry' AND status='running' AND attempts=?`, job.ID, job.AccountID, job.Attempts).Scan(&owns); err != nil {
-			return err
-		}
-		if owns != 1 {
-			return errWeeklyFence
-		}
-		info, err := readAccountInfo(ctx, tx, job.AccountID)
-		if err != nil {
-			return ErrCorrupt
-		}
-		var configured bool
-		if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM current_holdings WHERE account_id=?)`, job.AccountID).Scan(&configured); err != nil {
-			return err
-		}
-		if configured {
-			return errWeeklyBasis
-		}
-		source, err := scanAccountRecord(tx.QueryRowContext(ctx, accountRecordSelect+` WHERE account_id=? AND total_assets_minor IS NOT NULL AND voided=0 AND business_date<=?
-			AND (origin!='weekly_carry' OR manual_assertion=1)
-			ORDER BY business_date DESC,CAST(stable_sequence AS INTEGER) DESC LIMIT 1`, job.AccountID, job.ScheduledBusinessDate))
-		if errors.Is(err, ErrNotFound) {
-			return errWeeklyNoSource
-		}
-		if err != nil || source.TotalAssets == nil {
-			return ErrCorrupt
-		}
-		now := w.store.now()
-		date, eligible := w.window(now)
-		if date != job.ScheduledBusinessDate || !eligible {
-			return errWeeklyExpired
-		}
-		businessDate, savedAt, err := w.store.cutoff()
-		if err != nil || businessDate != job.ScheduledBusinessDate {
-			return errWeeklyExpired
-		}
-		var id int64
-		if err := tx.QueryRowContext(ctx, nextAccountSequence).Scan(&id); err != nil {
-			return err
-		}
-		reference := AccountRecordSource{ID: source.ID, AccountID: source.AccountID, Sequence: source.Sequence, Version: source.Version, Date: source.Date, Origin: source.Origin, TotalAssets: *source.TotalAssets, ManualAssertion: source.ManualAssertion}
-		recordID := "weekly-carry-" + job.ID
-		native, err := recordCurrency(ctx, tx, source, info.Currency)
-		if err != nil {
-			return err
-		}
-		snapshot := weeklyCarrySnapshot{SchemaVersion: 1, AccountName: info.Name, RecordID: recordID, AccountID: job.AccountID, Currency: native, AsOf: job.ScheduledBusinessDate, TotalAssets: *source.TotalAssets, SourceRecord: reference}
-		if err := snapshot.validate(); err != nil {
-			return err
-		}
-		auditID, err := appendAudit(ctx, tx, "weekly-"+job.ID, "carry_forward", "weekly_carry", strconv.FormatInt(id, 10), job.AccountID, 1, savedAt, "system", nil, snapshot,
-			map[string]string{"source_record_id": source.ID, "source_record_version": source.Version, "source_record_date": source.Date})
-		if err != nil {
-			return err
-		}
-		next := AccountRecord{ID: recordID, AccountID: job.AccountID, Currency: native, AccountEntry: AccountEntry{Kind: "asset", Date: job.ScheduledBusinessDate, TotalAssets: copyMoney(source.TotalAssets), Note: "Carried forward from " + source.Date + " record " + source.ID + " v" + source.Version}, Sequence: strconv.FormatInt(id, 10), Origin: "weekly_carry", QuoteAuditID: strconv.FormatInt(auditID, 10), CarriedFrom: &reference, Version: "1", CreatedAt: savedAt, UpdatedAt: savedAt}
-		if _, err := putAccountRecord(ctx, tx, &next, nil, "weekly-"+job.ID, "weekly carry-forward", "system"); err != nil {
-			return err
-		}
-		now = w.store.now()
-		date, eligible = w.window(now)
-		if date != job.ScheduledBusinessDate || !eligible {
-			return errWeeklyExpired
-		}
-		result, err := tx.ExecContext(ctx, `UPDATE weekly_jobs SET status='succeeded',history_id=?,finished_at=?,lease_until=NULL,error_code='' WHERE id=? AND status='running' AND attempts=?`, id, now.UTC().Format(weeklyStamp), job.ID, job.Attempts)
-		if err != nil {
-			return err
-		}
-		if n, err := result.RowsAffected(); err != nil {
-			return err
-		} else if n != 1 {
-			return errWeeklyFence
-		}
-		date, eligible = w.window(w.store.now())
-		if date != job.ScheduledBusinessDate || !eligible {
-			return errWeeklyExpired
-		}
-		return nil
-	})
-}
-
 func (w *WeeklyWorker) complete(ctx context.Context, job WeeklyJob, v Valuation, instruments []Instrument) error {
 	return w.store.db.WithTx(ctx, func(tx *sql.Tx) error {
 		var owns int
@@ -388,6 +287,14 @@ func (w *WeeklyWorker) complete(ctx context.Context, job WeeklyJob, v Valuation,
 		}
 		if v.AccountID != job.AccountID || v.AsOf != job.ScheduledBusinessDate || v.changeRevision == nil {
 			return ErrCorrupt
+		}
+		// Archiving during the quote request does not change the holdings version.
+		var active bool
+		if err := tx.QueryRowContext(ctx, `SELECT ? IN (`+weeklyEligibleAccounts+`)`, job.AccountID).Scan(&active); err != nil {
+			return err
+		}
+		if !active || len(v.Items) == 0 {
+			return errWeeklyBasis
 		}
 		// recordValuation checks the captured current-input version atomically.
 		// Historical account-record changes are not valuation input changes.
@@ -465,9 +372,6 @@ func (w *WeeklyWorker) fail(ctx context.Context, job WeeklyJob, code string) err
 		date, eligible := w.window(now)
 		status := "failed"
 		next := weeklyRetry(now, job.Attempts)
-		if code == "no_source" {
-			status, next = "skipped", nil
-		}
 		if date != job.ScheduledBusinessDate || !eligible || code == "expired" {
 			status, code, next = "skipped", "expired", nil
 		}

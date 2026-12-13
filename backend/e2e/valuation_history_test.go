@@ -3,7 +3,9 @@
 package e2e
 
 import (
+	"context"
 	"encoding/json"
+	"fmt"
 	"testing"
 	"time"
 
@@ -11,9 +13,18 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// The server's valuation endpoint is read-only. Prepare persisted observations
-// with the real worker and an injected Store clock while no process owns the DB.
-// These fixtures hold cash only, so neither quotes nor FX can access the network.
+type weeklyPrice struct{ now time.Time }
+
+func (q weeklyPrice) Fetch(_ context.Context, _ []ledger.Instrument) map[string]ledger.QuoteResult {
+	closeTime := q.now.Add(-17 * time.Hour)
+	return map[string]ledger.QuoteResult{"fixture": {Quote: &ledger.Quote{
+		Symbol: "sh600000", Currency: ledger.CNY, Price: 10_000_000, Source: "Tencent",
+		Date: closeTime.Format(time.DateOnly), QuotedAt: closeTime.Format(time.RFC3339), FetchedAt: q.now.Format(time.RFC3339Nano),
+	}}}
+}
+
+// Only hold the synthetic share while the offline worker owns the DB. Restoring
+// the cash-only snapshot keeps the live server's /valuation requests offline.
 func seedWeeklyValuation(t *testing.T, directory, accountID, date string) string {
 	t.Helper()
 	now, err := time.Parse(time.RFC3339, date+"T08:00:00+08:00")
@@ -26,9 +37,17 @@ func seedWeeklyValuation(t *testing.T, directory, accountID, date string) string
 	require.NoError(t, err)
 	require.NotNil(t, current.Snapshot)
 	require.Empty(t, current.Snapshot.Positions, "fixture must not need external market data")
-	worker, err := ledger.NewWeeklyWorker(store, nil, nil, ledger.WeeklyConfig{Enabled: true, Time: "08:00"}, nil)
+	if current.Snapshot.Version == "1" {
+		require.NoError(t, store.AddInstrument(t.Context(), ledger.Instrument{ID: "fixture", Market: "SH", Code: "600000", Name: "Synthetic", Currency: ledger.CNY}))
+	}
+	before := current.Snapshot
+	held, err := store.PutCurrentHoldings(t.Context(), accountID, "held-"+before.Version, ledger.CurrentHoldingsInput{ExpectedVersion: before.Version, Cash: &before.Cash, Positions: []ledger.CurrentPosition{{InstrumentID: "fixture", Quantity: 1_000_000}}})
+	require.NoError(t, err)
+	worker, err := ledger.NewWeeklyWorker(store, weeklyPrice{now}, nil, ledger.WeeklyConfig{Enabled: true, Time: "08:00"}, nil)
 	require.NoError(t, err)
 	require.NoError(t, worker.Tick(t.Context()))
+	_, err = store.PutCurrentHoldings(t.Context(), accountID, "restore-"+before.Version, ledger.CurrentHoldingsInput{ExpectedVersion: held.Snapshot.Version, Cash: &before.Cash, Positions: before.Positions})
+	require.NoError(t, err)
 	jobs, err := store.ListWeeklyJobs(t.Context(), accountID, "", 0, 30)
 	require.NoError(t, err)
 	require.NotEmpty(t, jobs.Items)
@@ -80,7 +99,7 @@ func TestProcessValuationHistorySurvivesRestart(t *testing.T) {
 	require.NoError(t, json.Unmarshal(detail, &first))
 	require.Equal(t, firstID, first.ID)
 	require.NotNil(t, first.Valuation.TotalAssets)
-	require.Equal(t, cash, *first.Valuation.TotalAssets)
+	require.Equal(t, cash+1000, *first.Valuation.TotalAssets)
 	page := call("GET", "/accounts/cash/valuations", "", 200)
 	var historyPage struct {
 		Items []ledger.ValuationSummary `json:"items"`
@@ -104,10 +123,13 @@ func TestProcessValuationHistorySurvivesRestart(t *testing.T) {
 	var second ledger.ValuationHistory
 	require.NoError(t, json.Unmarshal(call("GET", "/accounts/cash/valuations/2", "", 200), &second))
 	require.Equal(t, "2", second.ID)
-	require.Equal(t, first.Valuation.LedgerRevision, second.Valuation.LedgerRevision)
+	require.NotEqual(t, first.Valuation.LedgerRevision, second.Valuation.LedgerRevision)
+	require.Equal(t, first.Valuation.TotalAssets, second.Valuation.TotalAssets)
 	require.NoError(t, json.Unmarshal(call("GET", "/accounts/cash/valuations", "", 200), &historyPage))
 	require.Len(t, historyPage.Items, 2)
-	call("PUT", "/accounts/cash/current-holdings", `{"expected_version":"1","cash":"2000.00","positions":[]}`, 200)
+	var latest ledger.CurrentHoldings
+	require.NoError(t, json.Unmarshal(call("GET", "/accounts/cash/current-holdings", "", 200), &latest))
+	call("PUT", "/accounts/cash/current-holdings", fmt.Sprintf(`{"expected_version":%q,"cash":"2000.00","positions":[]}`, latest.Snapshot.Version), 200)
 	require.NoError(t, json.Unmarshal(call("GET", "/accounts/cash/valuation", "", 200), &current))
 	require.NotNil(t, current.TotalAssets)
 	require.Equal(t, ledger.Money(200000), *current.TotalAssets)

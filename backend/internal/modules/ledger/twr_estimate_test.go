@@ -148,7 +148,7 @@ func TestTWREstimateCustomOpeningWeeklyHistory(t *testing.T) {
 	}
 	for _, date := range []string{"2024-10-05", "2024-12-07", "2024-12-14", "2025-01-04", "2025-02-08"} {
 		clock.set(date + "T08:00:00+08:00")
-		require.NoError(t, w.Tick(t.Context()))
+		seedLegacyWeekly(t, w, "reported", "account_record_carry")
 	}
 	clock.set("2025-05-03T08:00:00+08:00")
 	f := &httpFixture{store: w.store}

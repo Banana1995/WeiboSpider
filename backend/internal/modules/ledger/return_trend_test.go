@@ -206,7 +206,7 @@ func TestReturnTrendWeeklyCarryAndManualAssertionSelection(t *testing.T) {
 		_, err = w.store.WriteAccountRecord(t.Context(), fmt.Sprintf("asset-%d", i), AccountRecordCommand{Action: CreateOperation, AccountID: "reported", ID: fmt.Sprintf("manual-%d", i), Entry: &AccountEntry{Kind: "asset", Date: date, TotalAssets: &amount}})
 		require.NoError(t, err)
 	}
-	require.NoError(t, w.Tick(t.Context()))
+	seedLegacyWeekly(t, w, "reported", "account_record_carry")
 	b, err := w.store.AnalysisBasis(t.Context(), "reported", "", "", 0)
 	require.NoError(t, err)
 	require.Len(t, b.Points, 3)

@@ -71,7 +71,7 @@ func TestAccountDeleteHTTP(t *testing.T) {
 }
 
 func TestAccountDeleteCleanupAndReplays(t *testing.T) {
-	w, _ := weeklyFixture(t, false)
+	w, _ := weeklyFixture(t, true)
 	s := w.store
 	data := syntheticImport(t)
 	p := parseSynthetic(t, data)
@@ -112,7 +112,6 @@ func TestAccountDeleteCleanupAndReplays(t *testing.T) {
 	require.Error(t, err)
 	require.NoError(t, w.Tick(t.Context()))
 	weeklyCount(t, w, 0)
-	require.ErrorIs(t, w.completeCarry(t.Context(), job), errWeeklyFence)
 	require.ErrorIs(t, w.complete(t.Context(), job, Valuation{}, nil), errWeeklyFence)
 	require.NoError(t, w.fail(t.Context(), job, "timeout"))
 }
@@ -197,7 +196,7 @@ func TestAccountDeleteMigrationPopulatedAndReopen(t *testing.T) {
 	require.NoError(t, err)
 	worker, err := NewWeeklyWorker(f.store, nil, nil, WeeklyConfig{Enabled: true, Time: DefaultWeeklyTime}, nil)
 	require.NoError(t, err)
-	require.NoError(t, worker.Tick(t.Context()))
+	seedLegacyWeekly(t, worker, "a", "holdings_current")
 	require.Equal(t, "succeeded", weeklyJobFor(t, worker, "a").Status)
 	before := f.snapshot(t)
 	files, err := fs.Sub(migrations, "migrations")
@@ -260,6 +259,8 @@ func TestAccountDeleteImportedCreationAndCarry(t *testing.T) {
 	w, err := NewWeeklyWorker(s, nil, nil, WeeklyConfig{Enabled: true, Time: DefaultWeeklyTime}, nil)
 	require.NoError(t, err)
 	require.NoError(t, w.Tick(t.Context()))
+	weeklyCount(t, w, 0)
+	seedLegacyWeekly(t, w, "imported", "account_record_carry")
 	job := weeklyJobFor(t, w, "imported")
 	require.Equal(t, "succeeded", job.Status)
 	require.Equal(t, "account_record_carry", job.Source)
@@ -269,7 +270,6 @@ func TestAccountDeleteImportedCreationAndCarry(t *testing.T) {
 	require.ErrorIs(t, err, ErrNotFound)
 	_, err = s.ConfirmAccountImport(t.Context(), "imported", "fresh", p.Digest, true, data)
 	require.ErrorIs(t, err, ErrConflict)
-	require.ErrorIs(t, w.completeCarry(t.Context(), job), errWeeklyFence)
 	require.NoError(t, w.Tick(t.Context()))
 	weeklyCount(t, w, 0)
 	var count int

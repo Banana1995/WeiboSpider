@@ -165,7 +165,7 @@ func TestUnifiedAccountIsolationAndConcurrentInitialization(t *testing.T) {
 }
 
 func TestUnifiedWeeklyFailureSuccessAndVoidedRetryAudit(t *testing.T) {
-	w, clock := weeklyFixture(t, false)
+	w, clock := weeklyFixture(t, true)
 	_, err := w.store.db.ExecContext(t.Context(), `CREATE TRIGGER synthetic_quote_failure BEFORE INSERT ON audit_log WHEN NEW.entity_type='valuation' BEGIN SELECT RAISE(ABORT,'synthetic'); END`)
 	require.NoError(t, err)
 	require.NoError(t, w.Tick(t.Context()))

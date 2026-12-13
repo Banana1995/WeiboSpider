@@ -206,24 +206,31 @@ func TestCurrentHoldingsQuoteIOFenceAndFixedValuation(t *testing.T) {
 }
 
 func TestWeeklyManualSourceEnrollmentPendingRefreshAndFence(t *testing.T) {
-	w, clock := weeklyFixture(t, false)
+	w, clock := weeklyFixture(t, true)
 	s := w.store
-	for _, id := range []string{"manual", "carry", "pending", "incomplete"} {
+	for _, id := range []string{"carry", "incomplete"} {
 		manualSourceAccount(t, s, id)
 	}
 	require.NoError(t, s.AddInstrument(t.Context(), Instrument{ID: "unsupported", Market: "TEST", Code: "X", Name: "Synthetic", Currency: CNY}))
-	putSource(t, s, "manual", "manual", "0", 123)
+	weeklyStockAccount(t, s, "manual")
+	manualSourceAccount(t, s, "pending")
 	putSource(t, s, "incomplete", "incomplete", "0", 200, CurrentPosition{"unsupported", 1000000})
 	_, err := s.db.ExecContext(t.Context(), `INSERT INTO weekly_jobs(account_id,scheduled_business_date,source,status,created_at) VALUES('pending','2026-09-12','account_record_carry','pending',?)`, clock.now().UTC().Format(weeklyStamp))
 	require.NoError(t, err)
 	putSource(t, s, "pending", "pending", "0", 0)
+	require.NoError(t, w.Tick(t.Context()))
+	require.Equal(t, "pending", weeklyJobFor(t, w, "pending").Status)
+	require.NoError(t, s.AddInstrument(t.Context(), Instrument{ID: "late-stock", Market: "SH", Code: "600001", Name: "Synthetic", Currency: CNY}))
+	putSource(t, s, "pending", "funded", "1", 0, CurrentPosition{"late-stock", 1000000})
 	require.NoError(t, w.Tick(t.Context()))
 	for _, id := range []string{"manual", "pending", "a"} {
 		job := weeklyJobFor(t, w, id)
 		require.Equal(t, "holdings_current", job.Source)
 		require.Equal(t, "succeeded", job.Status)
 	}
-	require.Equal(t, "account_record_carry", weeklyJobFor(t, w, "carry").Source)
+	jobs, err := s.ListWeeklyJobs(t.Context(), "carry", "", 0, 30)
+	require.NoError(t, err)
+	require.Empty(t, jobs.Items)
 	require.Equal(t, "incomplete_valuation", weeklyJobFor(t, w, "incomplete").ErrorCode)
 	require.Nil(t, weeklyJobFor(t, w, "incomplete").HistoryID)
 	done := weeklyJobFor(t, w, "manual")

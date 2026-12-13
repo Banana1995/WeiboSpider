@@ -103,6 +103,56 @@ afterEach(() => {
   document.body.innerHTML = "";
 });
 
+it("shows historical channel shares under a single automatic dividend", async () => {
+  const item = domestic();
+  const data = book([item]);
+  data.entries = [
+    {
+      id: "payment",
+      created_at: "2025-03-06T08:00:00Z",
+      updated_at: "2025-03-06T08:00:00Z",
+      instrument_id: item.instrument.id,
+      version: "1",
+      sequence: "3",
+      date: "2025-03-06",
+      kind: "dividend",
+      amount: "1.00",
+      quantity: "4.000000",
+      fee: "0.00",
+      price: "0.250000",
+      fx: "1.00000000",
+      voided: false,
+      note: "",
+      event: {
+        id: "event",
+        source: "Tencent",
+        content: "",
+        market: "SH",
+        code: item.instrument.code,
+        currency: "CNY",
+        per_share: "0.250000",
+        record_date: "2025-03-05",
+        ex_date: "2025-03-06",
+        pay_date: "2025-03-06",
+      },
+    },
+  ];
+  data.dividend_channels = {
+    payment: [
+      { channel: "甲券商", quantity: "1.000000", amount: "0.25" },
+      { channel: "乙券商", quantity: "3.000000", amount: "0.75" },
+    ],
+  };
+  await start(data);
+  await wrapper.get(".stock-row").trigger("click");
+  expect(wrapper.findAll(".stock-trade-row")).toHaveLength(1);
+  const detail = wrapper.get(".dividend-channels");
+  expect(detail.text()).toContain("2025-03-05");
+  expect(
+    detail.findAll("li").map((row) => row.text().replace(/\s/g, "")),
+  ).toEqual(["甲券商1股0.25CNY", "乙券商3股0.75CNY"]);
+});
+
 it("opens a cash-only broker and keeps native balances visible even without a conversion", async () => {
   await start({
     ...book([]),

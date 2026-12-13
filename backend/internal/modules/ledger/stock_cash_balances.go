@@ -223,7 +223,7 @@ func (st stockState) projectCash(today string) (Money, []CashBalance, error) {
 		if e.Kind == "buy" || e.Kind == "tax" {
 			amount = -amount
 		}
-		parts := []cashPart{{e.Channel, amount}}
+		parts := []cashPart{{Channel: e.Channel, Amount: amount}}
 		if e.Event != nil && e.Channel == "" && !e.Override {
 			var err error
 			parts, err = st.dividendCashParts(e, amount, today)
@@ -232,12 +232,12 @@ func (st stockState) projectCash(today string) (Money, []CashBalance, error) {
 			}
 		}
 		for _, part := range parts {
-			idx, ok := indices[cashKey{part.channel, currency}]
+			idx, ok := indices[cashKey{part.Channel, currency}]
 			if !ok {
 				return 0, nil, &stockRuleError{errCashChannel, e.ID, e.InstrumentID, date}
 			}
 			if !points[idx].covers(date, e.Sequence, e.Event != nil) {
-				moves = append(moves, movement{date, e.Sequence, idx, part.amount, e.ID, e.InstrumentID})
+				moves = append(moves, movement{date, e.Sequence, idx, part.Amount, e.ID, e.InstrumentID})
 			}
 		}
 	}
@@ -258,8 +258,9 @@ func (st stockState) projectCash(today string) (Money, []CashBalance, error) {
 }
 
 type cashPart struct {
-	channel string
-	amount  Money
+	Channel  string   `json:"channel"`
+	Quantity Quantity `json:"quantity"`
+	Amount   Money    `json:"amount"`
 }
 
 func (st stockState) cashCovered(e StockEntry) bool {
@@ -313,7 +314,7 @@ func (st stockState) dividendCashParts(e StockEntry, amount Money, today string)
 		if err != nil {
 			return nil, err
 		}
-		out = append(out, cashPart{c.Channel, a})
+		out = append(out, cashPart{Channel: c.Channel, Quantity: c.Quantity, Amount: a})
 		left -= a
 		qty -= c.Quantity
 	}
@@ -321,4 +322,24 @@ func (st stockState) dividendCashParts(e StockEntry, amount Money, today string)
 		return nil, errCashChannel
 	}
 	return out, nil
+}
+
+// Use the same entitlement and rounding as cash settlement, but split the
+// displayed security-currency amount. No cash anchor is needed for this view.
+func (st stockState) dividendChannels(today string) map[string][]cashPart {
+	var byEntry map[string][]cashPart
+	for _, e := range st.entries {
+		if e.Voided || e.Event == nil || e.Override || e.Channel != "" {
+			continue
+		}
+		parts, err := st.dividendCashParts(e, e.Amount, today)
+		if err != nil || len(parts) == 0 || len(parts) == 1 && parts[0].Channel == "" {
+			continue // Don't guess a split when historical shares cannot be verified.
+		}
+		if byEntry == nil {
+			byEntry = make(map[string][]cashPart)
+		}
+		byEntry[e.ID] = parts
+	}
+	return byEntry
 }

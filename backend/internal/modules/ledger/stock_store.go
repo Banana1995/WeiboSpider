@@ -1024,6 +1024,7 @@ type StockBook struct {
 	Complete           bool                  `json:"complete"`
 	Items              []StockItem           `json:"items"`
 	Entries            []StockEntry          `json:"entries"`
+	DividendChannels   map[string][]cashPart `json:"dividend_channels,omitempty"`
 	Closed             []ClosedItem          `json:"closed"`
 	ChannelSummaries   []StockChannelSummary `json:"channel_summaries,omitempty"`
 	SyncCheckedAt      string                `json:"sync_checked_at"`
@@ -1126,6 +1127,7 @@ func (s *Store) stockBookBase(ctx context.Context, id, today string) (cachedStoc
 			return base, err
 		}
 		base.positions = positions
+		base.dividendChannels = base.state.dividendChannels(today)
 		for _, e := range base.state.entries {
 			if e.Voided || e.Kind != "closed" || e.Closed == nil {
 				continue
@@ -1192,6 +1194,7 @@ func (h Handler) pricedStockBook(ctx context.Context, id string, refresh bool) (
 	out.Version = st.version()
 	out.AsOf = today
 	out.Entries = st.entries
+	out.DividendChannels = base.dividendChannels
 	out.Closed = base.closed
 	if st.current.Snapshot != nil {
 		out.Cash = st.current.Snapshot.Cash

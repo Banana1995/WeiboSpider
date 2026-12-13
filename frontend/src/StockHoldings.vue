@@ -14,6 +14,7 @@ import StockSyncStatus from "./StockSyncStatus.vue";
 import StockFxReference from "./StockFxReference.vue";
 import StockClosedDetail from "./StockClosedDetail.vue";
 import StockChannelSummaryList from "./StockChannelSummaryList.vue";
+import StockDividendChannels from "./StockDividendChannels.vue";
 import {
   errorText,
   LedgerError,
@@ -1349,6 +1350,11 @@ defineExpose({ load, openAction, refreshPrices });
                   </strong>
                   <span>{{ detail.instrument.currency }}</span>
                 </div>
+                <StockDividendChannels
+                  v-if="e.event && !e.voided && !e.override"
+                  :event="e.event"
+                  :parts="read.data?.dividend_channels?.[e.id]"
+                />
               </div>
               <button
                 v-if="entries.length > limit"
@@ -1633,6 +1639,11 @@ defineExpose({ load, openAction, refreshPrices });
                   </button>
                 </div>
               </div>
+              <StockDividendChannels
+                v-if="e.event && !e.voided && !e.override"
+                :event="e.event"
+                :parts="read.data?.dividend_channels?.[e.id]"
+              />
             </article>
             <button
               v-if="entries.length > limit"

@@ -103,6 +103,11 @@ export interface StockItem {
   metrics: StockMetrics;
   channels: { channel: string; quantity: string }[];
 }
+export interface DividendChannel {
+  channel: string;
+  quantity: string;
+  amount: string;
+}
 export interface StockBook {
   settlement_currency?: Currency;
   channel_summaries?: StockChannelSummary[];
@@ -120,6 +125,7 @@ export interface StockBook {
   complete: boolean;
   items: StockItem[];
   entries: StockEntry[];
+  dividend_channels?: Record<string, DividendChannel[]>;
   closed: ClosedItem[];
   sync_checked_at: string;
   sync_message: string;
@@ -349,6 +355,27 @@ export function validateStockBook(
     )
       throw new LedgerError("invalid_response");
     entryIDs.add(e.id);
+  }
+  if (b.dividend_channels !== undefined) {
+    const channels = b.dividend_channels;
+    if (!channels || typeof channels !== "object" || Array.isArray(channels))
+      throw new LedgerError("invalid_response");
+    for (const [id, parts] of Object.entries(channels)) {
+      if (
+        !entryIDs.has(id) ||
+        !Array.isArray(parts) ||
+        !parts.length ||
+        parts.some(
+          (p) =>
+            !p ||
+            typeof p.channel !== "string" ||
+            (p.channel !== "" && !validChannelName(p.channel)) ||
+            !number(p.quantity, 6) ||
+            !number(p.amount, 2),
+        )
+      )
+        throw new LedgerError("invalid_response");
+    }
   }
   if (b.closed !== undefined && !Array.isArray(b.closed))
     throw new LedgerError("invalid_response");

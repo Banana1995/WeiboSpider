@@ -2934,6 +2934,11 @@
 .m-trade-item.is-voided {
   opacity: 0.5;
 }
+.m-trade-item:has(.dividend-channels) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  row-gap: 6px;
+}
 
 .m-trade-left {
   display: flex;

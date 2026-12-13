@@ -10,14 +10,15 @@ import (
 const maxCachedLedgerEntries = 64
 
 type cachedStockBase struct {
-	state         stockState
-	syncCheckedAt string
-	syncMessage   string
-	positions     map[string]*stockPosition
-	closed        []ClosedItem
-	ids           []string
-	instruments   []Instrument
-	held          []Instrument
+	state            stockState
+	syncCheckedAt    string
+	syncMessage      string
+	positions        map[string]*stockPosition
+	closed           []ClosedItem
+	dividendChannels map[string][]cashPart
+	ids              []string
+	instruments      []Instrument
+	held             []Instrument
 }
 
 type cachedPortfolioSnapshot struct {

@@ -2,7 +2,7 @@
 
 自用的 Android 外壳，把已部署的账本页面包成可安装的 App。
 
-- **加载地址**：`https://gaomanyi.site/ledger`
+- **加载地址**：`https://gaomanyi.site/ledger?app=1`
 - **应用 ID**：`site.gaomanyi.ledger`
 - **技术栈**：Capacitor 8 + Android WebView
 
@@ -12,7 +12,7 @@
 
 - 与网站**同源**，登录 cookie（`__Host-site_session`）、`/api/platform/ledger/...` 相对路径、同源写保护都照旧，后端零改动。
 - 不引入 CORS、不需要额外鉴权方案。
-- 网站改版后 App **自动生效**，不用重新发版。
+- 页面更新在重新加载线上页面后生效；系统返回键等原生功能变更需要安装新 APK。
 - 上架应用商店才需要 App 备案与审核；自己安装、自己使用不触发。
 
 代价：打开时需要网络，页面体验仍受移动端适配程度限制。
@@ -54,11 +54,15 @@ adb install -r mobile/android/app/build/outputs/apk/debug/app-debug.apk
 页面检测到以下任一条件即进入精简布局，桌面网页不受影响：
 
 - URL 带 `?app=1`（安装包的启动地址）；
-- User-Agent 含 `LedgerApp`（Capacitor `appendUserAgent`）；
-- 之前带参访问过，标记存在 `localStorage`；访问 `?app=0` 可清除。
+- User-Agent 含 `LedgerApp`（Capacitor `appendUserAgent`）。`?app=0` 可显式切换到网页版。
 
-精简后：隐藏页面横幅、模块导航、「管理账户」和组合切换；持仓默认展开；
-内容顺序改为「持仓 → 账户记录 → 收益曲线 → 年度对比」；交易表单不再预填手续费 0。
+App 默认打开持仓页，底部可切换组合、持仓、收益、记录和我的。
+
+## Android 系统返回键（1.1.0 起）
+
+`MainActivity` 通过 AndroidX `OnBackPressedDispatcher` 接管系统返回。WebView 有历史时退一步，网页通过 `popstate` 关闭详情或返回上级标签页；没有历史时交还系统。详情弹窗与上一页 URL 相同，不能按 URL 是否变化判断能否返回。
+
+回归时用新安装的 APK 和隔离测试数据，使用 Android 系统返回键或 `adb shell input keyevent KEYCODE_BACK`，核对持股详情 → 持仓、记录详情 → 记录 → 持仓、收益 → 持仓、手动关闭后再次打开详情，以及根页退到后台。仅调用浏览器的 `page.goBack()` 不能验证原生返回键回调。
 
 ## 验证记录（2026-12-10）
 

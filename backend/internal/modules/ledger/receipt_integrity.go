@@ -229,7 +229,7 @@ func validateAccountReceipt(ctx context.Context, tx *sql.Tx, intent any, payload
 		current, err := scanAccountRecord(tx.QueryRowContext(ctx, accountRecordSelect+` WHERE account_id=? AND id=?`, r.AccountID, r.ID))
 		if errors.Is(err, ErrNotFound) {
 			var retired bool
-			if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM audit_log WHERE entity_type='account_record' AND action='remove_duplicate' AND account_id=? AND entity_id=? AND version>?)`, r.AccountID, r.ID, version).Scan(&retired); err != nil {
+			if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM audit_log WHERE entity_type='account_record' AND action IN ('remove_duplicate','remove_misimport') AND account_id=? AND entity_id=? AND version>?)`, r.AccountID, r.ID, version).Scan(&retired); err != nil {
 				return err
 			}
 			if retired {

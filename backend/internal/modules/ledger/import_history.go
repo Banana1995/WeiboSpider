@@ -80,7 +80,7 @@ const importSourceSelect = `SELECT a.entity_id,a.after_json,a.metadata_json,
  WHEN r.origin='import' AND r.sequence=CAST(a.entity_id AS INTEGER) AND EXISTS(SELECT 1 FROM audit_log c WHERE c.entity_type='account_record' AND c.entity_id=r.id AND c.account_id=r.account_id AND c.version=r.version AND c.after_json=r.payload) THEN json_extract(r.payload,'$.original') END,
  (a.action='import' AND a.version=1 AND a.source='human')
  FROM audit_log a LEFT JOIN account_records r ON r.account_id=a.account_id AND r.id='import-'||a.entity_id
- LEFT JOIN audit_log d ON d.entity_type='account_record' AND d.action='remove_duplicate' AND d.account_id=a.account_id AND d.entity_id='import-'||a.entity_id`
+ LEFT JOIN audit_log d ON d.entity_type='account_record' AND d.action IN ('remove_duplicate','remove_misimport') AND d.account_id=a.account_id AND d.entity_id='import-'||a.entity_id`
 
 func scanImportSource(rows *sql.Rows) (r ImportedRecord, batch string, err error) {
 	var raw, meta string

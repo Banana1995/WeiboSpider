@@ -114,9 +114,15 @@ func (p *PublicDividends) fetch(ctx context.Context, u string) ([]byte, error) {
 }
 
 var aCashPlan = regexp.MustCompile(`^10派([0-9]+(?:\.[0-9]+)?)元(?:[（(]含税[^）)]*[）)])?$`)
-var hkCashPlan = regexp.MustCompile(`^(?:每股派|末期息|中期息|特别息|特別息|季度股息)(?:港币|港幣|港元|美元)?([0-9]+(?:\.[0-9]+)?)(港元|美元|元)?[;；]?$`)
+var hkCashPlan = regexp.MustCompile(`^(?:每股派|末期息|中期息|特[别別]股?息|季度股息)(?:港币|港幣|港元|美元)?([0-9]+(?:\.[0-9]+)?)(港元|美元|元)?[;；]?$`)
 
 func dividendPrice(text string, hk bool, currency Currency) (Price, bool) {
+	if hk && currency == HKD {
+		if m := hkConvertedCash.FindStringSubmatch(strings.TrimSpace(text)); m != nil {
+			v, err := ParsePrice(m[1])
+			return v, err == nil && v > 0
+		}
+	}
 	re := aCashPlan
 	if hk {
 		re = hkCashPlan
@@ -172,12 +178,14 @@ func (p *PublicDividends) FetchDividends(ctx context.Context, i Instrument) (Div
 			return c, err
 		}
 	} else if i.Market == "HK" {
+		payouts := make(hkPayouts)
 		var response struct {
 			Success bool `json:"success"`
 			Result  *struct {
 				Pages int `json:"pages"`
 				Data  []struct {
 					Code    string `json:"SECURITY_CODE"`
+					Report  string `json:"REPORT_TYPE"`
 					ExDate  string `json:"EX_DIVIDEND_DATE"`
 					PayDate string `json:"DIVIDEND_DATE"`
 					Content string `json:"PLAN_EXPLAIN"`
@@ -186,7 +194,7 @@ func (p *PublicDividends) FetchDividends(ctx context.Context, i Instrument) (Div
 		}
 		params := url.Values{"reportName": {"RPT_HKF10_MAIN_DIVBASIC"}, "columns": {"ALL"}, "filter": {`(SECURITY_CODE="` + i.Code + `")(IS_BFP="0")`}, "pageNumber": {"1"}, "pageSize": {"200"}, "sortTypes": {"-1,-1"}, "sortColumns": {"NOTICE_DATE,EX_DIVIDEND_DATE"}, "source": {"F10"}, "client": {"PC"}}
 		err := p.get(ctx, "https://datacenter.eastmoney.com/securities/api/data/v1/get?"+params.Encode(), &response)
-		if err == nil && response.Success && response.Result != nil && response.Result.Pages <= 1 {
+		if err == nil && response.Success && response.Result != nil && response.Result.Data != nil && response.Result.Pages <= 1 {
 			for _, r := range response.Result.Data {
 				if r.Code != i.Code {
 					return c, ErrOperation
@@ -200,8 +208,8 @@ func (p *PublicDividends) FetchDividends(ctx context.Context, i Instrument) (Div
 					continue
 				}
 				e := DividendEvent{dividendID(i.Market, i.Code, ex), i.Market, i.Code, i.Currency, price, "", ex, dividendDate(r.PayDate), "Eastmoney", r.Content}
-				if e.valid() {
-					c.Events = append(c.Events, e)
+				if err := payouts.add(e, r.Report == "特别分配"); err != nil {
+					return c, err
 				}
 			}
 		} else {
@@ -227,11 +235,19 @@ func (p *PublicDividends) FetchDividends(ctx context.Context, i Instrument) (Div
 				if !ok {
 					continue
 				}
-				e := DividendEvent{dividendID(i.Market, i.Code, r.Ex), i.Market, i.Code, i.Currency, price, "", r.Ex, r.Pay, "Tencent", r.Content}
-				if e.valid() {
-					c.Events = append(c.Events, e)
+				ex := dividendDate(r.Ex)
+				e := DividendEvent{dividendID(i.Market, i.Code, ex), i.Market, i.Code, i.Currency, price, "", ex, dividendDate(r.Pay), "Tencent", r.Content}
+				if err := payouts.add(e, strings.HasPrefix(strings.TrimSpace(r.Content), "特")); err != nil {
+					return c, err
 				}
 			}
+		}
+		for _, parts := range payouts {
+			e, err := parts.event()
+			if err != nil {
+				return c, err
+			}
+			c.Events = append(c.Events, e)
 		}
 	} else {
 		if i.Currency != CNY && !nativeBShare(i) {
@@ -392,82 +408,80 @@ func reconcileStockDividends(ctx context.Context, tx *sql.Tx, st *stockState, to
 				return err
 			}
 			position := positions[id]
-			entryID := event.ID + "-" + receiptDigest(id)[:12]
-			n := slices.IndexFunc(st.entries, func(e StockEntry) bool { return e.ID == entryID })
-			if n >= 0 && st.entries[n].Override {
-				continue
-			}
-			if position == nil || position.quantity == 0 || unverified {
-				if n >= 0 && !st.entries[n].Voided {
-					old := st.entries[n]
-					next := old
-					next.Voided = true
-					if err := putStockEntry(ctx, tx, st.account.ID, key, "system", stamp, &next, &old); err != nil {
-						return err
-					}
-					st.entries[n] = next
-				}
-				continue
-			}
-			// Match manual payments instead of crediting an already-entered dividend again.
-			manual := slices.ContainsFunc(st.entries, func(e StockEntry) bool {
-				return !e.Voided && e.Event == nil && e.Kind == "dividend" && e.InstrumentID == id && event.matchesPaymentDate(e.Date)
-			})
-			if manual {
-				continue
-			}
-			amount, err := TradeAmount(position.quantity, event.PerShare)
-			if err != nil {
-				return err
-			}
-			rate := Rate(100000000)
-			var fx *FXQuote
-			target := st.settlementTarget(nil)
-			if n >= 0 {
-				target = st.settlementTarget(&st.entries[n])
-			}
-			if i.Currency != target {
-				rate = 0
-				if q, ok := cache.FX[event.ID+"/"+string(target)]; ok {
-					if q.Base != i.Currency || q.Quote != target || q.Rate <= 0 || q.RequestedDate != event.PayDate || q.Date > event.PayDate {
-						return ErrCorrupt
-					}
-					rate = q.Rate
-					fx = &q
-				}
-			}
-			next := StockEntry{ID: entryID, InstrumentID: id, Kind: "dividend", Date: event.ExDate, Quantity: position.quantity, Price: event.PerShare, Amount: amount, FX: rate, FXCurrency: target, Event: &event, Cycle: position.cycle, SettlementFX: fx, Note: "自动分红 · 公告金额"}
-			// Keep automatic payouts on the configured broker only when the entitlement is entirely there.
-			if ch := st.journal.DefaultChannel; ch != "" && position.channels[ch] == position.quantity {
-				next.Channel = ch
-			}
-			var old *StockEntry
-			if n >= 0 {
-				previous := st.entries[n]
-				old = &previous
-				next.Sequence = previous.Sequence
-				next.Version = previous.Version
-				next.CreatedAt = previous.CreatedAt
-				next.UpdatedAt = previous.UpdatedAt
-				next.Note = previous.Note // Refresh payouts, not the user's annotation.
-				if previous.SettlementFX != nil && previous.SettlementFX.RequestedDate == event.PayDate {
-					next.FX = previous.FX
-					next.SettlementFX = previous.SettlementFX
-				}
-				if reflect.DeepEqual(previous, next) {
+			for _, leg := range st.payoutLegs(event, id, position) {
+				entryID := leg.id
+				n := slices.IndexFunc(st.entries, func(e StockEntry) bool { return e.ID == entryID })
+				if n >= 0 && st.entries[n].Override {
 					continue
 				}
-			}
-			if len(st.entries) >= maxStockEntries && old == nil {
-				return ErrOperation
-			}
-			if err := putStockEntry(ctx, tx, st.account.ID, key, "system", stamp, &next, old); err != nil {
-				return err
-			}
-			if n >= 0 {
-				st.entries[n] = next
-			} else {
-				st.entries = append(st.entries, next)
+				if position == nil || leg.quantity == 0 || unverified {
+					if n >= 0 && !st.entries[n].Voided {
+						old := st.entries[n]
+						next := old
+						next.Voided = true
+						if err := putStockEntry(ctx, tx, st.account.ID, key, "system", stamp, &next, &old); err != nil {
+							return err
+						}
+						st.entries[n] = next
+					}
+					continue
+				}
+				// Match manual payments instead of crediting an already-entered dividend again.
+				manual := slices.ContainsFunc(st.entries, func(e StockEntry) bool {
+					return !e.Voided && e.Event == nil && e.Kind == "dividend" && e.InstrumentID == id && sameDividendChannel(leg.channel, e.Channel) && event.matchesPaymentDate(e.Date)
+				})
+				if manual {
+					continue
+				}
+				amount, err := TradeAmount(leg.quantity, event.PerShare)
+				if err != nil {
+					return err
+				}
+				rate := Rate(100000000)
+				var fx *FXQuote
+				target := st.channelSettlement(i, leg.channel, nil)
+				if n >= 0 {
+					target = st.channelSettlement(i, leg.channel, &st.entries[n])
+				}
+				if i.Currency != target {
+					rate = 0
+					if q, ok := cache.FX[event.ID+"/"+string(target)]; ok {
+						if q.Base != i.Currency || q.Quote != target || q.Rate <= 0 || q.RequestedDate != event.PayDate || q.Date > event.PayDate {
+							return ErrCorrupt
+						}
+						rate = q.Rate
+						fx = &q
+					}
+				}
+				next := StockEntry{ID: entryID, InstrumentID: id, Channel: leg.channel, Kind: "dividend", Date: event.ExDate, Quantity: leg.quantity, Price: event.PerShare, Amount: amount, FX: rate, FXCurrency: target, Event: &event, Cycle: position.cycle, SettlementFX: fx, Note: "自动分红 · 公告金额"}
+				var old *StockEntry
+				if n >= 0 {
+					previous := st.entries[n]
+					old = &previous
+					next.Sequence = previous.Sequence
+					next.Version = previous.Version
+					next.CreatedAt = previous.CreatedAt
+					next.UpdatedAt = previous.UpdatedAt
+					next.Note = previous.Note // Refresh payouts, not the user's annotation.
+					if previous.SettlementFX != nil && previous.SettlementFX.RequestedDate == event.PayDate {
+						next.FX = previous.FX
+						next.SettlementFX = previous.SettlementFX
+					}
+					if reflect.DeepEqual(previous, next) {
+						continue
+					}
+				}
+				if len(st.entries) >= maxStockEntries && old == nil {
+					return ErrOperation
+				}
+				if err := putStockEntry(ctx, tx, st.account.ID, key, "system", stamp, &next, old); err != nil {
+					return err
+				}
+				if n >= 0 {
+					st.entries[n] = next
+				} else {
+					st.entries = append(st.entries, next)
+				}
 			}
 		}
 	}
@@ -552,6 +566,10 @@ func (w *DividendWorker) Tick(ctx context.Context) error {
 		message := "分红已检查；公告金额自动记账。沪深及备用来源仅覆盖近期记录，较早历史请核对。"
 		if err != nil {
 			message = "分红同步未完成，将自动重试；请核对现金、历史股数及汇率。"
+			var failed *dividendSourceFailure
+			if errors.As(err, &failed) {
+				message = "分红数据刷新未完成：" + strings.Join(failed.symbols, "、") + "。将自动重试，已缓存的分红仍可结算。"
+			}
 		}
 		if _, e = w.store.db.ExecContext(ctx, `INSERT INTO stock_dividend_status(account_id,checked_at,message) SELECT id,?,? FROM accounts WHERE id=? ON CONFLICT(account_id) DO UPDATE SET checked_at=excluded.checked_at,message=excluded.message`, stamp, message, id); e != nil {
 			return e
@@ -562,7 +580,7 @@ func (w *DividendWorker) Tick(ctx context.Context) error {
 func (w *DividendWorker) syncAccount(ctx context.Context, id string) error {
 	var st stockState
 	var err error
-	var sourceErrors error
+	var sourceErrors dividendSourceFailure
 	err = w.store.db.WithTx(ctx, func(tx *sql.Tx) error { st, err = readStockState(ctx, tx, id); return err })
 	if err != nil {
 		return err
@@ -582,12 +600,17 @@ func (w *DividendWorker) syncAccount(ctx context.Context, id string) error {
 		if cache.FetchedAt == "" || legacyETF || w.store.now().Sub(fetched) >= 6*time.Hour {
 			next, e := w.provider.FetchDividends(ctx, i)
 			if e != nil {
-				sourceErrors = errors.Join(sourceErrors, e)
+				sourceErrors.symbols = append(sourceErrors.symbols, i.Market+i.Code)
+				sourceErrors.cause = errors.Join(sourceErrors.cause, e)
 			} else {
 				// Preserve older observations when the upstream only returns its recent window.
 				for _, old := range cache.Events {
-					if !slices.ContainsFunc(next.Events, func(e DividendEvent) bool { return e.ID == old.ID }) {
+					index := slices.IndexFunc(next.Events, func(e DividendEvent) bool { return e.ID == old.ID })
+					if index < 0 {
 						next.Events = append(next.Events, old)
+					} else if i.Market == "HK" && old.Source == "Eastmoney" && next.Events[index].Source == "Tencent" {
+						// The fallback's five-row window may contain only one leg of a payout.
+						next.Events[index] = old
 					}
 				}
 				next.FX = cache.FX
@@ -610,7 +633,7 @@ func (w *DividendWorker) syncAccount(ctx context.Context, id string) error {
 			}
 			target := st.settlementTarget(nil)
 			for _, old := range st.entries {
-				if old.InstrumentID == i.ID && old.Event != nil && old.Event.ID == event.ID {
+				if old.InstrumentID == i.ID && old.Event != nil && old.Event.ID == event.ID && (i.Market != "HK" || !slices.Contains(st.journal.HKLocalChannels, old.Channel)) {
 					target = st.settlementTarget(&old)
 					break
 				}
@@ -624,7 +647,7 @@ func (w *DividendWorker) syncAccount(ctx context.Context, id string) error {
 			}
 			// No old FX is needed for events predating all recorded buys.
 			if !slices.ContainsFunc(st.entries, func(e StockEntry) bool {
-				return !e.Voided && e.InstrumentID == i.ID && e.Kind == "buy" && e.Date <= event.ExDate
+				return !e.Voided && e.InstrumentID == i.ID && e.Kind == "buy" && e.Date <= event.ExDate && (i.Market != "HK" || !slices.Contains(st.journal.HKLocalChannels, e.Channel))
 			}) {
 				continue
 			}
@@ -664,5 +687,20 @@ func (w *DividendWorker) syncAccount(ctx context.Context, id string) error {
 		_, err = saveStockProjection(ctx, tx, &st, "dividends-"+receiptDigest(id + stamp)[:32], "system", today, stamp)
 		return err
 	})
-	return errors.Join(err, sourceErrors)
+	if err != nil {
+		return errors.Join(err, sourceErrors.cause)
+	}
+	if sourceErrors.cause != nil {
+		slices.Sort(sourceErrors.symbols)
+		return &sourceErrors
+	}
+	return nil
 }
+
+type dividendSourceFailure struct {
+	symbols []string
+	cause   error
+}
+
+func (f *dividendSourceFailure) Error() string { return f.cause.Error() }
+func (f *dividendSourceFailure) Unwrap() error { return f.cause }

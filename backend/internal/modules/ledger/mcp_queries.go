@@ -117,6 +117,7 @@ type MCPPosition struct {
 
 type MCPBook struct {
 	DefaultChannel    string        `json:"default_channel,omitempty"`
+	HKLocalChannels   []string      `json:"hk_local_channels,omitempty"`
 	Account           MCPAccount    `json:"account"`
 	Version           string        `json:"version"`
 	BusinessDate      string        `json:"business_date"`
@@ -184,6 +185,7 @@ func (s MCPService) StockBook(ctx context.Context, q MCPBookQuery) (MCPBook, err
 		}
 		out.Account, out.Version, out.CashAnchor = mcpAccount(st.account), st.version(), st.journal.Cash
 		out.DefaultChannel = st.journal.DefaultChannel
+		out.HKLocalChannels = st.journal.HKLocalChannels
 		if cursor != nil && (cursor.Account != q.AccountID || cursor.Version != out.Version || cursor.Day != out.BusinessDate || cursor.Filter != mcpBookFilter(q)) {
 			return mcpIssue("stale_cursor", "持仓版本、业务日期或筛选条件已改变，请重新分页", "restart_pagination", "cursor")
 		}

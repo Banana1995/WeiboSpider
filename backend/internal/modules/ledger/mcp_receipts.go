@@ -189,7 +189,7 @@ func validMCPIntent(in mcpStockIntent) bool {
 		args = MCPTaxInput{MCPWriteFields: in.Write, Instrument: in.Instrument, Channel: v.Channel,
 			Date: v.Date, Amount: v.Amount, Currency: v.Currency, FX: v.FX, Note: v.Note}
 	case "ledger_set_cash_balance":
-		args = MCPCashInput{MCPWriteFields: in.Write, ObservedDate: in.ObservedDate, Amount: v.Amount, Currency: v.Currency, Balances: in.Balances}
+		args = MCPCashInput{MCPWriteFields: in.Write, ObservedDate: in.ObservedDate, Amount: v.Amount, Currency: v.Currency, Balances: in.Balances, HKLocalChannels: in.HKLocalChannels}
 	case "ledger_set_opening_positions":
 		args = MCPOpeningsInput{in.Write, in.Openings}
 	case "ledger_record_closed":

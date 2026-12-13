@@ -46,6 +46,7 @@ type StockCommand struct {
 	Security        *instrumentJSON    `json:"security,omitempty"`
 	Cash            *Money             `json:"cash,omitempty"`
 	CashBalances    []CashBalanceInput `json:"cash_balances,omitempty"`
+	HKLocalChannels []string           `json:"hk_local_channels,omitempty"`
 	Openings        []StockOpening     `json:"openings,omitempty"`
 	ReplaceOpening  bool               `json:"replace_opening,omitempty"`
 }
@@ -145,7 +146,7 @@ func readStockState(ctx context.Context, tx *sql.Tx, id string) (stockState, err
 			}
 		}
 	}
-	if st.journal.DefaultChannel != "" && !validChannelName(st.journal.DefaultChannel) || st.journal.StatementThrough != "" && !validDate(st.journal.StatementThrough) {
+	if !st.journal.validHKLocalChannels() || st.journal.DefaultChannel != "" && !validChannelName(st.journal.DefaultChannel) || st.journal.StatementThrough != "" && !validDate(st.journal.StatementThrough) {
 		return st, ErrCorrupt
 	}
 	rows, err := tx.QueryContext(ctx, `SELECT e.id,e.sequence,e.version,e.payload,coalesce(a.after_json,''),e.audit_id,coalesce(a.correlation_id,'') FROM stock_entries e LEFT JOIN audit_log a ON a.id=e.audit_id AND a.entity_type='stock_entry' AND a.account_id=e.account_id AND a.entity_id=e.id AND a.version=e.version WHERE e.account_id=? ORDER BY e.sequence LIMIT ?`, id, maxStockEntries+1)
@@ -545,7 +546,7 @@ func (s *Store) applyStockCommandTx(ctx context.Context, tx *sql.Tx, account, ke
 				return err
 			}
 		}
-		if c.CashBalances != nil && c.Action != "cash" {
+		if c.CashBalances != nil && c.Action != "cash" || len(c.HKLocalChannels) > 0 && c.CashBalances == nil {
 			return ErrOperation
 		}
 		if c.BrokerChannel != "" && c.Action != brokerChannelAction {
@@ -573,6 +574,9 @@ func (s *Store) applyStockCommandTx(ctx context.Context, tx *sql.Tx, account, ke
 			if c.CashBalances != nil {
 				rows, err := checkedCashInput(c.CashBalances)
 				if err != nil {
+					return err
+				}
+				if err := st.registerHKLocalChannels(c.HKLocalChannels, rows); err != nil {
 					return err
 				}
 				if err := st.journal.observeCash(rows, today, sequence); err != nil {
@@ -681,7 +685,7 @@ func (s *Store) applyStockCommandTx(ctx context.Context, tx *sql.Tx, account, ke
 				if !ok {
 					return ErrOperation
 				}
-				target := st.settlementTarget(previous)
+				target := st.channelSettlement(i, in.Channel, previous)
 				if !validDate(in.Date) || in.Date > today || in.Fee < 0 || len(in.Note) > 2000 || in.FX < 0 || in.Kind != "closed" && i.Currency == target && in.FX != 100000000 {
 					return ErrOperation
 				}
@@ -732,7 +736,7 @@ func (s *Store) applyStockCommandTx(ctx context.Context, tx *sql.Tx, account, ke
 					next.Amount = in.Amount
 					if next.Event == nil {
 						for _, e := range st.entries {
-							if !e.Voided && e.ID != next.ID && e.InstrumentID == in.InstrumentID && e.Event != nil && e.Event.matchesPaymentDate(in.Date) {
+							if !e.Voided && e.ID != next.ID && e.InstrumentID == in.InstrumentID && e.Event != nil && sameDividendChannel(e.Channel, in.Channel) && e.Event.matchesPaymentDate(in.Date) {
 								return ErrConflict
 							}
 						}
@@ -1019,6 +1023,7 @@ type StockBook struct {
 	Version            string                `json:"version"`
 	Cash               Money                 `json:"cash"`
 	CashBalances       []CashBalance         `json:"cash_balances,omitempty"`
+	HKLocalChannels    []string              `json:"hk_local_channels,omitempty"`
 	CashDate           string                `json:"cash_date"`
 	AsOf               string                `json:"as_of"`
 	PositionsValue     *Money                `json:"positions_value"`
@@ -1197,6 +1202,7 @@ func (h Handler) pricedStockBook(ctx context.Context, id string, refresh bool) (
 	out.Version = st.version()
 	out.AsOf = today
 	out.Entries = st.entries
+	out.HKLocalChannels = st.journal.HKLocalChannels
 	out.DividendChannels = base.dividendChannels
 	out.Closed = base.closed
 	if st.current.Snapshot != nil {

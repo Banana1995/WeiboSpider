@@ -85,10 +85,11 @@ type MCPEditInput struct {
 
 type MCPCashInput struct {
 	MCPWriteFields
-	ObservedDate string             `json:"observed_date"`
-	Amount       string             `json:"amount,omitempty"`
-	Currency     Currency           `json:"currency,omitempty"`
-	Balances     []CashBalanceInput `json:"balances,omitempty"`
+	ObservedDate    string             `json:"observed_date"`
+	Amount          string             `json:"amount,omitempty"`
+	Currency        Currency           `json:"currency,omitempty"`
+	Balances        []CashBalanceInput `json:"balances,omitempty"`
+	HKLocalChannels []string           `json:"hk_local_channels,omitempty"`
 }
 
 type MCPOpeningsInput struct {
@@ -136,19 +137,20 @@ type MCPOpeningPosition struct {
 // This versioned wire shape is immutable. Provider names, client identity and
 // JSON-RPC ids are deliberately excluded from the business request identity.
 type mcpStockIntent struct {
-	SchemaVersion int                   `json:"schema_version"`
-	Tool          string                `json:"tool"`
-	Write         MCPWriteFields        `json:"write"`
-	Instrument    MCPInstrumentSelector `json:"instrument"`
-	EntryID       string                `json:"entry_id"`
-	Action        string                `json:"action"`
-	Mode          string                `json:"mode"`
-	ObservedDate  string                `json:"observed_date"`
-	Reason        string                `json:"reason"`
-	Value         MCPReplacement        `json:"value"`
-	Openings      []MCPOpeningPosition  `json:"openings,omitempty"`
-	Closed        *StockClosed          `json:"closed,omitempty"`
-	Balances      []CashBalanceInput    `json:"balances,omitempty"`
+	SchemaVersion   int                   `json:"schema_version"`
+	Tool            string                `json:"tool"`
+	Write           MCPWriteFields        `json:"write"`
+	Instrument      MCPInstrumentSelector `json:"instrument"`
+	EntryID         string                `json:"entry_id"`
+	Action          string                `json:"action"`
+	Mode            string                `json:"mode"`
+	ObservedDate    string                `json:"observed_date"`
+	Reason          string                `json:"reason"`
+	Value           MCPReplacement        `json:"value"`
+	Openings        []MCPOpeningPosition  `json:"openings,omitempty"`
+	Closed          *StockClosed          `json:"closed,omitempty"`
+	Balances        []CashBalanceInput    `json:"balances,omitempty"`
+	HKLocalChannels []string              `json:"hk_local_channels,omitempty"`
 }
 
 var mcpUnsignedDecimal = regexp.MustCompile(`^[0-9]+(?:\.[0-9]+)?$`)
@@ -367,6 +369,10 @@ func normalizeMCPWrite(tool string, input any) (mcpStockIntent, error) {
 			return in, mcpInvalid("observed_date")
 		}
 		in.Write, in.Action, in.ObservedDate = v.MCPWriteFields, "cash", v.ObservedDate
+		if len(v.HKLocalChannels) > 0 && v.Balances == nil {
+			return in, mcpInvalid("hk_local_channels")
+		}
+		in.HKLocalChannels = v.HKLocalChannels
 		in.Value = MCPReplacement{Amount: v.Amount, Currency: v.Currency}
 		if v.Balances != nil {
 			rows, err := checkedCashInput(v.Balances)

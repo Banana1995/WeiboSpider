@@ -112,6 +112,7 @@ export interface StockBook {
   settlement_currency?: Currency;
   channel_summaries?: StockChannelSummary[];
   cash_balances?: CashBalance[];
+  hk_local_channels?: string[];
   refresh_misses?: number;
   account_id: string;
   currency: Currency;
@@ -221,6 +222,11 @@ export function validateStockBook(
     !(b.version === "0" || versionString(b.version)) ||
     !number(b.cash, 2) ||
     (b.cash_balances !== undefined && !validCashBalances(b.cash_balances)) ||
+    (b.hk_local_channels !== undefined &&
+      (!Array.isArray(b.hk_local_channels) ||
+        b.hk_local_channels.some(
+          (ch: unknown) => typeof ch !== "string" || !ch.trim(),
+        ))) ||
     !validDay(b.as_of) ||
     !(b.cash_date === "" || validDay(b.cash_date)) ||
     !nullable(b.positions_value, 2) ||

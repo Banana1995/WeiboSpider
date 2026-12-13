@@ -88,6 +88,7 @@ type OpeningPosition struct {
 }
 
 type StockJournal struct {
+	HKLocalChannels  []string          `json:"hk_local_channels,omitempty"`
 	DefaultChannel   string            `json:"default_channel,omitempty"`
 	Version          string            `json:"version"`
 	Openings         []OpeningPosition `json:"openings"`

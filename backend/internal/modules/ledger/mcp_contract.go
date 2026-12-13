@@ -141,6 +141,7 @@ func mcpWriteSchema(tool string) mcpSchema {
 		p["currency"] = mcpField(mcpEnum("CNY", "HKD", "USD"), "账户币种", "ISO 4217", "ledger", "调用ledger_list_accounts确认账户币种。")
 		row := mcpObject(mcpSchema{"channel": mcpValueProperties(false)["channel"], "currency": mcpField(mcpEnum("CNY", "HKD", "USD"), "现金币种", "ISO 4217", "user", "这个渠道的现金余额是什么币种？"), "amount": mcpFinancial("2", false, "券商现金余额原币金额；非负，最多2位小数", "现金余额", "原币", "该渠道这个币种的现金余额是多少？")}, "channel", "currency", "amount")
 		p["balances"] = mcpField(mcpSchema{"type": "array", "minItems": 1, "maxItems": maxCashBalances, "items": row, "description": "按渠道和币种更新，一次原子保存；未提交的渠道和币种保留。首次分渠道取代旧的单一余额。"}, "分渠道现金余额", "原币", "user", "请提供各券商渠道、币种和当前现金余额。")
+		p["hk_local_channels"] = mcpField(mcpSchema{"type": "array", "minItems": 1, "maxItems": maxCashBalances, "uniqueItems": true, "items": mcpString("香港本地证券渠道名", 128), "description": "仅将明确确认的香港本地渠道设为港币结算，须同时提交同名 HKD 余额。新增式保存，不覆盖现有渠道。港股通或仅有 B 股港币余额的渠道不填。"}, "香港本地证券渠道", "", "user", "哪些渠道通过香港本地券商交易港股并收付港元？")
 		schema := mcpObject(p, append(required, "observed_date")...)
 		schema["dependentRequired"] = map[string][]string{"amount": {"currency"}, "currency": {"amount"}}
 		schema["anyOf"] = []any{mcpSchema{"required": []string{"balances"}, "not": mcpSchema{"anyOf": []any{mcpSchema{"required": []string{"amount"}}, mcpSchema{"required": []string{"currency"}}}}}, mcpSchema{"required": []string{"amount", "currency"}, "not": mcpSchema{"required": []string{"balances"}}}}
@@ -395,6 +396,9 @@ func (s MCPService) WriteContract(ctx context.Context, q MCPContractQuery) (MCPW
 				return err
 			}
 			out.KnownContext["account"], out.KnownContext["version"], out.KnownContext["cash_anchor"] = mcpAccount(st.account), st.version(), st.journal.Cash
+			if len(st.journal.HKLocalChannels) > 0 {
+				out.KnownContext["hk_local_channels"] = st.journal.HKLocalChannels
+			}
 			if st.current.Snapshot != nil && len(st.current.Snapshot.CashBalances) > 0 {
 				out.KnownContext["cash_balances"] = st.current.Snapshot.CashBalances
 			}
@@ -495,16 +499,22 @@ func (s MCPService) WriteContract(ctx context.Context, q MCPContractQuery) (MCPW
 		out.UnresolvedContext = append(out.UnresolvedContext, "instrument")
 	}
 	if q.AccountID != "" && identity != nil && (q.ToolName != "ledger_edit_entry" || q.Action == "replace") {
-		out.KnownContext["settlement_currency"] = st.settlementTarget(previous)
-		if identity.Currency == st.settlementTarget(previous) {
+		channel := st.journal.DefaultChannel
+		if previous != nil {
+			channel = previous.Channel
+		}
+		target := st.channelSettlement(*identity, channel, previous)
+		if identity.Market == "HK" && previous == nil && len(st.journal.HKLocalChannels) > 0 && st.settlementTarget(nil) != HKD {
+			out.KnownContext["default_settlement_currency"] = st.settlementTarget(nil)
+			out.ConditionalRequirements = append(out.ConditionalRequirements, MCPConditionalRequirement{fxPath, "conditional", "hk_local_channels 中的香港本地券商以港元收付，汇率固定为 1。其余港股通渠道按实际结算汇率记账。"})
+			return out, nil
+		}
+		out.KnownContext["settlement_currency"] = target
+		if identity.Currency == target {
 			status, reason = "optional", "同币种确定使用1；显式提供非1值将拒绝"
 		} else if q.Date == "" {
 			out.UnresolvedContext = append(out.UnresolvedContext, "date")
 		} else {
-			channel := ""
-			if previous != nil {
-				channel = previous.Channel
-			}
 			required, why := mcpNeedsFX(st, *identity, channel, q.Date, q.Mode == "complete_opening", previous)
 			status, reason = "optional", why
 			if required {
@@ -519,7 +529,7 @@ func (s MCPService) WriteContract(ctx context.Context, q MCPContractQuery) (MCPW
 // Shared by contract discovery and the transactional write check. No prices or
 // exchange rates are fetched here, and this explanation never authorizes a write.
 func mcpNeedsFX(st stockState, instrument Instrument, channel, date string, opening bool, previous *StockEntry) (bool, string) {
-	if instrument.Currency == st.settlementTarget(previous) {
+	if instrument.Currency == st.channelSettlement(instrument, channel, previous) {
 		return false, "同币种确定使用1"
 	}
 	if len(st.journal.CashBalances) > 0 && nativeBShare(instrument) {

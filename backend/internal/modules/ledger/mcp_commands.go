@@ -184,6 +184,7 @@ func (s MCPService) prepareCommand(ctx context.Context, tx *sql.Tx, in mcpStockI
 		}
 		if in.Balances != nil {
 			c.CashBalances = in.Balances
+			c.HKLocalChannels = in.HKLocalChannels
 			return c, nil
 		}
 		if in.Value.Currency != st.account.Currency {
@@ -253,13 +254,13 @@ func (s MCPService) prepareCommand(ctx context.Context, tx *sql.Tx, in mcpStockI
 			return c, err
 		}
 	}
-	if identity.Currency == st.settlementTarget(previous) {
+	e.Channel = st.journal.brokerChannel(e.Channel)
+	if identity.Currency == st.channelSettlement(*identity, e.Channel, previous) {
 		if e.FX != 0 && e.FX != 100000000 {
 			return c, mcpInvalid("fx")
 		}
 		e.FX = 100000000
 	}
-	e.Channel = st.journal.brokerChannel(e.Channel)
 	needsFX, _ := mcpNeedsFX(st, *identity, e.Channel, e.Date, c.ReplaceOpening, previous)
 	if e.FX == 0 && needsFX {
 		return c, mcpIssue("fx_required", "请提供每单位证券币种对应账户币种的结算汇率", "supply_fx", "fx")
@@ -269,7 +270,7 @@ func (s MCPService) prepareCommand(ctx context.Context, tx *sql.Tx, in mcpStockI
 	}
 	if e.Kind == "dividend" && (previous == nil || previous.Event == nil) {
 		for _, existing := range st.entries {
-			if !existing.Voided && existing.ID != c.ID && existing.InstrumentID == e.InstrumentID && existing.Event != nil && existing.Event.matchesPaymentDate(e.Date) {
+			if !existing.Voided && existing.ID != c.ID && existing.InstrumentID == e.InstrumentID && existing.Event != nil && sameDividendChannel(existing.Channel, e.Channel) && existing.Event.matchesPaymentDate(e.Date) {
 				problem := mcpIssue("dividend_conflict", "已有自动分红，请更正现有流水的实际金额", "edit_existing_entry")
 				problem.Details = map[string]string{"entry_id": existing.ID, "date": existing.Date, "pay_date": existing.Event.PayDate}
 				return c, problem

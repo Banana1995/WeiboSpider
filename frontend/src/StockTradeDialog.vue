@@ -53,13 +53,20 @@ const emit = defineEmits<{ close: []; saved: [] }>();
 const { locked, busy, error, send } = useLedgerWorkspace();
 const version = ref(props.book.version);
 const basis = ref(props.book);
-const settlementCurrency = computed(
-  () =>
-    props.entry?.fx_currency ??
-    basis.value.settlement_currency ??
-    props.account.currency,
-);
 const security = ref<Instrument | undefined>(props.item?.instrument);
+const channel = ref(props.entry?.channel ?? "");
+const localHK = computed(
+  () =>
+    security.value?.market === "HK" &&
+    basis.value.hk_local_channels?.includes(channel.value.trim()),
+);
+const settlementCurrency = computed(() =>
+  localHK.value
+    ? "HKD"
+    : (props.entry?.fx_currency ??
+      basis.value.settlement_currency ??
+      props.account.currency),
+);
 const kind = ref(
   props.entry?.kind ??
     (props.mode === "sell"
@@ -77,7 +84,11 @@ const price = ref(props.entry?.price ?? "");
 // 手机上不预填 0：未知费用不能按零记录，让用户自己确认。
 const fee = ref(props.entry?.fee ?? (appMode ? "" : "0"));
 const amount = ref(props.entry?.amount ?? "");
-type DraftCash = CashBalance & { key: number; savedAmount?: string };
+type DraftCash = CashBalance & {
+  key: number;
+  savedAmount?: string;
+  localHK?: boolean;
+};
 let nextCashKey = 0;
 function collectChannels(b: StockBook) {
   return [
@@ -140,7 +151,10 @@ function addCashRow() {
 }
 function changedCash() {
   return cashRows.value.filter(
-    (r) => r.savedAmount === undefined || r.savedAmount !== r.amount,
+    (r) =>
+      r.savedAmount === undefined ||
+      r.savedAmount !== r.amount ||
+      (r.currency === "HKD" && r.localHK),
   );
 }
 const amountOnly = computed(
@@ -154,7 +168,6 @@ const fx = ref(
       : "",
 );
 const note = ref(props.entry?.note ?? "");
-const channel = ref(props.entry?.channel ?? "");
 const validation = ref("");
 const fxLoading = ref(false);
 const fxInfo = ref("");
@@ -357,6 +370,10 @@ function save() {
       return;
     }
     payload.cash_balances = changed.map(row);
+    const locals = changed
+      .filter((r) => r.currency === "HKD" && r.localHK)
+      .map((r) => r.channel.trim());
+    if (locals.length) payload.hk_local_channels = locals;
   } else if (action !== "void" && action !== "clear_opening") {
     const i = security.value;
     if (!amountOnly.value && appMode && fee.value.trim() === "") {
@@ -484,6 +501,27 @@ function save() {
                 :autofocus="n === 0"
                 required
             /></label>
+            <label
+              v-if="r.currency === 'HKD' && account.currency !== 'HKD'"
+              style="
+                grid-column: 1 / -1;
+                display: flex;
+                align-items: center;
+                gap: 0.5rem;
+              "
+            >
+              <template
+                v-if="basis.hk_local_channels?.includes(r.channel.trim())"
+                >香港本地证券 · 港股买卖和分红均用港元结算</template
+              >
+              <template v-else
+                ><input
+                  v-model="r.localHK"
+                  type="checkbox"
+                  style="width: auto; min-height: 0"
+                />香港本地证券（港股通或仅持有 B 股请勿勾选）</template
+              >
+            </label>
             <button
               v-if="r.savedAmount === undefined && cashRows.length > 1"
               type="button"
@@ -560,6 +598,7 @@ function save() {
               <strong>{{ holdingNumber(preview, 2) }}</strong>
               {{ security.currency }}
             </p>
+            <p v-if="localHK">香港本地证券 · 按港元结算</p>
             <div v-if="requiresFX" class="stock-fx-field">
               <label
                 >结算汇率（1 {{ security.currency }} =

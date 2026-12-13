@@ -120,6 +120,24 @@ it("opens cash mode directly by channel and currency, prefills a single known ch
 function workspaceRequestBody(fetcher: ReturnType<typeof vi.fn>) {
   return (fetcher.mock.calls[0]![1] as RequestInit).body as string;
 }
+it("registers a local Hong Kong channel only on explicit confirmation with its HKD balance", async () => {
+  const fetcher = vi.fn(async () => new Response("{}", { status: 400 }));
+  vi.stubGlobal("fetch", fetcher);
+  start("cash");
+  await wrapper.get('[name="cash-channel"]').setValue("Local");
+  await wrapper.get('[name="cash-currency"]').setValue("HKD");
+  await wrapper.get('[name="cash-amount"]').setValue("200");
+  const local = wrapper.get('input[type="checkbox"]');
+  expect((local.element as HTMLInputElement).checked).toBe(false);
+  await local.setValue(true);
+  await wrapper.get("form").trigger("submit");
+  await flushPromises();
+  expect(JSON.parse(workspaceRequestBody(fetcher))).toMatchObject({
+    hk_local_channels: ["Local"],
+    cash_balances: [{ channel: "Local", currency: "HKD", amount: "200" }],
+  });
+});
+
 it("records the first purchase with date, shares, price and fee without inventing a cash debit", async () => {
   const fetcher = vi.fn(async (_url: string, init: RequestInit) => {
     const p = JSON.parse(init.body as string);

@@ -13,7 +13,7 @@ func (e DividendEvent) matchesPaymentDate(day string) bool {
 		return true
 	}
 	if e.Market == "HK" {
-		return false
+		return e.hkBrokerCredit(day)
 	}
 	return day == e.RecordDate || (e.bShare() || listedFundName(e.Market, e.Code) != "") && day > e.ExDate && day < e.PayDate
 }

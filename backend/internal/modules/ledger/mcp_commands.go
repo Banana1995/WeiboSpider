@@ -269,7 +269,7 @@ func (s MCPService) prepareCommand(ctx context.Context, tx *sql.Tx, in mcpStockI
 	}
 	if e.Kind == "dividend" && (previous == nil || previous.Event == nil) {
 		for _, existing := range st.entries {
-			if !existing.Voided && existing.ID != c.ID && existing.InstrumentID == e.InstrumentID && existing.Event != nil && (existing.Date == e.Date || existing.Event.PayDate == e.Date) {
+			if !existing.Voided && existing.ID != c.ID && existing.InstrumentID == e.InstrumentID && existing.Event != nil && existing.Event.matchesPaymentDate(e.Date) {
 				problem := mcpIssue("dividend_conflict", "已有自动分红，请更正现有流水的实际金额", "edit_existing_entry")
 				problem.Details = map[string]string{"entry_id": existing.ID, "date": existing.Date, "pay_date": existing.Event.PayDate}
 				return c, problem

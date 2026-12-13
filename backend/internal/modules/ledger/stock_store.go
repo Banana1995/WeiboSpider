@@ -95,7 +95,7 @@ func readStockState(ctx context.Context, tx *sql.Tx, id string) (stockState, err
 		if s := st.current.Snapshot; s != nil {
 			st.journal.Openings = make([]OpeningPosition, 0, len(s.Positions))
 			for _, p := range s.Positions {
-				st.journal.Openings = append(st.journal.Openings, OpeningPosition{p.InstrumentID, "", p.Quantity})
+				st.journal.Openings = append(st.journal.Openings, OpeningPosition{InstrumentID: p.InstrumentID, Quantity: p.Quantity})
 			}
 			if s.Cash > 0 {
 				saved, err := time.Parse(time.RFC3339Nano, s.SavedAt)
@@ -191,7 +191,7 @@ func readStockState(ctx context.Context, tx *sql.Tx, id string) (stockState, err
 	openings := map[string]bool{}
 	for _, p := range st.journal.Openings {
 		key := p.InstrumentID + "\x00" + p.Channel
-		if p.Quantity <= 0 || !validID(p.InstrumentID) || openings[key] || p.Channel != "" && !validChannelName(p.Channel) {
+		if p.Quantity <= 0 || !validID(p.InstrumentID) || openings[key] || p.Channel != "" && !validChannelName(p.Channel) || p.ConfirmedOn != "" && !validDate(p.ConfirmedOn) {
 			return st, ErrCorrupt
 		}
 		openings[key] = true
@@ -590,9 +590,9 @@ func (s *Store) applyStockCommandTx(ctx context.Context, tx *sql.Tx, account, ke
 			}
 			next := make([]OpeningPosition, 0, len(c.Openings))
 			seen := map[string]bool{}
-			existing := map[string]Quantity{}
+			existing := map[string]OpeningPosition{}
 			for _, p := range st.journal.Openings {
-				existing[p.InstrumentID+"\x00"+p.Channel] = p.Quantity
+				existing[p.InstrumentID+"\x00"+p.Channel] = p
 			}
 			for _, o := range c.Openings {
 				o.Channel = st.journal.brokerChannel(o.Channel)
@@ -604,14 +604,17 @@ func (s *Store) applyStockCommandTx(ctx context.Context, tx *sql.Tx, account, ke
 				// a new opening for it would be counted twice. Re-submitting the
 				// opening it already had is how the rest of the list survives.
 				kept, ok := existing[key]
-				if (!ok || kept != o.Quantity) && slices.ContainsFunc(st.entries, func(e StockEntry) bool { return !e.Voided && e.InstrumentID == o.Instrument.ID }) {
+				if (!ok || kept.Quantity != o.Quantity) && slices.ContainsFunc(st.entries, func(e StockEntry) bool { return !e.Voided && e.InstrumentID == o.Instrument.ID }) {
 					return ErrOperation
 				}
 				if err := ensureStockInstrument(ctx, tx, key, &st, account, stamp, o.Instrument); err != nil {
 					return err
 				}
 				seen[key] = true
-				next = append(next, OpeningPosition{o.Instrument.ID, o.Channel, o.Quantity})
+				if !ok || kept.Quantity != o.Quantity || kept.ConfirmedOn == "" {
+					kept = OpeningPosition{InstrumentID: o.Instrument.ID, Channel: o.Channel, Quantity: o.Quantity, ConfirmedOn: today}
+				}
+				next = append(next, kept)
 			}
 			slices.SortFunc(next, func(a, b OpeningPosition) int {
 				if a.InstrumentID != b.InstrumentID {
@@ -729,7 +732,7 @@ func (s *Store) applyStockCommandTx(ctx context.Context, tx *sql.Tx, account, ke
 					next.Amount = in.Amount
 					if next.Event == nil {
 						for _, e := range st.entries {
-							if !e.Voided && e.ID != next.ID && e.InstrumentID == in.InstrumentID && e.Event != nil && (e.Date == in.Date || e.Event.PayDate == in.Date) {
+							if !e.Voided && e.ID != next.ID && e.InstrumentID == in.InstrumentID && e.Event != nil && e.Event.matchesPaymentDate(in.Date) {
 								return ErrConflict
 							}
 						}

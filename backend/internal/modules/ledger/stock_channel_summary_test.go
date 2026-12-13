@@ -52,7 +52,7 @@ func TestChannelSummaryKeepsUnknownsLocal(t *testing.T) {
 		{HoldingItem: HoldingItem{Instrument: *stockSecurity(CNY), Quantity: 1000000, MarketValue: &market, AccountMarketValue: &market}, Channels: []ChannelQuantity{{"A", 1000000}}},
 		{HoldingItem: HoldingItem{Instrument: instrumentJSON{ID: "j", Currency: HKD}, Quantity: 2000000, MarketValue: &market}, Channels: []ChannelQuantity{{"B", 2000000}}},
 	}}
-	j := StockJournal{Openings: []OpeningPosition{{"i", "A", 1000000}, {"j", "B", 2000000}}}
+	j := StockJournal{Openings: []OpeningPosition{{InstrumentID: "i", Channel: "A", Quantity: 1000000}, {InstrumentID: "j", Channel: "B", Quantity: 2000000}}}
 	rows, err := stockChannelSummaries(&book, j, nil)
 	require.NoError(t, err)
 	require.Len(t, rows, 3)

@@ -84,6 +84,7 @@ type OpeningPosition struct {
 	InstrumentID string   `json:"instrument_id"`
 	Channel      string   `json:"channel,omitempty"`
 	Quantity     Quantity `json:"quantity"`
+	ConfirmedOn  string   `json:"confirmed_on,omitempty"` // observed balance, not a purchase date
 }
 
 type StockJournal struct {

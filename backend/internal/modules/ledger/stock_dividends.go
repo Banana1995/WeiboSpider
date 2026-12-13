@@ -54,28 +54,36 @@ func NewPublicDividends() *PublicDividends {
 	return &PublicDividends{&http.Client{Timeout: 10 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}
 }
 func (p *PublicDividends) get(ctx context.Context, u string, out any) error {
-	r, err := http.NewRequestWithContext(ctx, "GET", u, nil)
+	data, err := p.fetch(ctx, u)
 	if err != nil {
 		return err
+	}
+	return json.Unmarshal(data, out)
+}
+
+func (p *PublicDividends) fetch(ctx context.Context, u string) ([]byte, error) {
+	r, err := http.NewRequestWithContext(ctx, "GET", u, nil)
+	if err != nil {
+		return nil, err
 	}
 	r.Header.Set("User-Agent", "Mozilla/5.0")
 	r.Header.Set("Referer", "https://gu.qq.com/")
 	res, err := p.client.Do(r)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	defer res.Body.Close()
 	if res.StatusCode != 200 {
-		return fmt.Errorf("dividend upstream status %d", res.StatusCode)
+		return nil, fmt.Errorf("dividend upstream status %d", res.StatusCode)
 	}
 	data, err := io.ReadAll(io.LimitReader(res.Body, 4<<20+1))
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if len(data) > 4<<20 {
-		return ErrOperation
+		return nil, ErrOperation
 	}
-	return json.Unmarshal(data, out)
+	return data, nil
 }
 
 var aCashPlan = regexp.MustCompile(`^10派([0-9]+(?:\.[0-9]+)?)元(?:[（(]含税[^）)]*[）)])?$`)
@@ -123,11 +131,19 @@ func (p *PublicDividends) FetchDividends(ctx context.Context, i Instrument) (Div
 	if _, code := quoteSymbol(i); code != "" {
 		return c, ErrUnsupported
 	}
-	if listedFundName(i.Market, i.Code) != "" {
+	if isSubscriptionFund(i.Market, i.Code) {
 		c.Message = "场内基金分红以券商实际到账流水为准。"
 		return c, nil
 	}
-	if i.Market == "HK" {
+	if listedFundName(i.Market, i.Code) != "" {
+		data, err := p.fetch(ctx, "https://fundf10.eastmoney.com/fhsp_"+i.Code+".html")
+		if err != nil {
+			return c, err
+		}
+		if err := parseETFDistributions(data, i, &c); err != nil {
+			return c, err
+		}
+	} else if i.Market == "HK" {
 		var response struct {
 			Success bool `json:"success"`
 			Result  *struct {
@@ -288,12 +304,34 @@ func reconcileStockDividends(ctx context.Context, tx *sql.Tx, st *stockState, to
 			}
 			trades := []StockEntry{}
 			first := ""
+			// A quantity-only opening is not proof of ownership before the
+			// first dated observation in that same instrument and channel.
+			observed := map[string]string{}
+			for _, o := range st.journal.Openings {
+				if o.InstrumentID == id {
+					observed[o.Channel] = o.ConfirmedOn
+				}
+			}
 			for _, e := range st.entries {
-				if e.InstrumentID == id && e.Kind != "dividend" && e.Kind != "closed" && !e.Voided && (e.Date < cutoff || event.Market != "HK" && e.Date == cutoff) {
+				if e.InstrumentID != id || e.Voided || e.Event != nil || e.Kind == "closed" || e.Kind == "tax" || e.Date > cutoff || event.Market == "HK" && e.Date == cutoff {
+					continue
+				}
+				if d, ok := observed[e.Channel]; ok && (d == "" || e.Date < d) {
+					observed[e.Channel] = e.Date
+				}
+				if e.Kind == "buy" || e.Kind == "sell" {
 					trades = append(trades, e)
 					if first == "" || e.Date < first {
 						first = e.Date
 					}
+				}
+			}
+			unverified := false
+			for _, d := range observed {
+				if d == "" || d > cutoff || event.Market == "HK" && d == cutoff {
+					unverified = true
+				} else if first == "" || d < first {
+					first = d
 				}
 			}
 			blocked := false
@@ -315,7 +353,7 @@ func reconcileStockDividends(ctx context.Context, tx *sql.Tx, st *stockState, to
 			if n >= 0 && st.entries[n].Override {
 				continue
 			}
-			if position == nil || !position.known || position.quantity == 0 {
+			if position == nil || position.quantity == 0 || unverified {
 				if n >= 0 && !st.entries[n].Voided {
 					old := st.entries[n]
 					next := old
@@ -329,7 +367,7 @@ func reconcileStockDividends(ctx context.Context, tx *sql.Tx, st *stockState, to
 			}
 			// Match manual payments instead of crediting an already-entered dividend again.
 			manual := slices.ContainsFunc(st.entries, func(e StockEntry) bool {
-				return !e.Voided && e.Event == nil && e.Kind == "dividend" && e.InstrumentID == id && (e.Date == event.ExDate || e.Date == event.PayDate)
+				return !e.Voided && e.Event == nil && e.Kind == "dividend" && e.InstrumentID == id && event.matchesPaymentDate(e.Date)
 			})
 			if manual {
 				continue
@@ -496,7 +534,8 @@ func (w *DividendWorker) syncAccount(ctx context.Context, id string) error {
 			return err
 		}
 		fetched, _ := time.Parse(time.RFC3339Nano, cache.FetchedAt)
-		if cache.FetchedAt == "" || w.store.now().Sub(fetched) >= 6*time.Hour {
+		legacyETF := cache.Message == "场内基金分红以券商实际到账流水为准。" && !isSubscriptionFund(i.Market, i.Code)
+		if cache.FetchedAt == "" || legacyETF || w.store.now().Sub(fetched) >= 6*time.Hour {
 			next, e := w.provider.FetchDividends(ctx, i)
 			if e != nil {
 				sourceErrors = errors.Join(sourceErrors, e)

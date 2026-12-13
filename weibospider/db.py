@@ -625,14 +625,37 @@ class TweetDB:
                 self._release_file_lock()
         return len(rows)
 
-    def batch_insert_comments(self, items, xueqiu_tweet_id=None):
-        """Insert a list of comment items in a single transaction.
+    def _scope_xueqiu_comments(self, items, tweet_id):
+        """Resolve storage IDs under the writer lock, before indexing and insertion.
 
-        Items are dicts produced by the comment spider.
+        A repost can show the same comment as the original, even at a different
+        depth. Keep existing IDs stable and qualify only additional occurrences.
         """
-        if not items and xueqiu_tweet_id is None:
-            return 0
-        crawl_time = int(time.time())
+        ids = {item['_id'] for item in items}
+        ids.update(item['parent_comment_id'] for item in items if item.get('parent_comment_id'))
+        ids = list(ids)
+        aliases = {}
+        # Fetch both candidate keys in batches below SQLite's parameter limit.
+        for start in range(0, len(ids), 400):
+            scoped = {cid: f'{cid}_{tweet_id}' for cid in ids[start:start + 400]}
+            keys = list(scoped) + list(scoped.values())
+            placeholders = ','.join('?' for _ in keys)
+            owners = dict(self.conn.execute(
+                f'SELECT id, tweet_id FROM comments WHERE id IN ({placeholders})', keys))
+            for cid, key in scoped.items():
+                if key in owners or (cid in owners and owners[cid] != tweet_id):
+                    aliases[cid] = key
+        if not aliases:
+            return items
+        resolved = []
+        for item in items:
+            parent = item.get('parent_comment_id')
+            resolved.append(dict(item, _id=aliases.get(item['_id'], item['_id']),
+                                 parent_comment_id=aliases.get(parent, parent)))
+        return resolved
+
+    @staticmethod
+    def _comment_rows(items, crawl_time):
         rows = []
         for item in items:
             rows.append((
@@ -648,10 +671,20 @@ class TweetDB:
                 json.dumps(item.get('pic_urls', [])) if isinstance(item.get('pic_urls'), list) else (item.get('pic_urls') or '[]'),
                 item.get('created_at_timezone'),
             ))
+        return rows
+
+    def batch_insert_comments(self, items, xueqiu_tweet_id=None):
+        """Insert a list of comment items in a single transaction."""
+        if not items and xueqiu_tweet_id is None:
+            return 0
+        crawl_time = int(time.time())
         with self._lock:
             if not self._acquire_file_lock():
                 raise RuntimeError("DB file lock timeout (batch_insert_comments)")
             try:
+                if xueqiu_tweet_id is not None:
+                    items = self._scope_xueqiu_comments(items, xueqiu_tweet_id)
+                rows = self._comment_rows(items, crawl_time)
                 self.conn.executemany("""
         INSERT OR REPLACE INTO comments
             (id, tweet_id, content, created_at, like_counts,
@@ -958,6 +991,10 @@ class TweetDB:
         with self._lock:
             return {r[0] for r in self.conn.execute(
                 "SELECT id FROM comments WHERE tweet_id=?", (tweet_id,))}
+
+    def get_xueqiu_source_comment_ids(self, tweet_id):
+        """Compare newly fetched xc IDs with this thread's stored occurrences."""
+        return {cid.removesuffix('_' + tweet_id) for cid in self.get_comment_ids(tweet_id)}
 
     def get_comment_counts(self, tweet_ids):
         """Batch counts for cards and crawl responses, independent of source metadata."""

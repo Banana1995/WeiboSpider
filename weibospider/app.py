@@ -655,13 +655,15 @@ def _select_top_xueqiu_items(comments, tweet_id, max_top=MAX_XUEQIU_COMMENTS):
     top_level = []
     flat_replies = []
     for cm in comments:
-        if not isinstance(cm, dict):
+        if not isinstance(cm, dict) or not cm.get('id'):
             continue
-        cid = str(cm.get('id'))
-        if cid in by_id:
-            continue
-        by_id[cid] = cm
-        if cm.get('in_reply_to_comment_id'):
+        by_id.setdefault(str(cm['id']), cm)
+
+    # Reposts may start a thread with a reply whose parent only appears on
+    # the original post. Keep that reply as a visible local thread root.
+    for cm in by_id.values():
+        pid = cm.get('in_reply_to_comment_id')
+        if pid and str(pid) in by_id:
             flat_replies.append(cm)
         else:
             top_level.append(cm)
@@ -675,11 +677,11 @@ def _select_top_xueqiu_items(comments, tweet_id, max_top=MAX_XUEQIU_COMMENTS):
             return str(cm.get('id'))
         parent = by_id.get(str(pid))
         if not parent:
-            return None
+            return str(cm.get('id'))
         return _root_id(parent, depth + 1)
 
     selected = top_level[:max_top]
-    selected_ids = {str(c.get('id')) for c in selected}
+    seen_ids = {str(c['id']) for c in selected}
 
     def _collect_children(cm, out):
         """Recursively collect nested child_comments into `out`."""
@@ -705,6 +707,7 @@ def _select_top_xueqiu_items(comments, tweet_id, max_top=MAX_XUEQIU_COMMENTS):
     for cm in selected:
         cid = str(cm.get('id'))
         item = _xueqiu_comment_to_item(cm, tweet_id)
+        item['parent_comment_id'] = None  # retain reply_comment attribution, not a dangling parent
         item['sort_order'] = seq
         seq += 1
         items.append(item)
@@ -715,6 +718,9 @@ def _select_top_xueqiu_items(comments, tweet_id, max_top=MAX_XUEQIU_COMMENTS):
             if _root_id(r) == cid:
                 children.append(r)
         for child in children:
+            if not child.get('id') or str(child['id']) in seen_ids:
+                continue
+            seen_ids.add(str(child['id']))
             reply_to = child.get('in_reply_to_comment_id')
             reply_to_name = name_by_id.get(str(reply_to)) if reply_to else None
             citem = _xueqiu_comment_to_item(child, tweet_id, reply_to_name=reply_to_name)
@@ -888,7 +894,7 @@ def _crawl_xueqiu_comments(scheduler=None, mode='ps', user_id=None, limit=None):
             items = _select_top_xueqiu_items(all_comments, tweet_id)
             if scheduler is not None and scheduler.xueqiu_comment_cancelled:
                 return {'status': 'cancelled'}
-            comments_before = DB.get_comment_ids(tweet_id)
+            comments_before = DB.get_xueqiu_source_comment_ids(tweet_id)
             if items and mode not in ('incremental', 'missing'):
                 DB.delete_xueqiu_comments(tweet_id)
             DB.batch_insert_comments(items, xueqiu_tweet_id=tweet_id)
@@ -1473,7 +1479,7 @@ def _crawl_single_xueqiu_comments(tweet_id):
         'Accept-Language': 'zh-CN,zh;q=0.9',
     }
 
-    comments_before = DB.get_comment_ids(tweet_id)
+    comments_before = DB.get_xueqiu_source_comment_ids(tweet_id)
     try:
         all_comments, pages = _fetch_xueqiu_comments_v3(xq_id, headers, hot=True)
         for cm in all_comments[:MAX_XUEQIU_COMMENTS]:

@@ -180,6 +180,41 @@ def test_incremental_comments_keep_history_and_retry_older_new_posts(db, monkeyp
     assert db.get_xueqiu_tweets_for_comment_crawl(False, True) == []
 
 
+@pytest.mark.parametrize('order', [('1', '2'), ('2', '1')])
+def test_shared_comments_stay_visible_on_both_original_and_repost(db, monkeypatch, order):
+    for sid in order:
+        post = status(int(sid), '2020-01-01T00:00:00+00:00')
+        db.insert_tweet(app._xueqiu_to_item(post), queue_comment=False)
+    # The repost starts at a reply to an absent parent. Both threads contain
+    # the same upstream IDs, but expose them at different depths.
+    reply = dict(status(20), in_reply_to_comment_id=10, reply_screenName='甲')
+    child = dict(status(30), in_reply_to_comment_id=20)
+    threads = {'1': [dict(status(10), child_comments=[reply, child])],
+               '2': [dict(reply, child_comments=[child]), child]}
+    monkeypatch.setattr(app, '_fetch_xueqiu_comments_v3',
+                        lambda sid, headers, hot: (threads[sid], 1))
+    for expected in (5, 0):
+        new = 0
+        for sid in order:
+            db.queue_xueqiu_comments(['xq' + sid])
+            result = app._crawl_xueqiu_comments(mode='incremental')
+            assert result['status'] == 'completed'
+            new += result['stats']['new']
+        assert new == expected
+        original, = db.get_comments('xq1', sort='hot')
+        repost, = db.get_comments('xq2', sort='hot')
+        assert len(original['sub_comments']) == 2
+        assert repost['reply_comment']['user']['nick_name'] == '甲'
+        assert len(repost['sub_comments']) == 1
+        assert db.get_comment_ids('xq1').isdisjoint(db.get_comment_ids('xq2'))
+        assert db.get_xueqiu_source_comment_ids('xq2') == {'xc20', 'xc30'}
+        assert repost['sub_comments'][0]['parent_comment_id'] == repost['id']
+        assert db.get_xueqiu_source_comment_ids('xq1') == {'xc10', 'xc20', 'xc30'}
+    for tid in ('xq1', 'xq2'):
+        docs = db.conn.execute("SELECT doc_id FROM search_index WHERE source_type='comment' AND tweet_id=?", (tid,))
+        assert {row[0] for row in docs} == db.get_comment_ids(tid)
+
+
 def test_incremental_comment_window_is_beijing_48h_and_all_post_types(db):
     now = datetime.now(timezone.utc)
     for sid, hours in [(1, 47), (2, 49)]:

@@ -48,7 +48,12 @@ const states = {
       {{ result.effective_to || "尚未形成终点" }} ·
       {{ result.days > 0 ? `${result.days} 自然日` : "尚未形成有效计算区间" }}
       <template v-if="result.start_mode === 'baseline'">
-        · 以首个明确日终资产为基准</template
+        ·
+        {{
+          result.opening?.status === "funded"
+            ? "以开户日净转入为基准"
+            : "以首个明确日终资产为基准"
+        }}</template
       >
     </p>
     <dl class="returns-cards">
@@ -99,8 +104,13 @@ const states = {
     <details data-test="return-calculation">
       <summary>查看收益计算明细</summary>
       <p>
-        请求范围：{{ result.requested_from || "首个明确日终资产作为基准" }} 至
-        {{ result.requested_to || "北京时间今天" }}；实际计算边界：
+        请求范围：{{
+          result.requested_from ||
+          (result.opening?.status === "funded"
+            ? "开户日净转入作为基准"
+            : "首个明确日终资产作为基准")
+        }}
+        至 {{ result.requested_to || "北京时间今天" }}；实际计算边界：
         {{ result.effective_from || "未知" }} 日终至
         {{ result.effective_to || "未知" }}
         日终。没有新资产或沿用记录时，不把截止日拉长到今天。
@@ -110,7 +120,7 @@ const states = {
         净流入。转入为正、转出为负；账户内买卖和留存分红不是外部投入。同日选定总资产已含当日资金流，不重复加款。
       </p>
       <p>
-        未指定开始日期时，以首个已知日终资产为基准，排除该日全部资金流；明确开始日期时，取开始日前最后资产，计算边界为开始日前一天日终，包含开始日和截止日资金流。不推断初始资产之前的收益。
+        开户日有总资产时，按当日最后一笔总资产起算；当天只有资金进出且净转入为正、以后有估值时，按当天净转入起算。基准日转账只计算一次。其他账户从首次日终资产起算。自定义区间取开始日前最后资产，包含开始日和截止日资金流。
       </p>
       <p>
         Modified Dietz = 收益 /（期初资产 + Σ 资金流 × 剩余天数 /

@@ -97,6 +97,41 @@ func centsString(value *big.Int) string {
 
 // Only consumes the completed immutable read projection, including its endpoints
 // and flow versions. It never fetches current money or writes valuation history.
+// inceptionFunding returns a calculation-only day-end capital base. Do not
+// invent a recorded valuation or use a later deposit as opening capital for
+// accounts with an incomplete history. Same-day closing assets take priority.
+func inceptionFunding(b AnalysisBasis) *BasisPoint {
+	if b.openingDate == "" || b.Closing == nil || b.Closing.Assets == nil || b.Closing.Date <= b.openingDate {
+		return nil
+	}
+	var source *BasisPoint
+	net := new(big.Int)
+	for i := range b.Points {
+		p := &b.Points[i]
+		if p.Date > b.openingDate {
+			break
+		}
+		if p.Status == "log" {
+			continue
+		}
+		if p.Date < b.openingDate || p.Assets != nil || p.Flow == nil {
+			return nil
+		}
+		net.Add(net, big.NewInt(int64(*p.Flow)))
+		if p.Selected {
+			source = p
+		}
+	}
+	if source == nil || !net.IsInt64() || net.Sign() <= 0 {
+		return nil
+	}
+	opening := *source
+	assets := Money(net.Int64())
+	opening.Assets, opening.Status = &assets, "funded"
+	opening.SourceID, opening.SourceDate, opening.SourceVersion = source.RecordID, source.Date, source.Version
+	return &opening
+}
+
 func calculateMoneyReturns(ctx context.Context, b AnalysisBasis, requestedFrom, requestedTo string) (Returns, error) {
 	r := Returns{Revision: b.Revision, RequestedFrom: requestedFrom, RequestedTo: requestedTo,
 		StartMode: "baseline", NetFlow: "0.00", Warnings: []string{}, Flows: []ReturnFlow{}, InvestorFlows: []InvestorFlow{}}
@@ -118,6 +153,8 @@ func calculateMoneyReturns(ctx context.Context, b AnalysisBasis, requestedFrom, 
 		}
 		d, _ := time.Parse(time.DateOnly, requestedFrom)
 		r.EffectiveFrom = d.AddDate(0, 0, -1).Format(time.DateOnly)
+	} else if funding := inceptionFunding(b); funding != nil {
+		r.Opening, r.EffectiveFrom = funding, funding.Date
 	} else {
 		// The first known daily closing value includes ALL flows on that baseline day.
 		for i := range b.Points {

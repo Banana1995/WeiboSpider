@@ -40,6 +40,7 @@ type BasisChange struct {
 }
 
 type AnalysisBasis struct {
+	openingDate           string        // account inception, not the start of a filtered query
 	AccountID             string        `json:"account_id"`
 	Currency              Currency      `json:"currency"`
 	From                  string        `json:"from"`
@@ -108,6 +109,9 @@ func (s *Store) analysisBasis(ctx context.Context, tx *sql.Tx, id, from, to stri
 			return err
 		}
 		out.Currency = info.Currency
+		if info.OpeningCash == 0 {
+			out.openingDate = info.OpeningDate
+		}
 		var revision int64
 		if err := tx.QueryRowContext(ctx, `SELECT coalesce(max(id),0) FROM audit_log
 			WHERE account_id=? AND (entity_type='account_record' OR (entity_type='account' AND json_extract(metadata_json,'$.reporting_only')=1))`, id).Scan(&revision); err != nil {

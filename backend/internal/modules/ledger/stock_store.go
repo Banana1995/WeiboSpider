@@ -1306,14 +1306,7 @@ func (s *Store) accountCumulativeProfit(ctx context.Context, id, today string, s
 	if err != nil {
 		return nil, err
 	}
-	var opening *BasisPoint
-	for i := range basis.Points {
-		p := &basis.Points[i]
-		if p.Selected && p.Assets != nil {
-			opening = p
-			break
-		}
-	}
+	opening := basis.Returns.Opening
 	if opening == nil || opening.Assets == nil {
 		return nil, nil
 	}

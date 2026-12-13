@@ -110,14 +110,14 @@ func TestReturnsMissingCarryAndTrust(t *testing.T) {
 	basisEntry(t, f, "manual-first", "2020-01-01", "cash_flow", `"20"`, "null")
 	require.Nil(t, basisRead(t, f, "a", "reported", "").Returns.Profit.Value)
 	basisEntry(t, f, "manual-base", "2020-01-02", "asset", "null", `"100"`)
-	require.Equal(t, "no_interval", basisRead(t, f, "a", "reported", "").Returns.Profit.Reason)
+	require.Equal(t, "80.00", *basisRead(t, f, "a", "reported", "").Returns.Profit.Value)
 	basisEntry(t, f, "manual-carry", "2020-01-03", "cash_flow", `"20"`, "null")
 	r := basisRead(t, f, "a", "reported", "").Returns
-	require.Equal(t, "0.00", *r.Profit.Value)
+	require.Equal(t, "80.00", *r.Profit.Value)
 	require.Equal(t, "reference", r.Profit.Status)
 	require.Contains(t, r.Warnings, "carried_assets_unchanged")
 	require.Equal(t, "reference", r.TWR.Status)
-	require.Equal(t, "0.000000000000", *r.TWR.Value)
+	require.Equal(t, "4.000000000000", *r.TWR.Value)
 	require.Contains(t, r.Warnings, "twr_estimated_assets")
 	require.Equal(t, "2020-01-02", r.Closing.SourceDate)
 	basisEntry(t, f, "manual-close", "2020-02-01", "asset", "null", `"120"`)
@@ -141,6 +141,32 @@ func TestReturnsMissingCarryAndTrust(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestFundedOpeningKeepsRawEvidenceAndUsesSubsequentCashFlows(t *testing.T) {
+	f := reportedFixture(t)
+	basisEntry(t, f, "manual-in", "2020-01-01", "cash_flow", `"1200"`, "null")
+	basisEntry(t, f, "manual-out", "2020-01-01", "cash_flow", `"-200"`, "null")
+	basisEntry(t, f, "manual-second", "2020-01-04", "cash_flow", `"150"`, "null")
+	basisEntry(t, f, "manual-asset", "2020-01-06", "asset", "null", `"1050"`)
+	b := basisRead(t, f, "a", "reported", "")
+	r := b.Returns
+	require.Nil(t, b.Points[1].Assets)
+	require.Nil(t, b.Points[1].Record.TotalAssets)
+	require.Equal(t, "funded", r.Opening.Status)
+	require.Equal(t, Money(100000), *r.Opening.Assets)
+	require.Equal(t, "2020-01-01", r.EffectiveFrom)
+	require.Len(t, r.Flows, 1)
+	require.Equal(t, "150.00", r.NetFlow)
+	require.Equal(t, "-100.00", *r.Profit.Value)
+	require.Equal(t, "1050", *r.Denominator)
+	require.Equal(t, "-0.095238095238", *r.Dietz.Value)
+	require.Equal(t, []InvestorFlow{{"2020-01-01", "-1000.00"}, {"2020-01-04", "-150.00"}, {"2020-01-06", "1050.00"}}, r.InvestorFlows)
+	// A supplied closing observation replaces the derived basis without doubling deposits.
+	basisEntry(t, f, "manual-correction", "2020-01-01", "asset", "null", `"900"`)
+	r = basisRead(t, f, "a", "reported", "").Returns
+	require.Equal(t, "reported", r.Opening.Status)
+	require.Equal(t, "0.00", *r.Profit.Value)
 }
 
 func TestReturnsExactHugeMoneyRoundingAndZeroDenominator(t *testing.T) {

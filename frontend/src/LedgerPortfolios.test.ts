@@ -418,7 +418,7 @@ it("shows member contributions on demand and keeps the chosen date range", async
     false,
   );
   await click("自定义");
-  const dates = wrapper.findAll('input[type="date"]');
+  const dates = wrapper.findAll('input[type="text"]');
   await dates[0]!.setValue("2023-07-01");
   await dates[1]!.setValue("2024-01-01");
   await flushPromises();
@@ -436,7 +436,7 @@ it("shows member contributions on demand and keeps the chosen date range", async
   ]);
   await click("整体表现");
   expect(
-    (wrapper.findAll('input[type="date"]')[0]!.element as HTMLInputElement)
+    (wrapper.findAll('input[type="text"]')[0]!.element as HTMLInputElement)
       .value,
   ).toBe("2023-07-01");
   expect(

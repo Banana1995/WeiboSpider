@@ -61,7 +61,7 @@ func annualBasisReturns(ctx context.Context, b AnalysisBasis, code string) (Annu
 		MoneyWeighted: b.Returns.Dietz, TimeWeighted: b.Returns.TWR}
 	out.Annualized = AnnualReturnRow{From: b.Returns.EffectiveFrom, To: b.Returns.EffectiveTo,
 		MoneyWeighted: b.Returns.XIRR, TimeWeighted: b.Returns.TWRAnnualized}
-	first := ""
+	first := b.Returns.EffectiveFrom
 	last := ""
 	for _, p := range b.Points {
 		if p.Selected && p.Assets != nil && first == "" {
@@ -90,7 +90,7 @@ func annualBasisReturns(ctx context.Context, b AnalysisBasis, code string) (Annu
 		if end > b.To {
 			end = b.To
 		}
-		period := AnalysisBasis{Revision: b.Revision, Points: []BasisPoint{}}
+		period := AnalysisBasis{Revision: b.Revision, Points: []BasisPoint{}, openingDate: b.openingDate}
 		for i := range b.Points {
 			p := b.Points[i]
 			if p.Date < start {

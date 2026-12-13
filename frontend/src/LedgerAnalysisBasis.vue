@@ -159,7 +159,7 @@ watch(
       </button>
     </form>
     <p>
-      选择日期后查看账户资产走势和收益；未指定开始日期时，以首个明确日终资产为正常计算基准。
+      选择日期后查看账户资产走势和收益。开户日有净转入、总资产稍后才记录的账户，从开户日净投入起算。
     </p>
     <p v-if="basis.loading" role="status">正在读取分析依据…</p>
     <p v-if="basis.error" role="alert">{{ basis.error }}</p>
@@ -201,7 +201,9 @@ watch(
             {{
               basis.data.opening?.assets ??
               (basis.data.returns.start_mode === "baseline"
-                ? "基准模式：以首个明确日终资产起算"
+                ? basis.data.returns.opening?.status === "funded"
+                  ? "以开户日净转入起算"
+                  : "以首个明确日终资产起算"
                 : "尚无开始日前资产记录")
             }}
           </dd>

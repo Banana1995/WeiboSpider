@@ -32,7 +32,7 @@ type AccountIdentity = Pick<Account, "id" | "currency">;
 export const defaultBenchmarks: BenchmarkCode[] = ["H00300", "usINX"];
 
 export function stockBookCacheKey(a: AccountIdentity): string {
-  return `stock-book-v2|${a.id}|${a.currency}`;
+  return `stock-book-v3|${a.id}|${a.currency}`;
 }
 
 export function stockBookRequest(
@@ -62,7 +62,7 @@ export function accountBasisRequest(
 ): CachedLedgerRequest<AnalysisBasis> {
   const path = `/accounts/${encodeURIComponent(a.id)}/analysis-basis${query({ from, to, include_changes: "0" })}`;
   return {
-    key: `${a.currency}|${path}`,
+    key: `funded|${a.currency}|${path}`,
     read: async (signal) =>
       validateBasis(
         await request<AnalysisBasis>(path, { signal }),
@@ -122,7 +122,7 @@ export function annualReturnsRequest(
     }
   };
   return {
-    key: `${todayShanghai()}|${a.currency}|${path}`,
+    key: `funded|${todayShanghai()}|${a.currency}|${path}`,
     read: async (signal) =>
       validate(await request<AnnualReturns>(path, { signal })),
     readConditional: async (signal, etag) => {

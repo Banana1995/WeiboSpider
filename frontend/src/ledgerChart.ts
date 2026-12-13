@@ -17,6 +17,7 @@ export interface BasisPoint {
   valuation?: ValuationSummary;
 }
 export const pointLabels: Record<string, string> = {
+  funded: "开户日净转入（收益计算基准）",
   reported: "明确记录",
   carried: "最近明确资产加后续净转入，仅供参考",
   unavailable: "缺少资产依据，不补零",

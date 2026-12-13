@@ -22,7 +22,6 @@ import { useLedgerWorkspace } from "./useLedgerWorkspace";
 
 const props = defineProps<{
   account?: Account;
-  defaultImportTarget?: string;
   accounts: Account[];
   instruments: Instrument[];
   instrumentsError: string;
@@ -578,7 +577,6 @@ watch(
       <div class="lp-dialog-body">
         <ImportAccount
           :accounts="accounts"
-          :initial-target="detailAccount?.id ?? defaultImportTarget"
           :disabled="locked"
           @locked="emit('locked', $event)"
           @imported="

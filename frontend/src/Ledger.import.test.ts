@@ -283,7 +283,7 @@ it("explains import scope without displaying implementation warnings", async () 
   await importFile();
   for (const code of preview.warnings)
     expect(wrapper.text()).not.toContain(code);
-  expect(wrapper.text()).toContain("新建账户（使用文件中的名称）");
+  expect(wrapper.text()).toContain("默认用文件中的名称新建账本");
   expect(wrapper.text()).toContain("不改变当前持仓");
   expect(wrapper.text()).not.toContain("申报");
 });
@@ -317,7 +317,6 @@ it("imports into existing holdings without rewriting its name or creating an acc
 
 it("unlocks after disconnect and reopens an ordinary import with a fresh key but the same new-account ID", async () => {
   await start(Ledger);
-  await wrapper.get('[data-test="import-target"]').setValue("");
   const file = await upload();
   uncertain = true;
   await wrapper.get('[data-test="import-submit"]').trigger("click");
@@ -348,6 +347,9 @@ it("unlocks after disconnect and reopens an ordinary import with a fresh key but
   await flushPromises();
   expect(wrapper.text()).toContain("已选回对应目标");
   expect(commits).toHaveLength(1);
+  expect(
+    wrapper.get<HTMLSelectElement>('[data-test="import-target"]').element.value,
+  ).toBe(commits[0]!.path.split("/")[2]);
   await click("导入");
   expect(commits).toHaveLength(2);
   expect(commits[1]!.key).not.toBe(commits[0]!.key);
@@ -375,11 +377,9 @@ it("unlocks after disconnect and reopens an ordinary import with a fresh key but
   ).toBe(false);
 });
 
-it("appends to the selected account and reports added and skipped rows separately", async () => {
+it("appends to an explicitly selected account and reports added and skipped rows separately", async () => {
   await start(Ledger);
-  expect(
-    wrapper.get<HTMLSelectElement>('[data-test="import-target"]').element.value,
-  ).toBe("holdings");
+  await wrapper.get('[data-test="import-target"]').setValue("holdings");
   await upload();
   fetcher.mockResolvedValueOnce(response(preview));
   fetcher.mockResolvedValueOnce(
@@ -425,7 +425,6 @@ it("appends to the selected account and reports added and skipped rows separatel
 
 it("keeps success final when account and import reads fail, and never retries the commit on refresh", async () => {
   await start(Ledger);
-  await wrapper.get('[data-test="import-target"]').setValue("");
   await upload();
   readFailure = true;
   await wrapper.get('[data-test="import-submit"]').trigger("click");
@@ -454,6 +453,7 @@ it.each([{ coordinates: undefined }, { coordinates: [5, 999] }])(
   "keeps the committed counts without guessing rows if mixed diff coordinates are missing or invalid ($coordinates)",
   async ({ coordinates }) => {
     await start(Ledger);
+    await wrapper.get('[data-test="import-target"]').setValue("holdings");
     await upload();
     fetcher.mockResolvedValueOnce(response(preview));
     fetcher.mockResolvedValueOnce(
@@ -766,8 +766,12 @@ it("ignores old account metadata and imported rows after switching to reported",
   ).toBe(false);
 });
 
-it("can close just the import dialog and discard a selected file without writing", async () => {
+it("defaults to a new book even with an active account or open account details, and resets on reopen", async () => {
   await start(Ledger);
+  const target = () =>
+    wrapper.get<HTMLSelectElement>('[data-test="import-target"]');
+  expect(target().element.selectedOptions[0]?.textContent).toBe("新建账本");
+  await target().setValue("holdings");
   await upload();
   await wrapper
     .findAll("dialog[open]")
@@ -777,10 +781,19 @@ it("can close just the import dialog and discard a selected file without writing
   await flushPromises();
   expect(wrapper.find('[data-test="import-file"]').exists()).toBe(false);
   expect(commits).toHaveLength(0);
+  await wrapper
+    .get(`[aria-label="查看${reported.name}账户资料"]`)
+    .trigger("click");
   await click("导入 Excel 账本");
+  expect(target().element.value).toBe("");
   expect(
     wrapper.get('[data-test="import-submit"]').attributes("disabled"),
   ).toBeDefined();
+  await importFile();
+  expect(commits[0]!.body.get("create_account")).toBe("true");
+  expect([holdings.id, reported.id]).not.toContain(
+    commits[0]!.path.split("/")[2],
+  );
 });
 
 it.each([

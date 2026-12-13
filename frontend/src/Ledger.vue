@@ -1512,7 +1512,6 @@ onBeforeUnmount(() => {
       <div class="lp-dialog-body">
         <LedgerManagement
           :accounts="orderedAccounts"
-          :default-import-target="account?.id"
           :instruments="instruments.data ?? []"
           :instruments-error="instruments.error"
           :instruments-loading="instruments.loading"

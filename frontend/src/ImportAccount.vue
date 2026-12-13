@@ -22,7 +22,6 @@ import { validChannelName } from "./ledgerChannels";
 const props = defineProps<{
   accounts: Account[];
   disabled: boolean;
-  initialTarget?: string;
 }>();
 const emit = defineEmits<{
   locked: [value: boolean];
@@ -32,7 +31,7 @@ const file = shallowRef<File>();
 const preview = shallowRef<ImportPreview>();
 const uncertain = ref(false);
 const targetChosen = ref(false);
-const target = ref(props.initialTarget ?? "");
+const target = ref("");
 const loading = ref(false);
 const busy = ref(false);
 const error = ref("");
@@ -54,6 +53,7 @@ function selectFile(chosen: File | undefined) {
   loading.value = false;
   preview.value = undefined;
   file.value = undefined;
+  if (!targetChosen.value) target.value = "";
   error.value = "";
   message.value = "";
   uncertain.value = false;
@@ -170,10 +170,14 @@ async function confirm() {
   } catch {
     /* existing accounts work without storage */
   }
-  // After a reload the parent's default selection may have changed. Prefer
-  // the exact pending ID unless the user explicitly picked another account.
-  if (saved && !targetChosen.value && target.value && target.value !== saved) {
-    target.value = props.accounts.some((a) => a.id === saved) ? saved : "";
+  // Confirm a recovered account before switching away from the new-book default.
+  if (
+    saved &&
+    !targetChosen.value &&
+    !target.value &&
+    props.accounts.some((a) => a.id === saved)
+  ) {
+    target.value = saved;
     error.value =
       "这份文件上次用于新建账户，已选回对应目标。请核对目标后再点导入。";
     return;
@@ -193,7 +197,7 @@ async function confirm() {
     !targetChosen.value &&
     props.accounts.some((a) => a.name === preview.value!.metadata.name)
   ) {
-    error.value = "已有同名账户，请明确选择原账户，或明确选择新建账户。";
+    error.value = "已有同名账户，请选择原账户或「新建账本」。";
     target.value = "?";
     return;
   }
@@ -257,7 +261,7 @@ onBeforeUnmount(() => {
           <option v-if="target === '?'" value="?" disabled>
             请选择目标账户
           </option>
-          <option value="">新建账户（使用文件中的名称）</option>
+          <option value="">新建账本</option>
           <option v-for="a in accounts" :key="a.id" :value="a.id">
             {{ a.name }} · {{ a.currency }}
           </option>
@@ -287,7 +291,7 @@ onBeforeUnmount(() => {
       </div>
     </fieldset>
     <p class="lp-field-hint">
-      再次导入时请选择原账户：只补入新增记录，已导入的会跳过。首次导入请选择新建账户或没有历史记录的账户。
+      默认用文件中的名称新建账本。向已有账户追加记录时，请手动选择原账户，已导入的记录会跳过。
       若要更正旧记录，请在账户记录中编辑；Excel
       里改了金额或备注的行会按新记录处理。
     </p>

@@ -537,6 +537,10 @@ def test_crawl_xueqiu_comments_missing_mode_filters_user_skips_zero_and_resumes(
         return Response({'comments': [], 'next_max_id': -1})
 
     monkeypatch.setattr('urllib.request.urlopen', fetch)
+    sch = CrawlScheduler(None, None, app._crawl_xueqiu, app._crawl_xueqiu_comments)
+    first = sch._execute_xueqiu_comment_job(mode='missing', user_id='42', limit=1)
+    assert first['stats']['tweets'] == 1
+    assert seen_ids == ['3']
     res = app._crawl_xueqiu_comments(mode='missing', user_id='42')
     assert res['status'] == 'completed'
     assert seen_ids == ['3', '1']
@@ -568,6 +572,32 @@ def test_crawl_xueqiu_comments_missing_mode_circuit_breaks_after_5_consecutive_f
     res = app._crawl_xueqiu_comments(mode='missing', user_id='42')
     assert res['status'] == 'failed'
     assert len(attempts) == 5
+
+
+def test_article_detail_failure_still_backfills_archived_posts_for_one_user(db, monkeypatch):
+    db.set_config('xq_user_ids', ['42', '99'])
+    db.set_config('xq_timeline_checkpoint_42', 'xq10')
+    for sid, uid in [(10, '42'), (11, '99')]:
+        db.insert_tweet({'_id': f'xq{sid}', 'user_id': uid, 'platform': 'xueqiu',
+                         'content': '历史帖', 'comments_count': 1}, queue_comment=False)
+
+    def fetch(req, **kw):
+        if 'user_timeline.json' in req.full_url:
+            article = dict(status(13), is_column=True, target='/42/13')
+            return Response({'statuses': [status(12), article], 'maxPage': 1})
+        if req.full_url == 'https://xueqiu.com/42/13':
+            return TextResponse('<html></html>')
+        assert parse_qs(urlparse(req.full_url).query)['id'] == ['10']
+        return Response({'comments': [status(100)], 'next_max_id': -1})
+
+    monkeypatch.setattr('urllib.request.urlopen', fetch)
+    sch = CrawlScheduler(None, None, app._crawl_xueqiu, app._crawl_xueqiu_comments)
+    result = sch._execute_xueqiu_job(mode='full', user_id='42', with_comments=True, comment_mode='missing')
+    assert result['status'] == result['tweets']['status'] == 'failed'
+    assert db.get_config('xq_timeline_checkpoint_42') == 'xq10'
+    assert result['comments']['status'] == 'completed'
+    assert db.get_comment_ids('xq10') == {'xc100'}
+    assert not db.get_comment_ids('xq11')
 
 
 def test_scheduler_single_user_full_crawl_chains_missing_comments_for_that_user():

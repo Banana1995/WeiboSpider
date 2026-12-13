@@ -46,14 +46,15 @@
   - 遇到 404/410 记录告警并降级存摘要；遇到网络/WAF 异常重试一次仍失败则中止本博主并保持旧检查点不推进。
 - `CrawlScheduler.manual_xueqiu(mode='full', user_id=None)`：
   - `mode == 'incremental'`：保持原有帖子→评论（`mode='incremental'`）流程。
-  - `mode == 'full' and user_id`：单博主全量抓完帖子与长文全文后，自动接力执行该博主的 `missing` 评论补抓（跳过 0 评论和已抓帖子，支持断点续抓）。
+  - `mode == 'full' and user_id`：单博主全量抓完帖子与长文全文后，自动接力执行该博主的 `missing` 评论补抓。若因长文详情失败而中断，仍为该博主已入库的帖子补评论，帖子任务保留失败状态且不推进检查点。取消、时间线或写库失败不启动补抓。
   - `mode == 'full' and user_id is None`：全员全量只抓帖子与长文，不自动启动全库评论抓取。
 - `POST /api/crawl/xueqiu-comments` 与 `CrawlScheduler.manual_xueqiu_comments(mode='ps', user_id=None)`：
-  - 透传 `user_id`，支持 `mode='missing'` 单博主断点补抓评论。
+  - `mode='missing'` 需指定 `user_id`，可选正整数 `limit` 限制本次补抓的帖子数。例如 `{"mode":"missing","user_id":"42","limit":100}` 只取该博主最新的 100 篇符合补抓条件的帖子，下次继续跳过已成功处理的帖子。
   - `_crawl_xueqiu_comments` 在 `missing` 模式连续 5 帖失败时触发熔断中止，避免持续撞击风控；单帖手动抓评论成功后同样更新 `comment_crawled_at`。
 
 ## 4. 雪球长文双阅读模式与评论入口（`weibospider/static/index.html`）
 
+- 卡片底栏只显示「评论、转发、赞」。雪球评论数取时间线原帖的 `reply_count`，展开或刷新热评不以本地条数覆盖原帖计数。点「评论」可展开列表并手动抓取。
 - **长文卡片（`is_article && content_html`）**：
   - 徽章区分 `雪球 · 长文`，显示估算字数与阅读分钟数、插图张数及可点击「雪球原文」外链。
   - 独立醒目标题区 `.article-title`，正文 `.article-prose` 放入完整净化富文本（图片自动走 `/api/img` 代理、点击进灯箱，支持 `!800.jpg` 与 `!thumb.jpg` 升级原图 `!raw.jpg`），默认通过 CSS `max-height` + 渐隐遮罩预览前约 3–4 段，确保 `TreeWalker` 划线笔记字符偏移 100% 稳定。

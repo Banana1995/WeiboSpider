@@ -826,13 +826,14 @@ def _fetch_xueqiu_child_comments_v3(parent_id, xq_id, headers, max_pages=30):
     return children
 
 
-def _crawl_xueqiu_comments(scheduler=None, mode='ps', user_id=None):
+def _crawl_xueqiu_comments(scheduler=None, mode='ps', user_id=None, limit=None):
     """Crawl xueqiu comments via api.xueqiu.com v3 (最热 order).
 
     mode='ps' targets xueqiu PS图 posts; 'missing' backfills uncrawled posts
     with upstream comments_count > 0 (resumable); 'incremental' covers the
     last 48 Beijing hours plus queued posts; 'all' targets every xueqiu post.
-    Optional user_id restricts targets to a single blogger.
+    Optional user_id restricts targets to a single blogger. A missing-mode
+    limit applies after filtering, newest first, so the next batch resumes.
     """
     cookie = DB.get_config('xq_cookie', '')
     if not cookie:
@@ -848,6 +849,8 @@ def _crawl_xueqiu_comments(scheduler=None, mode='ps', user_id=None):
         user_id=user_id,
         missing_only=(mode == 'missing'),
     )
+    if mode == 'missing' and limit is not None:
+        targets = targets[:limit]
     _log(f"目标帖子数: {len(targets)}")
     if not targets:
         _log("没有需要抓评论的雪球帖子")
@@ -1012,6 +1015,7 @@ def _crawl_single_xueqiu_user(user_id, cookie, scheduler=None, mode='full', max_
                 except Exception as e:
                     _log(f"[{user_id}] {tweet_id} 长文详情抓取失败: {e}")
                     return {'user_id': user_id, 'status': 'failed',
+                            'failed_stage': 'article_detail',
                             'error': f'雪球长文 {tweet_id} 详情抓取失败',
                             'new': new_count, 'updated': updated_count, 'pages': page}
             try:
@@ -1623,11 +1627,22 @@ def api_crawl_xueqiu_comments():
     if SCHEDULER is None:
         return jsonify({'status': 'error', 'message': 'Scheduler not available'})
     data = request.get_json(silent=True) or {}
+    if not isinstance(data, dict):
+        return jsonify({'status': 'error', 'message': '请求格式错误'}), 400
     mode = data.get('mode', 'ps')
     user_id = data.get('user_id')
+    if mode not in ('ps', 'missing', 'incremental', 'all'):
+        return jsonify({'status': 'error', 'message': '无效的雪球评论抓取模式'}), 400
+    if mode == 'missing' and not str(user_id or '').isdigit():
+        return jsonify({'status': 'error', 'message': '补评论需指定雪球博主'}), 400
     detail = f'mode={mode} user_id={user_id}' if user_id else f'mode={mode}'
+    limit = data.get('limit')
+    if 'limit' in data:
+        if mode != 'missing' or type(limit) is not int or limit < 1:
+            return jsonify({'status': 'error', 'message': '仅补评论可指定正整数 limit'}), 400
+        detail += f' limit={limit}'
     DB.insert_log('crawl', 'xueqiu_comments_' + mode, detail=detail, user='web')
-    return jsonify(SCHEDULER.manual_xueqiu_comments(mode=mode, user_id=user_id))
+    return jsonify(SCHEDULER.manual_xueqiu_comments(mode=mode, user_id=user_id, limit=limit))
 
 
 def _read_log_tail(max_lines=200, log_file=None):

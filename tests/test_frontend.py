@@ -204,16 +204,21 @@ def test_pending_highlight_preserves_existing_highlights():
     assert "clearExisting" not in INDEX_HTML
 
 
-def test_render_card_uses_stored_comment_counts():
-    assert "commentCountLabel(t.comment_counts)" in INDEX_HTML
-    assert "t.comments_count" not in INDEX_HTML
+def test_card_shows_three_metrics_and_keeps_manual_crawl_inside_comments():
+    assert '已抓评论' not in INDEX_HTML
+    actions = INDEX_HTML.split('<div class="card-actions">', 1)[1].split('</div>', 1)[0]
+    assert actions.index('comments-toggle') < actions.index('转发') < actions.index('赞')
+    assert '抓取评论' not in actions
+    assert '抓取评论' in INDEX_HTML.split('<div class="comments-box"', 1)[1].split('comments-box-inner', 1)[0]
 
 
 def test_comment_count_label_does_not_split_comments_and_replies():
     start = INDEX_HTML.index("function commentCountLabel(")
     end = INDEX_HTML.index("\n}", start)
     body = INDEX_HTML[start:end]
-    assert "counts.total" in body
+    assert "评论 " in body
+    assert "t.comments_count" in body and "xueqiu" in body
+    assert "comment_counts?.total" in body
     assert "replies" not in body
     assert "回复" not in body
 

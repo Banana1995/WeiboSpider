@@ -244,7 +244,7 @@ class CrawlScheduler:
         scope = f' (用户 {user_id})' if user_id else ''
         return {'status': 'started', 'message': f'雪球同步已启动{scope}'}
 
-    def manual_xueqiu_comments(self, mode='ps', user_id=None):
+    def manual_xueqiu_comments(self, mode='ps', user_id=None, limit=None):
         """Crawl comments for xueqiu posts. mode='ps', 'missing', 'incremental', or 'all'."""
         if self.crawl_xueqiu_comments_func is None:
             return {'status': 'error', 'message': '雪球评论抓取未配置'}
@@ -253,7 +253,7 @@ class CrawlScheduler:
         self._xq_comment_cancelled = False
         threading.Thread(
             target=self._execute_xueqiu_comment_job,
-            kwargs={'mode': mode, 'user_id': user_id},
+            kwargs={'mode': mode, 'user_id': user_id, 'limit': limit},
             daemon=True,
         ).start()
         scope = f' (用户 {user_id})' if user_id else ''
@@ -301,12 +301,21 @@ class CrawlScheduler:
             result = self.crawl_xueqiu_func(self, **call_kwargs)
             self._xq_last_result = result
             logger.info("Xueqiu crawl finished: %s", result)
-            if with_comments and (result or {}).get('status') == 'completed':
+            post_status = (result or {}).get('status')
+            # Article HTML isn't needed to fetch comments for posts already in
+            # the archive. Only a scoped full crawl may resume after this error.
+            resume_missing = (
+                mode == 'full' and user_id and comment_mode == 'missing'
+                and post_status == 'failed'
+                and any(u.get('user_id') == str(user_id) and u.get('failed_stage') == 'article_detail'
+                        for u in result.get('users', []))
+            )
+            if with_comments and (post_status == 'completed' or resume_missing):
                 if self._xq_cancelled:
                     return {'status': 'cancelled'}
                 comment_result = self._execute_xueqiu_comment_job(
                     mode=comment_mode, reset_cancel=False, user_id=user_id)
-                return {'status': (comment_result or {}).get('status', 'failed'),
+                return {'status': 'failed' if resume_missing else (comment_result or {}).get('status', 'failed'),
                         'tweets': result, 'comments': comment_result}
             return result
         except Exception as e:
@@ -317,7 +326,7 @@ class CrawlScheduler:
             self._xq_running = False
             self._xq_lock.release()
 
-    def _execute_xueqiu_comment_job(self, mode='ps', reset_cancel=True, user_id=None):
+    def _execute_xueqiu_comment_job(self, mode='ps', reset_cancel=True, user_id=None, limit=None):
         if not self._xq_lock.acquire(blocking=False):
             logger.warning("Xueqiu comment crawl already running, skip")
             return {'status': 'skipped', 'message': '雪球抓取正在运行中'}
@@ -329,6 +338,8 @@ class CrawlScheduler:
             call_kwargs = {'mode': mode}
             if user_id is not None:
                 call_kwargs['user_id'] = user_id
+            if limit is not None:
+                call_kwargs['limit'] = limit
             result = self.crawl_xueqiu_comments_func(self, **call_kwargs)
             self._xq_comment_last_result = result
             logger.info("Xueqiu comment crawl finished: %s", result)

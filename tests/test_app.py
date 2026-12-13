@@ -685,8 +685,8 @@ class TestXueqiuMultiAuthorConfigAPI:
         calls = []
 
         class FakeScheduler:
-            def manual_xueqiu_comments(self, mode='ps', user_id=None):
-                calls.append((mode, user_id))
+            def manual_xueqiu_comments(self, mode='ps', user_id=None, limit=None):
+                calls.append((mode, user_id, limit))
                 return {'status': 'started', 'message': 'ok'}
 
         old = app_module.SCHEDULER
@@ -695,6 +695,12 @@ class TestXueqiuMultiAuthorConfigAPI:
             rv = client.post('/api/crawl/xueqiu-comments',
                              json={'mode': 'missing', 'user_id': '7368170779'})
             assert rv.status_code == 200
-            assert calls == [('missing', '7368170779')]
+            path = '/api/crawl/xueqiu-comments'
+            assert client.post(path, json={'mode': 'missing', 'user_id': '42', 'limit': 10}).status_code == 200
+            for invalid in (0, -1, True, '10', None):
+                assert client.post(path, json={'mode': 'missing', 'user_id': '42', 'limit': invalid}).status_code == 400
+            assert client.post(path, json={'mode': 'missing', 'limit': 10}).status_code == 400
+            assert client.post(path, json={'mode': 'all', 'user_id': '42', 'limit': 10}).status_code == 400
+            assert calls == [('missing', '7368170779', None), ('missing', '42', 10)]
         finally:
             app_module.SCHEDULER = old

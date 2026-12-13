@@ -115,13 +115,12 @@ body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-
 .lightbox .lb-close { position: fixed; top: 16px; right: 24px; color: #fff; font-size: 40px; cursor: pointer; line-height: 1; opacity: 0.8; user-select: none; }
 .lightbox .lb-close:hover { opacity: 1; }
 .lightbox .lb-loading { color: #fff; font-size: 14px; }
-.card-actions { display: flex; gap: 16px; color: #999; font-size: 12px; align-items: center; }
+.card-actions { display: flex; gap: 16px; color: #64748b; font-size: 12px; align-items: center; }
 
 /* Comments */
-.comments-toggle { color: #4a9eff; cursor: pointer; font-size: 12px; user-select: none; }
-.comments-toggle:hover { text-decoration: underline; }
-.crawl-comments-btn { margin-left: auto; color: #4a9eff; cursor: pointer; font-size: 12px; user-select: none; }
-.crawl-comments-btn:hover { text-decoration: underline; }
+.comments-toggle, .crawl-comments-btn { background: none; border: 0; padding: 0; color: #1766b6; cursor: pointer; font: inherit; font-size: 12px; }
+.comments-toggle:hover, .crawl-comments-btn:hover { text-decoration: underline; }
+.crawl-comments-btn { display: block; margin-left: auto; padding: 10px 10px 0; }
 .comments-box { display: none; background: #f8f9fa; border-radius: 8px; margin-top: 8px; max-height: 350px; overflow-y: auto; }
 .comments-box-inner { padding: 10px; }
 .comments-box.open { display: block; }
@@ -741,7 +740,7 @@ mark { background: #fff3a3; color: inherit; padding: 0 1px; border-radius: 2px; 
       </article>
       <section class="reader-comments" aria-label="文章热评">
         <div class="reader-comments-head">
-          <h3>最热评论 <span id="reader-comments-count" style="font-weight:normal;color:#64748b;font-size:12px;"></span></h3>
+          <h3>最热评论</h3>
           <button type="button" class="btn-article-expand" id="reader-crawl-comments-btn" onclick="crawlReaderComments()">抓取 / 刷新评论</button>
         </div>
         <div class="reader-comments-list" id="reader-comments-list"></div>
@@ -1276,9 +1275,19 @@ function jumpToPage() {
   goToPage(p);
 }
 
-function commentCountLabel(counts) {
-  if (!counts) return '已抓评论 —';
-  return `已抓评论 ${counts.total}`;
+function commentCountLabel(t) {
+  // 雪球的热评列表只覆盖部分评论，不能用列表长度替换原帖计数。
+  const source = t.platform === 'xueqiu' ? t.comments_count : null;
+  return `评论 ${source ?? t.comment_counts?.total ?? '—'}`;
+}
+
+function updateCommentCount(tweetId, data) {
+  const t = renderedTweetsById.get(tweetId);
+  if (!t) return;
+  if (data.comment_counts) t.comment_counts = data.comment_counts;
+  if (data.tweet?.comments_count != null) t.comments_count = data.tweet.comments_count;
+  const toggle = document.querySelector(`.card[data-id="${tweetId}"] .comments-toggle`);
+  if (toggle) toggle.textContent = commentCountLabel(t);
 }
 
 function renderOriginalPostLink(t) {
@@ -1517,7 +1526,6 @@ async function openArticleReader(tweetId) {
   $('reader-body').innerHTML = t.content_html
     ? renderArticleHtml(t.content_html)
     : `<p style="white-space:pre-wrap">${esc(t.content || '')}</p>`;
-  $('reader-comments-count').textContent = '';
   $('reader-comments-list').innerHTML = '<div class="comment" style="color:#94a3b8">加载评论中...</div>';
   $('reader-scroll').scrollTop = 0;
   $('article-reader-overlay').classList.add('show');
@@ -1527,7 +1535,8 @@ async function openArticleReader(tweetId) {
     const resp = await fetch(`/api/tweets/${encodeURIComponent(tweetId)}`);
     if (!resp.ok || activeReaderTweetId !== tweetId) return;
     const data = await resp.json();
-    renderReaderComments(data.comments || [], data.comment_counts);
+    updateCommentCount(tweetId, data);
+    renderReaderComments(data.comments || []);
   } catch(e) {
     if (activeReaderTweetId === tweetId) {
       $('reader-comments-list').innerHTML = '<div class="comment" style="color:#e74c3c">评论加载失败</div>';
@@ -1535,12 +1544,10 @@ async function openArticleReader(tweetId) {
   }
 }
 
-function renderReaderComments(comments, counts) {
-  const countEl = $('reader-comments-count');
-  if (counts) countEl.textContent = `(${counts.total} 条)`;
+function renderReaderComments(comments) {
   const listEl = $('reader-comments-list');
   if (!comments || !comments.length) {
-    listEl.innerHTML = '<div class="comment" style="color:#94a3b8">暂无已抓评论，可点击右上角「抓取 / 刷新评论」获取热评</div>';
+    listEl.innerHTML = '<div class="comment" style="color:#64748b">暂无热评，可点击「抓取 / 刷新评论」获取</div>';
     return;
   }
   listEl.innerHTML = comments.map(c => renderComment(c)).join('');
@@ -1559,12 +1566,9 @@ async function crawlReaderComments() {
       toast(data.error || '评论抓取失败', true);
       return;
     }
-    renderReaderComments(data.comments || [], data.comment_counts);
-    const cached = renderedTweetsById.get(tweetId);
-    if (cached && data.comment_counts) cached.comment_counts = data.comment_counts;
-    const cardToggle = document.querySelector(`.card[data-id="${tweetId}"] .comments-toggle`);
-    if (cardToggle && data.comment_counts) cardToggle.textContent = commentCountLabel(data.comment_counts);
-    toast(`已获取 ${data.count} 条评论（新增 ${data.new_count} 条）`);
+    updateCommentCount(tweetId, data);
+    if (activeReaderTweetId === tweetId) renderReaderComments(data.comments || []);
+    toast(`新增 ${data.new_count || 0} 条评论`);
   } catch(e) {
     toast('评论抓取失败', true);
   } finally {
@@ -1592,7 +1596,7 @@ function renderCard(t, container) {
   card.dataset.id = t.id;
 
   const pics = (typeof t.pic_urls === 'string' ? JSON.parse(t.pic_urls || '[]') : (t.pic_urls || []));
-  const commentCount = commentCountLabel(t.comment_counts);
+  const commentCount = commentCountLabel(t);
   const anns = t.annotations_list || [];
 
   let badgeClass = t.platform === 'xueqiu' ? 'xueqiu' : 'weibo';
@@ -1655,12 +1659,12 @@ function renderCard(t, container) {
       ${t.retweet_content ? renderRetweet(t) : ''}
       ${extraPics.length ? `<div class="card-images">${extraPics.map(p => `<img src="${esc(proxyImg(p))}" loading="lazy" referrerpolicy="no-referrer">`).join('')}</div>` : ''}
       <div class="card-actions">
+        <button type="button" class="comments-toggle" onclick="toggleComments(this, '${t.id}')">${esc(commentCount)}</button>
         <span>转发 ${t.reposts_count}</span>
         <span>赞 ${t.attitudes_count}</span>
-        <span class="comments-toggle" onclick="toggleComments(this, '${t.id}')">${commentCount}</span>
-        <span class="crawl-comments-btn" onclick="crawlComments('${t.id}', this)">抓取评论</span>
       </div>
       <div class="comments-box" id="comments-${t.id}">
+        <button type="button" class="crawl-comments-btn" onclick="crawlComments('${t.id}', this)">抓取评论</button>
         <div class="comments-box-inner">
           <div class="comment" style="color:#aaa">加载中...</div>
         </div>
@@ -1792,11 +1796,10 @@ async function toggleComments(el, id) {
       const data = await resp.json();
       const comments = data.comments || [];
       inner.innerHTML = comments.length === 0
-        ? '<div class="comment" style="color:#aaa">暂无评论</div>'
+        ? '<div class="comment" style="color:#64748b">暂无本地评论，点击「抓取评论」获取热评</div>'
         : comments.map(c => renderComment(c)).join('');
       linkifyWeiboImages(inner);
-      const toggle = document.querySelector(`.card[data-id="${id}"] .comments-toggle`);
-      if (toggle) toggle.textContent = commentCountLabel(data.comment_counts);
+      updateCommentCount(id, data);
     } catch(e) {
       delete inner.dataset.loaded;
       inner.innerHTML = '<div class="comment" style="color:#aaa">加载失败</div>';
@@ -1808,7 +1811,7 @@ async function toggleComments(el, id) {
 async function crawlComments(tweetId, btn) {
   const origText = btn.textContent;
   btn.textContent = '抓取中...';
-  btn.style.pointerEvents = 'none';
+  btn.disabled = true;
   try {
     const resp = await fetch(`/api/tweets/${tweetId}/crawl-comments`, { method: 'POST' });
     const data = await resp.json();
@@ -1823,16 +1826,15 @@ async function crawlComments(tweetId, btn) {
           : comments.map(c => renderComment(c)).join('');
         linkifyWeiboImages(inner);
       }
-      const toggle = document.querySelector(`.card[data-id="${tweetId}"] .comments-toggle`);
-      if (toggle) toggle.textContent = commentCountLabel(data.comment_counts);
+      updateCommentCount(tweetId, data);
       box.classList.add('open');
-      toast(data.comment_counts.total === 0 ? '暂无可抓取的评论' : `新增 ${data.new_count || 0} 条，${commentCountLabel(data.comment_counts)}`);
+      toast(data.comment_counts.total === 0 ? '暂无可抓取的评论' : `新增 ${data.new_count || 0} 条评论`);
     } else {
       toast(data.error || '抓取失败', true);
     }
   } catch(e) { toast('请求失败', true); }
   btn.textContent = origText;
-  btn.style.pointerEvents = '';
+  btn.disabled = false;
 }
 
 function renderRetweet(t) {
@@ -3160,6 +3162,7 @@ async function locateComment(tweetId, docId) {
         ? '<div class="comment" style="color:#aaa">暂无评论</div>'
         : comments.map(c => renderComment(c)).join('');
       linkifyWeiboImages(inner);
+      updateCommentCount(tweetId, data);
     } catch (e) {
       delete inner.dataset.loaded;
       inner.innerHTML = '<div class="comment" style="color:#aaa">加载失败</div>';

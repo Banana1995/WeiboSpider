@@ -10,6 +10,26 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestShanghaiETFStatementAliases(t *testing.T) {
+	s, _ := mcpFixture(t)
+	for alias, code := range map[string]string{
+		"300ETF": "510300", "500ETF": "510500", "中概互联": "513050",
+		"标普ETF": "513650", "中证红利": "515080",
+	} {
+		for _, query := range []string{alias, code, "sh" + code} {
+			result, err := s.SearchInstruments(t.Context(), MCPInstrumentQuery{Query: query})
+			require.NoError(t, err)
+			require.Equal(t, "listed_fund_catalog", result.Source)
+			require.Len(t, result.Items, 1)
+			require.Equal(t, code, result.Items[0].Code)
+			require.Equal(t, CNY, result.Items[0].Currency)
+		}
+		require.True(t, (MCPInstrumentSelector{"SH", code}).valid())
+		require.False(t, (MCPInstrumentSelector{"SZ", code}).valid())
+		require.False(t, isSubscriptionFund("SH", code))
+	}
+}
+
 func TestGridEquipmentETFSearchQuoteAndHistoricalTrade(t *testing.T) {
 	s, _ := mcpFixture(t)
 	want := InstrumentSearchItem{"电网设备ETF华夏", "SZ", "159326", CNY}

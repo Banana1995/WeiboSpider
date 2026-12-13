@@ -112,7 +112,7 @@ func TestInstrumentSearchFiltering(t *testing.T) {
 		markets                     []string
 	}{
 		{"empty", "999999", `{"stock":[],"fund":[]}`, "", nil},
-		{"fund", "510300", `{"stock":[{"code":"sh510300","name":"ETF","type":"JJ"}],"fund":[{"code":"510300"}]}`, "", nil},
+		{"uncatalogued fund", "510050", `{"stock":[{"code":"sh510050","name":"ETF","type":"JJ"}],"fund":[{"code":"510050"}]}`, "", nil},
 		{"unknown", "600519", searchJSON("sh600519", "GP-NEW"), "", nil},
 		{"other market", "600519", searchJSON("bj600519", "GP-A"), "", nil},
 		{"index", "000001", `{"stock":[{"code":"sh000001","name":"index","type":"ZS"},{"code":"sz000001","name":"bank","type":"GP-A"}],"fund":[]}`,

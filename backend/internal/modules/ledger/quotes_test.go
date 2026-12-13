@@ -50,7 +50,7 @@ func TestStockMappingAndRows(t *testing.T) {
 		require.Equal(t, tc.currency, rows[symbol].Quote.Currency)
 	}
 	for _, i := range []Instrument{
-		{Market: "US", Code: "123456", Currency: USD}, {Market: "TEST", Code: "600000", Currency: CNY}, {Market: "SH", Code: "510300", Currency: CNY},
+		{Market: "US", Code: "123456", Currency: USD}, {Market: "TEST", Code: "600000", Currency: CNY}, {Market: "SH", Code: "510050", Currency: CNY},
 		{Market: "SZ", Code: "159001", Currency: CNY}, {Market: "HK", Code: "700", Currency: HKD}, {Market: "SH", Code: "60000x", Currency: CNY},
 	} {
 		_, code := quoteSymbol(i)

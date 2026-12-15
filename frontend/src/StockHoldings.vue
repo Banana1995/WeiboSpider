@@ -373,22 +373,6 @@ const signed = (s: string | null) =>
     ? "—"
     : `${stockTone(s) === "stock-gain" ? "+" : ""}${holdingMoney(s)}`;
 const percent = (s: string | null) => (s == null ? "—" : `${s}%`);
-// Auto dividends keep the whole-position quantity while a manual amount may
-// cover only this account's shares. Derive the amount-implied shares so the
-// display never pairs 700 shares with a 600-share amount.
-function dividendShares(e: StockEntry): string | null {
-  if (!e.event || !e.event.per_share) return null;
-  const amount = e.amount.replace(".", "");
-  const per = e.event.per_share.replace(".", "");
-  if (!/^\d+$/.test(amount) || !/^\d+$/.test(per)) return null;
-  const a = BigInt(amount);
-  const p = BigInt(per);
-  if (p === 0n) return null;
-  const scaled = (a * 10_000_000_000n) / p;
-  return `${scaled / 1_000_000n}.${(scaled % 1_000_000n)
-    .toString()
-    .padStart(6, "0")}`;
-}
 const settlement = (e: StockEntry) =>
   !e.event
     ? ""
@@ -403,7 +387,19 @@ const settlement = (e: StockEntry) =>
           !!read.data?.cash_date &&
           e.event.pay_date > read.data.cash_date
         ? "待补汇率"
-        : "已到派息日";
+        : "";
+function dividendDescription(e: StockEntry) {
+  if (!e.event) return "现金分红";
+  // The entry captures entitled shares; the cash amount may be rounded or corrected.
+  const { per_share, currency } = e.event;
+  const unit = { CNY: "元", HKD: "港元", USD: "美元" }[currency];
+  const rate = holdingNumber(per_share);
+  const basis =
+    /[1-9]/.test(per_share) && /[1-9]/.test(e.quantity)
+      ? `${appMode ? maskMoney(rate) : rate} ${unit}/股 × ${holdingNumber(e.quantity)} 股`
+      : "现金分红";
+  return [basis, settlement(e)].filter(Boolean).join(" · ");
+}
 onBeforeUnmount(() => {
   clearInterval(cacheTimer);
   document.removeEventListener("visibilitychange", onVisibilityChange);
@@ -1376,9 +1372,8 @@ defineExpose({ load, openAction, refreshPrices });
                       股息红利税扣款
                     </template>
                     <template v-else>
-                      现金分红<template v-if="e.event">
-                        · {{ settlement(e) }}</template
-                      >
+                      {{ dividendDescription(e) }}
+                      <template v-if="e.override"> · 已手工更正</template>
                     </template>
                   </span>
                 </div>
@@ -1628,14 +1623,11 @@ defineExpose({ load, openAction, refreshPrices });
                   ><small>手续费 {{ holdingNumber(e.fee, 2) }}</small></template
                 ><template v-else
                   ><strong>{{
-                    e.kind === "tax" ? "股息红利税扣款" : "现金分红"
+                    e.kind === "tax" ? "股息红利税扣款" : dividendDescription(e)
                   }}</strong
                   ><small v-if="e.event"
-                    >{{ holdingNumber(dividendShares(e) ?? e.quantity) }} 股 ×
-                    {{ holdingNumber(e.event.per_share) }} ·
+                    >{{ e.event.pay_date }} 派息 ·
                     {{ e.override ? "已手工更正" : "公告金额" }}</small
-                  ><small v-if="e.event"
-                    >{{ e.event.pay_date }} 派息 · {{ settlement(e) }}</small
                   ></template
                 ><small v-if="e.note && !e.event">{{ e.note }}</small
                 ><small

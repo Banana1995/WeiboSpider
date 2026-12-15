@@ -119,7 +119,7 @@ it("shows historical channel shares under a single automatic dividend", async ()
       amount: "1.00",
       quantity: "4.000000",
       fee: "0.00",
-      price: "0.250000",
+      price: "0.251000",
       fx: "1.00000000",
       voided: false,
       note: "",
@@ -130,7 +130,7 @@ it("shows historical channel shares under a single automatic dividend", async ()
         market: "SH",
         code: item.instrument.code,
         currency: "CNY",
-        per_share: "0.250000",
+        per_share: "0.251000",
         record_date: "2025-03-05",
         ex_date: "2025-03-06",
         pay_date: "2025-03-06",
@@ -146,6 +146,10 @@ it("shows historical channel shares under a single automatic dividend", async ()
   await start(data);
   await wrapper.get(".stock-row").trigger("click");
   expect(wrapper.findAll(".stock-trade-row")).toHaveLength(1);
+  // 4 shares earned 1.004, paid as 1.00; today's holding is 10 shares.
+  expect(wrapper.get(".stock-trade-values strong").text()).toBe(
+    "0.251 元/股 × 4 股",
+  );
   const detail = wrapper.get(".dividend-channels");
   expect(detail.text()).toContain("2025-03-05");
   expect(

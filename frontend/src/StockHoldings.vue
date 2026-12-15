@@ -373,32 +373,14 @@ const signed = (s: string | null) =>
     ? "—"
     : `${stockTone(s) === "stock-gain" ? "+" : ""}${holdingMoney(s)}`;
 const percent = (s: string | null) => (s == null ? "—" : `${s}%`);
-const settlement = (e: StockEntry) =>
-  !e.event
-    ? ""
-    : e.event.pay_date > (read.data?.as_of ?? "")
-      ? "待到账"
-      : !/[1-9]/.test(e.fx) &&
-          !(
-            read.data?.cash_balances?.length &&
-            ((e.event.market === "SZ" && e.event.code.startsWith("200")) ||
-              (e.event.market === "SH" && e.event.code.startsWith("900")))
-          ) &&
-          !!read.data?.cash_date &&
-          e.event.pay_date > read.data.cash_date
-        ? "待补汇率"
-        : "";
 function dividendDescription(e: StockEntry) {
-  if (!e.event) return "现金分红";
+  if (!e.event || !/[1-9]/.test(e.event.per_share) || !/[1-9]/.test(e.quantity))
+    return "现金分红";
   // The entry captures entitled shares; the cash amount may be rounded or corrected.
   const { per_share, currency } = e.event;
   const unit = { CNY: "元", HKD: "港元", USD: "美元" }[currency];
   const rate = holdingNumber(per_share);
-  const basis =
-    /[1-9]/.test(per_share) && /[1-9]/.test(e.quantity)
-      ? `${appMode ? maskMoney(rate) : rate} ${unit}/股 × ${holdingNumber(e.quantity)} 股`
-      : "现金分红";
-  return [basis, settlement(e)].filter(Boolean).join(" · ");
+  return `${appMode ? maskMoney(rate) : rate} ${unit}/股 × ${holdingNumber(e.quantity)} 股`;
 }
 onBeforeUnmount(() => {
   clearInterval(cacheTimer);
@@ -1371,10 +1353,7 @@ defineExpose({ load, openAction, refreshPrices });
                     <template v-else-if="e.kind === 'tax'">
                       股息红利税扣款
                     </template>
-                    <template v-else>
-                      {{ dividendDescription(e) }}
-                      <template v-if="e.override"> · 已手工更正</template>
-                    </template>
+                    <template v-else>{{ dividendDescription(e) }}</template>
                   </span>
                 </div>
                 <div class="m-trade-right">
@@ -1624,11 +1603,7 @@ defineExpose({ load, openAction, refreshPrices });
                 ><template v-else
                   ><strong>{{
                     e.kind === "tax" ? "股息红利税扣款" : dividendDescription(e)
-                  }}</strong
-                  ><small v-if="e.event"
-                    >{{ e.event.pay_date }} 派息 ·
-                    {{ e.override ? "已手工更正" : "公告金额" }}</small
-                  ></template
+                  }}</strong></template
                 ><small v-if="e.note && !e.event">{{ e.note }}</small
                 ><small
                   v-if="

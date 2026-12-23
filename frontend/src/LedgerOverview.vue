@@ -58,18 +58,34 @@ import {
   type BenchmarkCode,
 } from "./ledgerBenchmark";
 
+export interface OverviewHeroMetrics {
+  view: "personal" | "manager";
+  latestAssets: string | null | undefined;
+  profit: ReturnMetric | undefined;
+  rate: ReturnMetric | undefined;
+  annual: ReturnMetric | undefined;
+  effectiveFrom: string;
+  effectiveTo: string;
+  loading: boolean;
+}
+
 const props = defineProps<{
   account: Pick<Account, "id" | "name" | "currency"> & {
     opening_date?: string;
   };
   portfolio?: Portfolio;
   refreshKey: number;
+  embedded?: boolean;
+  externalView?: "personal" | "manager";
+  collapseAnnual?: boolean;
 }>();
 const emit = defineEmits<{
   locate: [event: { id: string; date: string; accountId: string }];
   account: [id: string];
   ready: [id: string];
   loading: [id: string];
+  "update:view": [view: "personal" | "manager"];
+  metrics: [metrics: OverviewHeroMetrics];
 }>();
 
 type BenchmarkRead = {
@@ -91,6 +107,7 @@ const titleID = computed(() =>
   props.portfolio ? `portfolio-income-${props.account.id}` : "income-title",
 );
 const annualOpened = ref(false);
+const embeddedAnnualOpen = ref(false);
 const basisDetails = ref<HTMLDetailsElement>();
 const fxSheetOpen = ref(false);
 const basisSheetOpen = ref(false);
@@ -132,7 +149,18 @@ const range = ref("all");
 const today = ref(todayShanghai());
 const customFrom = ref("");
 const customTo = ref(today.value);
-const view = ref<"personal" | "manager">("personal");
+const view = ref<"personal" | "manager">(props.externalView ?? "personal");
+watch(
+  () => props.externalView,
+  (next) => {
+    if (next && next !== view.value) view.value = next;
+  },
+);
+watch(view, (next) => {
+  if (props.externalView !== undefined && next !== props.externalView) {
+    emit("update:view", next);
+  }
+});
 const chartMode = ref<"rate" | "profit" | "assets">("rate");
 const bounds = computed(() => {
   const year = today.value.slice(0, 4);
@@ -458,6 +486,7 @@ watch(
   () => props.account.id,
   () => {
     range.value = "all";
+    embeddedAnnualOpen.value = false;
     today.value = todayShanghai();
     customFrom.value = "";
     customTo.value = today.value;
@@ -496,6 +525,22 @@ watch(benchmarkErrors, (errors, _, onCleanup) => {
   }, 15000);
   onCleanup(() => clearInterval(timer));
 });
+watch(
+  () => ({
+    view: view.value,
+    latestAssets: summary.data?.latest_assets,
+    profit: result.value?.profit,
+    rate: rate.value,
+    annual: annual.value,
+    effectiveFrom: result.value?.effective_from ?? "",
+    effectiveTo: result.value?.effective_to ?? "",
+    loading: basis.loading,
+  }),
+  (payload) => {
+    if (props.embedded && !props.portfolio) emit("metrics", payload);
+  },
+  { immediate: true, deep: true },
+);
 watch([() => props.refreshKey, cacheEpoch], () => {
   today.value = todayShanghai();
   benchmarkRanges.clear();
@@ -509,96 +554,103 @@ watch([() => props.refreshKey, cacheEpoch], () => {
 
 <template>
   <template v-if="appMode && !portfolio">
-    <section class="lp-income m-returns-card" :aria-labelledby="titleID">
-      <div class="m-returns-head">
-        <div class="m-segment" role="group" aria-label="收益视角">
-          <button
-            type="button"
-            class="m-segment-btn"
-            :aria-pressed="view === 'personal'"
-            @click="view = 'personal'"
-          >
-            个人视角
-          </button>
-          <button
-            type="button"
-            class="m-segment-btn"
-            :aria-pressed="view === 'manager'"
-            @click="view = 'manager'"
-          >
-            基金经理视角
-          </button>
-        </div>
-        <span class="m-returns-range">{{
-          singleValuation
-            ? singleValuation.date
-            : result?.effective_from && result?.effective_to
-              ? `${result.effective_from} ~ ${result.effective_to}`
-              : "暂无区间"
-        }}</span>
-      </div>
-
-      <h2 :id="titleID" class="sr-only">收益曲线</h2>
-
-      <div class="m-returns-hero">
-        <div class="m-returns-primary">
-          <span class="m-kv-label">{{
-            view === "personal" ? "资金加权收益率" : "时间加权收益率"
+    <section
+      class="lp-income m-returns-card"
+      :class="{ 'm-returns-embedded': embedded }"
+      :aria-labelledby="titleID"
+    >
+      <template v-if="!embedded">
+        <div class="m-returns-head">
+          <div class="m-segment" role="group" aria-label="收益视角">
+            <button
+              type="button"
+              class="m-segment-btn"
+              :aria-pressed="view === 'personal'"
+              @click="view = 'personal'"
+            >
+              个人视角
+            </button>
+            <button
+              type="button"
+              class="m-segment-btn"
+              :aria-pressed="view === 'manager'"
+              @click="view = 'manager'"
+            >
+              基金经理视角
+            </button>
+          </div>
+          <span class="m-returns-range">{{
+            singleValuation
+              ? singleValuation.date
+              : result?.effective_from && result?.effective_to
+                ? `${result.effective_from} ~ ${result.effective_to}`
+                : "暂无区间"
           }}</span>
-          <strong
-            class="m-returns-rate"
-            :class="
-              rate?.value
-                ? rate.value.startsWith('-')
-                  ? 'stock-loss'
-                  : 'stock-gain'
-                : ''
-            "
-            >{{ metricText(rate) }}</strong
-          >
         </div>
-        <div class="m-returns-annual" data-test="annual-return">
-          <span class="m-kv-label">{{
-            view === "personal" ? "XIRR 年化" : "TWR 年化"
-          }}</span>
-          <strong
-            :class="
-              annual?.value
-                ? annual.value.startsWith('-')
-                  ? 'stock-loss'
-                  : 'stock-gain'
-                : ''
-            "
-            >{{ metricText(annual) }}</strong
-          >
-        </div>
-      </div>
 
-      <div class="m-returns-sub">
-        <div class="lp-assets">
-          <span>账本总资产 ({{ account.currency }})</span>
-          <strong>{{
-            maskMoney(wholeMoney(summary.data?.latest_assets))
-          }}</strong>
+        <h2 :id="titleID" class="sr-only">收益曲线</h2>
+
+        <div class="m-returns-hero">
+          <div class="m-returns-primary">
+            <span class="m-kv-label">{{
+              view === "personal" ? "资金加权收益率" : "时间加权收益率"
+            }}</span>
+            <strong
+              class="m-returns-rate"
+              :class="
+                rate?.value
+                  ? rate.value.startsWith('-')
+                    ? 'stock-loss'
+                    : 'stock-gain'
+                  : ''
+              "
+              >{{ metricText(rate) }}</strong
+            >
+          </div>
+          <div class="m-returns-annual" data-test="annual-return">
+            <span class="m-kv-label">{{
+              view === "personal" ? "XIRR 年化" : "TWR 年化"
+            }}</span>
+            <strong
+              :class="
+                annual?.value
+                  ? annual.value.startsWith('-')
+                    ? 'stock-loss'
+                    : 'stock-gain'
+                  : ''
+              "
+              >{{ metricText(annual) }}</strong
+            >
+          </div>
         </div>
-        <div>
-          <span>区间收益 ({{ account.currency }})</span>
-          <strong
-            :class="
-              result?.profit.value
-                ? result.profit.value.startsWith('-')
-                  ? 'stock-loss'
-                  : 'stock-gain'
-                : ''
-            "
-            >{{
-              result?.profit.value
-                ? maskMoney(signedWholeMoney(result.profit.value))
-                : "—"
-            }}</strong
-          >
+
+        <div class="m-returns-sub">
+          <div class="lp-assets">
+            <span>账本总资产 ({{ account.currency }})</span>
+            <strong>{{
+              maskMoney(wholeMoney(summary.data?.latest_assets))
+            }}</strong>
+          </div>
+          <div>
+            <span>区间收益 ({{ account.currency }})</span>
+            <strong
+              :class="
+                result?.profit.value
+                  ? result.profit.value.startsWith('-')
+                    ? 'stock-loss'
+                    : 'stock-gain'
+                  : ''
+              "
+              >{{
+                result?.profit.value
+                  ? maskMoney(signedWholeMoney(result.profit.value))
+                  : "—"
+              }}</strong
+            >
+          </div>
         </div>
-      </div>
+      </template>
+      <h2 v-else :id="titleID" class="sr-only">收益曲线</h2>
 
       <p v-if="summary.error" class="lp-error" role="alert">
         {{ errorText(summary.error) }}
@@ -609,7 +661,16 @@ watch([() => props.refreshKey, cacheEpoch], () => {
 
       <div class="m-chart-controls">
         <div class="m-mode-row">
-          <span class="m-chart-label">收益走势</span>
+          <div class="m-chart-title-wrap">
+            <span class="m-chart-label">收益走势</span>
+            <span v-if="embedded" class="m-returns-range">{{
+              singleValuation
+                ? singleValuation.date
+                : result?.effective_from && result?.effective_to
+                  ? `${result.effective_from} ~ ${result.effective_to}`
+                  : ""
+            }}</span>
+          </div>
           <div class="m-mode-pills" aria-label="曲线指标">
             <button
               type="button"
@@ -737,8 +798,20 @@ watch([() => props.refreshKey, cacheEpoch], () => {
       <p v-if="warnings.length" class="m-returns-warn">
         {{ warnings.join(" ") }}
       </p>
+      <button
+        v-if="embedded && collapseAnnual"
+        type="button"
+        class="m-annual-fold-trigger"
+        :aria-expanded="embeddedAnnualOpen"
+        data-test="embedded-annual-toggle"
+        @click="embeddedAnnualOpen = !embeddedAnnualOpen"
+      >
+        <span>年度收益对比</span>
+        <span>{{ embeddedAnnualOpen ? "收起 ▴" : "展开对比 ▾" }}</span>
+      </button>
     </section>
     <LedgerAnnualReturns
+      v-if="!embedded || !collapseAnnual || embeddedAnnualOpen"
       :account="account"
       :refresh-key="refreshKey"
       :view="view"

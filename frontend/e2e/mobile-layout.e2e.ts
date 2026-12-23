@@ -2,12 +2,13 @@ import { expect, test, type Page } from "@playwright/test";
 import { randomUUID } from "node:crypto";
 
 // 移动端 App 完整 E2E 回归（390×844 触控视口，连接真实隔离 Go 后端，不碰生产账本）：
-// 覆盖普通手机网页、App 模式悬浮毛玻璃 5 Tab（组合/持仓/收益/记录/我的）、
-// 顶部纯净全宽账户条（无眼睛/刷新按钮）、下拉刷新、多账户左右滑动切换与防误触、
-// 账户组合视图（毛玻璃总览卡+占比条+三态走势+成员贡献展开+钻取持仓+返回组合胶囊+合并资金抽屉+组合左右滑动）、
-// 底部抽屉全体验收（点击遮罩关闭 / 拖正文下拉关闭 / Android 返回键关闭）、
-// 系统返回键栈导航（抽屉 → 组合钻取 → 非根 Tab → 持仓根页）、
-// 横向渠道条、多币种持仓、排序/筛选抽屉、个股/清仓详情、收益曲线、年度对比、记录与个人中心隐私遮罩及零横向溢出。
+// 覆盖普通手机网页、App 模式悬浮毛玻璃双岛底栏（[组合|账户] + [⇄ 切账户]）、
+// 极简顶栏（身份锚点胶囊 + 右上角记录/隐私眼/头像）、下拉刷新、零横向切户误触、
+// 全量切换抽屉（L0 组合直达 + 星标置顶 + 按归属/按资产/按币种 + 已归档折叠）、
+// 单账户一镜到底融合视图（统一资产收益 Hero + 紧凑走势 + 折叠/自适应年度对比 + 渠道分布 + 持仓 + 页底记录入口）、
+// 账户组合视图（双视图环形图 + 成员钻取 + 返回胶囊 + 合并资金抽屉）、
+// 底部抽屉全体验收（点击遮罩 / 正文下拉 / Android 返回键）与系统返回键栈导航、
+// 记录抽屉与筛选、头像设置与归档恢复、304/轻量报价缓存及零横向溢出。
 test.use({
   viewport: { width: 390, height: 844 },
   isMobile: true,
@@ -413,39 +414,57 @@ test.describe.serial("mobile ledger app end-to-end", () => {
     await expectNoHorizontalOverflow(page);
   });
 
-  test("record-only accounts show the dated balance instead of a zero stock projection after switching, reload and resume", async ({
+  async function openSwitcherAndPickAccount(page: Page, accountId: string) {
+    await page.locator('[data-test="app-switcher-btn"]').click();
+    const switcher = page.locator('[data-test="mobile-account-switcher"]');
+    await expect(switcher).toBeVisible();
+    await switcher
+      .locator(`[data-test="switcher-account-${accountId}"]`)
+      .click();
+    await expect(switcher).toHaveCount(0);
+  }
+
+  test("record-only accounts show the dated balance and auto-expanded annual returns without empty holdings card", async ({
     page,
   }) => {
     await page.context().addCookies(setupCookies);
     await page.goto("/ledger?app=1");
-    const strip = page.locator('[data-test="app-account-strip"]');
     const hero = page.locator(".m-hero-card:visible").first();
     for (const viewport of [
       { width: 360, height: 800 },
       { width: 430, height: 932 },
     ]) {
       await page.setViewportSize(viewport);
-      await strip.getByRole("tab", { name: /稳健定投账户/ }).click();
+      await openSwitcherAndPickAccount(page, fundAccountID);
       await expect(hero).toContainText("账本总资产");
       await expect(hero.locator(".m-hero-figure")).toHaveText("152,000.00");
       await expect(
         hero.locator('[data-test="asset-observation"]'),
       ).toContainText("2025-12-31");
+      await expect(
+        hero.locator('[data-test="hero-account-profit"]'),
+      ).toContainText("+32,000");
       await expect(hero.locator(".m-hero-stat-val")).toHaveText([
         "120,000",
         "0",
-        "+32,000",
+        "2 条",
       ]);
+      // 纯快照户不展示尴尬的「暂无股票持仓」空卡，并自动展开年度对比
+      await expect(page.getByText("当前账户暂无股票持仓。")).toHaveCount(0);
+      await expect(page.locator(".m-annual-card")).toBeVisible();
       await expectNoHorizontalOverflow(page);
-      await strip.getByRole("tab", { name: /空观察账户/ }).click();
+
+      await openSwitcherAndPickAccount(page, emptyAccountID);
       await expect(hero).toContainText("暂无总资产记录");
       await expect(hero).not.toContainText("152,000");
-      await strip.getByRole("tab", { name: /A股主账户/ }).click();
+
+      await openSwitcherAndPickAccount(page, cnAccountID);
       await expect(hero).toContainText("持仓市值");
       await expect(hero).toContainText("现金余额");
+      await expect(hero).toContainText("当前仓位");
       await page.reload();
     }
-    await strip.getByRole("tab", { name: /稳健定投账户/ }).click();
+    await openSwitcherAndPickAccount(page, fundAccountID);
     await expect(hero).toContainText("152,000.00");
     const fetched = page.waitForResponse(
       (r) =>
@@ -459,59 +478,98 @@ test.describe.serial("mobile ledger app end-to-end", () => {
     await expect(hero).toContainText("152,000.00");
   });
 
-  test("app mode uses 5-tab glass dock, pure full-width topbar, pull-to-refresh, and swipe switching", async ({
+  test("app mode uses floating dual-island dock, unified holdings+returns flow, and rich grouped switcher sheet", async ({
     page,
   }) => {
     await loginPage(page);
     await page.goto("/ledger?app=1");
 
-    // 精简壳层：悬浮毛玻璃 5 Tab（组合/持仓/收益/记录/我的），默认持仓，顶栏无眼睛/刷新按钮，无原生 select
+    // 精简壳层：悬浮双岛底栏（[组合|账户] + [⇄ 切账户]），无旧 5 Tab、无顶栏滚条、无圆点、无原生 select
     await expect(page.getByText("个人投资账本")).toHaveCount(0);
     await expect(page.getByText("微博管理")).toHaveCount(0);
     await expect(page.getByText("管理账户")).toHaveCount(0);
-    await expect(page.getByRole("button", { name: "隐藏金额" })).toHaveCount(0);
-    await expect(page.getByRole("button", { name: "刷新行情" })).toHaveCount(0);
-    const tabbar = page.locator('[data-test="app-tabbar"]');
-    await expect(tabbar.locator("button")).toHaveCount(5);
-    await expect(tabbar.getByRole("button", { name: "持仓" })).toHaveAttribute(
-      "aria-current",
-      "page",
+    await expect(page.locator('[data-test="app-account-strip"]')).toHaveCount(
+      0,
     );
-    await expect(tabbar.getByRole("button", { name: "记一笔" })).toHaveCount(0);
+    await expect(page.locator('[data-test="app-account-dots"]')).toHaveCount(0);
     await expect(page.locator("select:visible")).toHaveCount(0);
 
-    // 首屏同时可见毛玻璃 Hero 卡、紧凑横向渠道分布条与持仓第一行
-    const maotaiRow = page.getByRole("button", {
-      name: "查看贵州茅台持仓详情",
-    });
-    await expect(maotaiRow).toBeVisible();
-    const maotaiBox = await maotaiRow.boundingBox();
-    expect(maotaiBox).not.toBeNull();
-    expect(maotaiBox!.y).toBeLessThan(680);
-    await expectNoHorizontalOverflow(page);
+    const dock = page.locator('[data-test="app-tabbar"]');
+    await expect(dock.locator("button")).toHaveCount(3);
+    await expect(
+      dock.locator('[data-test="dock-scope-account"]'),
+    ).toHaveAttribute("aria-selected", "true");
+    await expect(dock.locator('[data-test="app-switcher-btn"]')).toContainText(
+      "4",
+    );
 
-    // 卡片金额四舍五入为整数，账户总资金下方三列均匀分布不截断，第 3 列展示全账户累计收益
-    await expect(page.locator(".m-hero-figure strong").first()).toHaveText(
+    // 极简顶栏：左侧当前账户锚点 + 右侧记录/隐私眼/头像
+    const anchor = page.locator('[data-test="app-account-anchor"]');
+    await expect(anchor).toContainText("A股主账户");
+    await expect(anchor).toContainText("CNY");
+    await expect(page.locator('[data-test="app-open-records"]')).toBeVisible();
+    await expect(
+      page.locator('[data-test="app-privacy-toggle"]'),
+    ).toBeVisible();
+    await expect(
+      page.locator('[data-test="app-profile-trigger"]'),
+    ).toBeVisible();
+
+    // 统一单账户 Hero 卡：总资金、累计收益、收益率、年化 + 持仓市值/现金余额/当前仓位
+    const hero = page.locator(".m-unified-hero");
+    await expect(hero.locator(".m-hero-figure strong")).toHaveText(
       /^\d{1,3}(,\d{3})*$/,
     );
-    const statVals = page.locator(".m-hero-card .m-hero-stat-val");
+    await expect(
+      hero.locator('[data-test="hero-account-profit"] strong'),
+    ).toHaveText(/^[+-]?\d{1,3}(,\d{3})*$/);
+    const statVals = hero.locator(".m-hero-stat-val");
     await expect(statVals.nth(0)).toHaveText(/^\d{1,3}(,\d{3})*$/);
     await expect(statVals.nth(1)).toHaveText("20,000");
-    await expect(
-      page.locator('[data-test="hero-account-profit"] .m-hero-stat-label'),
-    ).toHaveText("累计收益");
-    await expect(statVals.nth(2)).toHaveText(/^[+-]?\d{1,3}(,\d{3})*$/);
+    await expect(statVals.nth(2)).toHaveText(/^\d+\.\d%$/);
     const clippedStats = await statVals.evaluateAll(
       (nodes) =>
         nodes.filter((el) => el.scrollWidth > el.clientWidth + 1).length,
     );
     expect(clippedStats).toBe(0);
+
+    // 同一页自然呈现紧凑收益走势卡（含可折叠年度对比）+ 券商渠道 + 持仓列表 + 页底记录入口
+    await expect(page.locator(".m-returns-embedded")).toBeVisible();
+    await expect(page.locator(".lp-chart canvas").first()).toBeVisible();
+    // 股票账本户年度对比默认折叠，点击展开并支持切换指数与查看全部
+    await expect(page.locator(".m-annual-card")).toHaveCount(0);
+    await page.locator('[data-test="embedded-annual-toggle"]').click();
+    await expect(page.locator(".m-annual-card")).toBeVisible();
+    await page.locator(".m-benchmark-trigger").first().click();
+    const bmSheet = page.getByRole("dialog");
+    await expect(bmSheet.getByText("选择对比指数")).toBeVisible();
+    await bmSheet.getByRole("button", { name: /标普500/ }).click();
+    await expect(page.locator(".m-benchmark-trigger").first()).toContainText(
+      "标普500",
+    );
+    await page.getByRole("button", { name: "全部 ›" }).click();
+    await expect(page.getByRole("dialog")).toBeVisible();
+    await page.goBack();
+    await expect(page.locator("dialog[open]")).toHaveCount(0);
+    await page.locator('[data-test="embedded-annual-toggle"]').click();
+    await expect(page.locator(".m-annual-card")).toHaveCount(0);
+
+    const maotaiRow = page.getByRole("button", {
+      name: "查看贵州茅台持仓详情",
+    });
+    await expect(maotaiRow).toBeVisible();
     await expect(maotaiRow.locator(".m-holding-val")).toHaveText(
       /^\d{1,3}(,\d{3})*$/,
     );
+    await expect(
+      page.locator('[data-test="open-records-footer"]'),
+    ).toBeVisible();
+    await expectNoHorizontalOverflow(page);
 
+    // 回到顶部截取首屏融合视图，再验证顶部下拉刷新
+    await page.evaluate(() => window.scrollTo(0, 0));
     await page.screenshot({
-      path: "/tmp/ledger-v4-holdings.png",
+      path: "/tmp/ledger-v6-unified-account.png",
       fullPage: false,
     });
 
@@ -520,116 +578,61 @@ test.describe.serial("mobile ledger app end-to-end", () => {
     await expect(page.locator(".m-ptr-indicator")).toBeVisible();
     await expect(page.locator(".m-ptr-indicator")).toContainText("正在刷新");
 
-    const strip = page.locator('[data-test="app-account-strip"]');
-    // 在横向渠道条内部滑动不应误触账户切换
-    await dispatchTouchSwipe(page, ".m-ch-rail", 280, 320, 90, 322);
-    await expect(strip.getByRole("tab", { name: /A股主账户/ })).toHaveAttribute(
-      "aria-selected",
-      "true",
-    );
+    // 取消主画布左右滑动切户：在 Hero / 走势图 / 渠道条上左滑均不会意外切走账户
+    await dispatchTouchSwipe(page, ".m-unified-hero", 310, 200, 80, 204);
+    await dispatchTouchSwipe(page, ".lp-chart", 280, 340, 100, 342);
+    await dispatchTouchSwipe(page, ".m-ch-rail", 280, 520, 90, 522);
+    await expect(anchor).toContainText("A股主账户");
 
-    // 主区域左滑切换到港美股账户 -> 空观察账户 -> 右滑切回
-    await dispatchTouchSwipe(page, ".m-swipe-stage", 310, 200, 80, 204);
+    // 拇指区打开全量切换抽屉：验证组合直达、按归属分组、星标置顶、按资产降序、按币种与 2 步直达切换
+    await dock.locator('[data-test="app-switcher-btn"]').click();
+    const switcher = page.locator('[data-test="mobile-account-switcher"]');
+    await expect(switcher).toBeVisible();
     await expect(
-      strip.getByRole("tab", { name: /港美股账户/ }),
-    ).toHaveAttribute("aria-selected", "true");
+      switcher.locator('[data-test="switcher-portfolio-pf-1-core"]'),
+    ).toBeVisible();
+    await expect(
+      switcher.locator(`[data-test="switcher-account-${cnAccountID}"]`),
+    ).toContainText("460,000");
+
+    // 点星标置顶「港美股账户」，顶部立即出现「常用置顶」分区
+    await switcher.locator(`[data-test="switcher-pin-${hkAccountID}"]`).click();
+    await expect(
+      switcher.locator('[data-test="switcher-section-pinned"]'),
+    ).toContainText("港美股账户");
+
+    await page.screenshot({
+      path: "/tmp/ledger-v6-switcher-sheet.png",
+      fullPage: false,
+    });
+
+    // 切换「按资产降序」与「按币种」
+    await switcher.locator('[data-test="switcher-mode-assets"]').click();
+    await expect(
+      switcher.locator('[data-test="switcher-section-assets"]'),
+    ).toBeVisible();
+    await switcher.locator('[data-test="switcher-mode-currency"]').click();
+    await expect(
+      switcher.locator('[data-test="switcher-section-currency"]'),
+    ).toHaveCount(3);
+    await switcher.locator('[data-test="switcher-mode-group"]').click();
+
+    // 直接选择「港美股账户」：2 步直达，顶栏和内容同步切换
+    await switcher
+      .locator(`[data-test="switcher-account-${hkAccountID}"]`)
+      .click();
+    await expect(switcher).toHaveCount(0);
+    await expect(anchor).toContainText("港美股账户");
+    await expect(anchor).toContainText("HKD");
     await expect(page.getByText("美团-W").first()).toBeVisible();
 
-    await dispatchTouchSwipe(page, ".m-swipe-stage", 310, 200, 80, 202);
-    await expect(
-      strip.getByRole("tab", { name: /空观察账户/ }),
-    ).toHaveAttribute("aria-selected", "true");
-    await expect(page.getByText("当前账户暂无股票持仓。")).toBeVisible();
-
-    await dispatchTouchSwipe(page, ".m-swipe-stage", 80, 200, 310, 204);
-    await expect(
-      strip.getByRole("tab", { name: /港美股账户/ }),
-    ).toHaveAttribute("aria-selected", "true");
-
-    // 纵向滚动不误触
-    await dispatchTouchSwipe(page, ".m-swipe-stage", 200, 480, 186, 220);
-    await expect(
-      strip.getByRole("tab", { name: /港美股账户/ }),
-    ).toHaveAttribute("aria-selected", "true");
-
-    // 顶部账户条直切回 A股主账户
-    await strip.getByRole("tab", { name: /A股主账户/ }).click();
-    await expect(strip.getByRole("tab", { name: /A股主账户/ })).toHaveAttribute(
-      "aria-selected",
-      "true",
-    );
-
-    // 账户边界继续滑动切换底部 Tab：持仓(首账户)右滑 -> 组合(末组合) -> 左滑回持仓(首账户)
-    await dispatchTouchSwipe(page, ".m-swipe-stage", 80, 200, 310, 204);
-    await expect(tabbar.getByRole("button", { name: "组合" })).toHaveAttribute(
-      "aria-current",
-      "page",
-    );
-    await expect(
-      page
-        .locator('[data-test="app-portfolio-strip"]')
-        .getByRole("tab", { name: /港股精选组合/ }),
-    ).toHaveAttribute("aria-selected", "true");
-
-    await dispatchTouchSwipe(
-      page,
-      ".m-portfolios-screen .m-swipe-stage",
-      310,
-      200,
-      80,
-      204,
-    );
-    await expect(tabbar.getByRole("button", { name: "持仓" })).toHaveAttribute(
-      "aria-current",
-      "page",
-    );
-    await expect(strip.getByRole("tab", { name: /A股主账户/ })).toHaveAttribute(
-      "aria-selected",
-      "true",
-    );
-
-    // 切到末账户「稳健定投账户」后继续左滑 -> 收益(首账户) -> 右滑回持仓(末账户)
-    await strip.getByRole("tab", { name: /稳健定投账户/ }).click();
-    await expect(
-      strip.getByRole("tab", { name: /稳健定投账户/ }),
-    ).toHaveAttribute("aria-selected", "true");
-    await dispatchTouchSwipe(page, ".m-swipe-stage", 310, 200, 80, 204);
-    await expect(tabbar.getByRole("button", { name: "收益" })).toHaveAttribute(
-      "aria-current",
-      "page",
-    );
-    await expect(strip.getByRole("tab", { name: /A股主账户/ })).toHaveAttribute(
-      "aria-selected",
-      "true",
-    );
-    await dispatchTouchSwipe(page, ".m-swipe-stage", 80, 200, 310, 204);
-    await expect(tabbar.getByRole("button", { name: "持仓" })).toHaveAttribute(
-      "aria-current",
-      "page",
-    );
-    await expect(
-      strip.getByRole("tab", { name: /稳健定投账户/ }),
-    ).toHaveAttribute("aria-selected", "true");
-
-    // 记录(末账户)继续左滑 -> 我的 -> 右滑回记录(末账户)
-    await tabbar.getByRole("button", { name: "记录" }).click();
-    await expect(
-      strip.getByRole("tab", { name: /稳健定投账户/ }),
-    ).toHaveAttribute("aria-selected", "true");
-    await dispatchTouchSwipe(page, ".m-swipe-stage", 310, 200, 80, 204);
-    await expect(tabbar.getByRole("button", { name: "我的" })).toHaveAttribute(
-      "aria-current",
-      "page",
-    );
-    await expect(page.locator(".m-profile-view")).toBeVisible();
-    await dispatchTouchSwipe(page, ".m-swipe-stage", 80, 260, 310, 264);
-    await expect(tabbar.getByRole("button", { name: "记录" })).toHaveAttribute(
-      "aria-current",
-      "page",
-    );
-    await expect(
-      strip.getByRole("tab", { name: /稳健定投账户/ }),
-    ).toHaveAttribute("aria-selected", "true");
+    // 点顶栏锚点也可拉起切换抽屉并切回「A股主账户」
+    await anchor.click();
+    await expect(switcher).toBeVisible();
+    await switcher
+      .locator(`[data-test="switcher-account-${cnAccountID}"]`)
+      .click();
+    await expect(anchor).toContainText("A股主账户");
   });
 
   test("bottom sheets dismiss via scrim tap, body swipe-down, and Android back button", async ({
@@ -715,20 +718,18 @@ test.describe.serial("mobile ledger app end-to-end", () => {
     await expect(page.locator("dialog[open]")).toHaveCount(0);
   });
 
-  test("portfolios tab supports swipe switching, 3 chart modes, member drill-down, basis sheet, and back stack", async ({
+  test("portfolios scope supports switcher selection, 3 chart modes, pie chart, member drill-down, basis sheet, and back stack", async ({
     page,
   }) => {
     await loginPage(page);
     await page.goto("/ledger?app=1");
 
-    const tabbar = page.locator('[data-test="app-tabbar"]');
-    await tabbar.getByRole("button", { name: "组合" }).click();
+    const dock = page.locator('[data-test="app-tabbar"]');
+    const anchor = page.locator('[data-test="app-account-anchor"]');
+    await dock.locator('[data-test="dock-scope-portfolios"]').click();
 
-    const pfStrip = page.locator('[data-test="app-portfolio-strip"]');
-    await expect(pfStrip).toBeVisible();
-    await expect(
-      pfStrip.getByRole("tab", { name: /核心总组合/ }),
-    ).toHaveAttribute("aria-selected", "true");
+    await expect(anchor).toContainText("核心总组合");
+    await expect(anchor).toContainText("组合");
     await expect(page.locator(".m-portfolio-hero")).toBeVisible();
     await expect(page.locator(".m-portfolio-bar")).toBeVisible();
     await expect(
@@ -738,7 +739,7 @@ test.describe.serial("mobile ledger app end-to-end", () => {
     await expectNoHorizontalOverflow(page);
 
     await page.screenshot({
-      path: "/tmp/ledger-v4-portfolios.png",
+      path: "/tmp/ledger-v6-portfolios.png",
       fullPage: false,
     });
 
@@ -766,208 +767,126 @@ test.describe.serial("mobile ledger app end-to-end", () => {
     await expect(pie.locator(".m-pie-center-name")).toHaveText("区间净收益");
     await contrib.getByRole("button", { name: "资产占比" }).click();
 
-    // 展开成员贡献明细并截屏检查成员卡片、年度对比与底部入口
+    // 展开成员贡献明细
     await contrib
       .getByRole("button", { name: /查看明细/ })
       .first()
       .click();
     await expect(contrib.getByText("统计区间").first()).toBeVisible();
-    await contrib.scrollIntoViewIfNeeded();
-    await page.screenshot({
-      path: "/tmp/ledger-v4-portfolios-members.png",
-      fullPage: false,
-    });
 
     // 打开合并资金记录与计算说明抽屉，并点击遮罩收起
     await page.getByRole("button", { name: /合并资金记录与计算说明/ }).click();
     const basisSheet = page.getByRole("dialog");
     await expect(basisSheet).toBeVisible();
     await expect(basisSheet.getByText("Modified Dietz")).toBeVisible();
-    await page.screenshot({
-      path: "/tmp/ledger-v4-portfolio-basis.png",
-      fullPage: false,
-    });
     await page
       .locator('[data-test="sheet-scrim"]')
       .click({ position: { x: 195, y: 40 } });
     await expect(page.locator("dialog[open]")).toHaveCount(0);
 
-    // 左滑切换到第二个组合「港股精选组合」，再右滑切回
-    await dispatchTouchSwipe(
-      page,
-      ".m-portfolios-screen .m-swipe-stage",
-      310,
-      200,
-      80,
-      202,
-    );
-    await expect(
-      pfStrip.getByRole("tab", { name: /港股精选组合/ }),
-    ).toHaveAttribute("aria-selected", "true");
-    await dispatchTouchSwipe(
-      page,
-      ".m-portfolios-screen .m-swipe-stage",
-      80,
-      200,
-      310,
-      202,
-    );
-    await expect(
-      pfStrip.getByRole("tab", { name: /核心总组合/ }),
-    ).toHaveAttribute("aria-selected", "true");
+    // 通过切换抽屉切换到第二个组合「港股精选组合」，再切回「核心总组合」
+    await anchor.click();
+    const switcher = page.locator('[data-test="mobile-account-switcher"]');
+    await switcher.locator('[data-test="switcher-portfolio-pf-2-hk"]').click();
+    await expect(anchor).toContainText("港股精选组合");
+    await anchor.click();
+    await switcher
+      .locator('[data-test="switcher-portfolio-pf-1-core"]')
+      .click();
+    await expect(anchor).toContainText("核心总组合");
 
-    // 钻取进入成员「A股主账户」持仓，验证返回胶囊与两级 Android 返回键栈
+    // 钻取进入成员「A股主账户」，验证返回胶囊与两级 Android 返回键栈
     await contrib.getByRole("button", { name: "查看A股主账户" }).click();
     await expect(
       page.getByRole("button", { name: /返回「核心总组合」/ }),
     ).toBeVisible();
-    await expect(tabbar.getByRole("button", { name: "持仓" })).toHaveAttribute(
-      "aria-current",
-      "page",
-    );
-    await page.evaluate(() => window.scrollTo(0, 0));
-    await page.screenshot({
-      path: "/tmp/ledger-v4-drilldown.png",
-      fullPage: false,
-    });
+    await expect(
+      dock.locator('[data-test="dock-scope-account"]'),
+    ).toHaveAttribute("aria-selected", "true");
 
-    // 第一次返回键：从成员持仓回到「组合」Tab
+    // 第一次返回键：从成员账户回到「组合」视角
     await page.goBack();
-    await expect(tabbar.getByRole("button", { name: "组合" })).toHaveAttribute(
-      "aria-current",
-      "page",
-    );
-    await expect(pfStrip).toBeVisible();
+    await expect(
+      dock.locator('[data-test="dock-scope-portfolios"]'),
+    ).toHaveAttribute("aria-selected", "true");
+    await expect(anchor).toContainText("核心总组合");
 
-    // 第二次返回键：从「组合」Tab 回到根「持仓」Tab（不退出页面）
+    // 第二次返回键：从「组合」回到根「账户」视角（不退出页面）
     await page.goBack();
-    await expect(tabbar.getByRole("button", { name: "持仓" })).toHaveAttribute(
-      "aria-current",
-      "page",
-    );
+    await expect(
+      dock.locator('[data-test="dock-scope-account"]'),
+    ).toHaveAttribute("aria-selected", "true");
     expect(page.url()).toContain("/ledger?app=1");
   });
 
-  test("returns tab and annual comparison render natively without overflow or chart swipe conflict", async ({
+  test("records sheet, topbar privacy toggle, profile sheet, archive lifecycle, mixed pie, and native login", async ({
     page,
   }) => {
     await loginPage(page);
     await page.goto("/ledger?app=1");
 
-    const tabbar = page.locator('[data-test="app-tabbar"]');
-    const strip = page.locator('[data-test="app-account-strip"]');
-    await tabbar.getByRole("button", { name: "收益" }).click();
+    const dock = page.locator('[data-test="app-tabbar"]');
+    const anchor = page.locator('[data-test="app-account-anchor"]');
 
-    await expect(page.locator(".m-returns-card")).toBeVisible();
-    await expect(page.locator(".lp-chart canvas").first()).toBeVisible();
-    await expect(page.locator(".m-annual-card")).toBeVisible();
-    await expect(page.locator("select:visible")).toHaveCount(0);
-    await expectNoHorizontalOverflow(page);
-
-    await page.screenshot({
-      path: "/tmp/ledger-v4-returns.png",
-      fullPage: false,
-    });
-
-    // 拖动曲线画布不应切走账户
-    await dispatchTouchSwipe(page, ".lp-chart", 280, 340, 100, 342);
-    await expect(strip.getByRole("tab", { name: /A股主账户/ })).toHaveAttribute(
-      "aria-selected",
-      "true",
-    );
-
-    // 指数对比选择器抽屉（无原生 select）
-    await page.locator(".m-benchmark-trigger").first().click();
-    const bmSheet = page.getByRole("dialog");
-    await expect(bmSheet.getByText("选择对比指数")).toBeVisible();
-    await bmSheet.getByRole("button", { name: /标普500/ }).click();
-    await expect(page.locator(".m-benchmark-trigger").first()).toContainText(
-      "标普500",
-    );
-
-    // 切换视角、指标和查看全部年度对比抽屉
-    await page.getByRole("button", { name: "基金经理视角" }).click();
-    await page.getByRole("button", { name: "累计收益" }).click();
-    await page.getByRole("button", { name: "全部 ›" }).click();
-    await expect(page.getByRole("dialog")).toBeVisible();
-    // 按返回键先关闭年度抽屉，再按一次返回键回到持仓 Tab
-    await page.goBack();
-    await expect(page.locator("dialog[open]")).toHaveCount(0);
-    await page.goBack();
-    await expect(tabbar.getByRole("button", { name: "持仓" })).toHaveAttribute(
-      "aria-current",
-      "page",
-    );
-    await expectNoHorizontalOverflow(page);
-  });
-
-  test("records tab, profile tab, privacy persistence across holdings & portfolios, and native login", async ({
-    page,
-  }) => {
-    await loginPage(page);
-    await page.goto("/ledger?app=1");
-
-    const tabbar = page.locator('[data-test="app-tabbar"]');
-    await tabbar.getByRole("button", { name: "记录" }).click();
-    const recordsSection = page.locator('[data-test="account-records"]');
-    await expect(recordsSection.getByText("年末盘点")).toBeVisible();
-    await expect(recordsSection.getByText("期初转入")).toBeVisible();
+    // 顶栏「记录」按钮打开记录抽屉，验证明细、筛选与清除
+    await page.locator('[data-test="app-open-records"]').click();
+    const recordsSheet = page.locator('[data-test="app-records-sheet"]');
+    await expect(recordsSheet).toBeVisible();
+    await expect(recordsSheet.getByText("年末盘点")).toBeVisible();
+    await expect(recordsSheet.getByText("期初转入")).toBeVisible();
     await expect(
-      recordsSection.getByRole("button", { name: /新增/ }),
+      recordsSheet.getByRole("button", { name: /新增/ }),
     ).toHaveCount(0);
     await expectNoHorizontalOverflow(page);
 
     await page.screenshot({
-      path: "/tmp/ledger-v4-records.png",
+      path: "/tmp/ledger-v6-records-sheet.png",
       fullPage: false,
     });
 
-    // 筛选与清除
-    await recordsSection.getByRole("button", { name: "筛选" }).click();
-    const filterForm = recordsSection.locator(".m-filter-panel");
+    await recordsSheet.getByRole("button", { name: "筛选" }).click();
+    const filterForm = recordsSheet.locator(".m-filter-panel");
     await filterForm.locator("input.ld-input").first().fill("2025-01-01");
     await filterForm.getByRole("button", { name: "应用筛选" }).click();
-    await expect(recordsSection.getByText("年末盘点")).toBeVisible();
-    await expect(recordsSection.getByText("期初转入")).toHaveCount(0);
-    await recordsSection
+    await expect(recordsSheet.getByText("年末盘点")).toBeVisible();
+    await expect(recordsSheet.getByText("期初转入")).toHaveCount(0);
+    await recordsSheet
       .locator(".m-active-filter")
       .getByRole("button", { name: "清除" })
       .click();
-    await expect(recordsSection.getByText("期初转入")).toBeVisible();
+    await expect(recordsSheet.getByText("期初转入")).toBeVisible();
+    await page.goBack();
+    await expect(page.locator("dialog[open]")).toHaveCount(0);
 
-    // 在记录 Tab 下左滑切换账户，自动载入新账户流水
-    await dispatchTouchSwipe(page, ".m-swipe-stage", 310, 320, 80, 324);
-    await expect(recordsSection.getByText("港股初始资金")).toBeVisible();
-
-    // 底部悬浮栏直接切换「我的」Tab（零页面重载）
-    await tabbar.getByRole("button", { name: "我的" }).click();
-    await expect(page.locator(".m-profile-view")).toBeVisible();
-    await expect(
-      page.getByRole("heading", { name: "我的", exact: true }),
-    ).toBeVisible();
-    await expectNoHorizontalOverflow(page);
-    await page.screenshot({
-      path: "/tmp/ledger-v4-profile.png",
-      fullPage: false,
-    });
-
-    // 在「我的」Tab 开启隐私遮罩，验证持仓与组合同步生效，再回到「我的」关闭
-    await page.getByRole("switch", { name: "切换隐私遮罩模式" }).click();
-    await page
-      .locator(".m-profile-account-row")
-      .filter({ hasText: "A股主账户" })
-      .click();
+    // 顶栏「隐私眼」一键遮罩，验证单户 Hero、切换抽屉和组合 Hero 同步生效
+    const eyeBtn = page.locator('[data-test="app-privacy-toggle"]');
+    await eyeBtn.click();
     await expect(page.locator(".m-hero-figure").first()).toContainText("••••");
-    await tabbar.getByRole("button", { name: "组合" }).click();
+    await dock.locator('[data-test="app-switcher-btn"]').click();
+    await expect(
+      page.locator('[data-test="mobile-account-switcher"]'),
+    ).toContainText("••••");
+    await page
+      .locator('[data-test="mobile-account-switcher"]')
+      .locator('[data-test="switcher-portfolio-pf-1-core"]')
+      .click();
     await expect(
       page.locator(".m-portfolio-hero .m-hero-figure"),
     ).toContainText("••••");
-    await tabbar.getByRole("button", { name: "我的" }).click();
-    await page.getByRole("switch", { name: "切换隐私遮罩模式" }).click();
+    await eyeBtn.click();
 
-    // 账户归档全链路：在「我的」归档「稳健定投账户」，验证首页隐藏、组合收益不变且带「已归档」展示、可查看历史与恢复
-    await page.locator('[data-test="profile-manage-accounts"]').click();
-    await page
+    // 顶栏头像打开「我的与设置」抽屉，执行归档管理
+    await page.locator('[data-test="app-profile-trigger"]').click();
+    const profileSheet = page.locator('[data-test="app-profile-sheet"]');
+    await expect(profileSheet).toBeVisible();
+    await expectNoHorizontalOverflow(page);
+    await page.screenshot({
+      path: "/tmp/ledger-v6-profile-sheet.png",
+      fullPage: false,
+    });
+
+    await profileSheet.locator('[data-test="profile-manage-accounts"]').click();
+    await profileSheet
       .locator(".m-profile-account-row")
       .filter({ hasText: "稳健定投账户" })
       .click();
@@ -976,18 +895,47 @@ test.describe.serial("mobile ledger app end-to-end", () => {
     ).toContainText("核心总组合");
     await page.locator('[data-test="confirm-archive-btn"]').click();
     await expect(
-      page.locator('[data-test="profile-archived-entry"]'),
+      profileSheet.locator('[data-test="profile-archived-entry"]'),
     ).toContainText("1 个");
+    await page.goBack();
+    await expect(page.locator("dialog[open]")).toHaveCount(0);
 
-    // 首页顶栏已隐藏「稳健定投账户」
-    await tabbar.getByRole("button", { name: "持仓" }).click();
-    const activeStrip = page.locator('[data-test="app-account-strip"]');
+    // 底栏活跃数变为 3，切换抽屉活跃区隐藏「稳健定投账户」，并可在底部「已归档历史账户」折叠区展开直达
+    await expect(dock.locator('[data-test="app-switcher-btn"]')).toContainText(
+      "3",
+    );
+    await dock.locator('[data-test="app-switcher-btn"]').click();
+    const switcher = page.locator('[data-test="mobile-account-switcher"]');
     await expect(
-      activeStrip.getByRole("tab", { name: /稳健定投账户/ }),
+      switcher.locator(`[data-test="switcher-account-${fundAccountID}"]`),
     ).toHaveCount(0);
+    await switcher.locator('[data-test="switcher-archived-toggle"]').click();
+    await switcher
+      .locator(`[data-test="switcher-archived-${fundAccountID}"]`)
+      .click();
+    await expect(
+      page.locator('[data-test="app-archived-topbar"]'),
+    ).toContainText("稳健定投账户");
+    await expect(
+      page.locator('[data-test="app-archived-topbar"]'),
+    ).toContainText("已归档");
+    await expect(
+      page.locator(".m-hero-card:visible .m-hero-figure"),
+    ).toHaveText("152,000.00");
+    // 归档查看态同样可一键打开历史记录抽屉
+    await page.locator('[data-test="app-open-records"]').click();
+    await expect(
+      page.locator('[data-test="app-records-sheet"]').getByText("定投年末市值"),
+    ).toBeVisible();
+    await page.goBack();
+    await expect(page.locator("dialog[open]")).toHaveCount(0);
+    await page.goBack();
+    await expect(page.locator('[data-test="app-archived-topbar"]')).toHaveCount(
+      0,
+    );
 
-    // 组合页「核心总组合」收益完全不受影响，且成员贡献保留展示「已归档」并可切至收益贡献环形图
-    await tabbar.getByRole("button", { name: "组合" }).click();
+    // 组合页「核心总组合」收益完全不受影响，且成员贡献保留展示「已归档」并支持钻取返回
+    await dock.locator('[data-test="dock-scope-portfolios"]').click();
     await expect(
       page.locator(".m-portfolio-hero .m-hero-figure strong"),
     ).toHaveText("612,000");
@@ -997,70 +945,19 @@ test.describe.serial("mobile ledger app end-to-end", () => {
       .filter({ hasText: "稳健定投账户" });
     await expect(archivedCard).toBeVisible();
     await expect(archivedCard.locator(".m-archived-chip")).toHaveText("已归档");
-    await pfContrib.getByRole("button", { name: "收益贡献" }).click();
-    await pfContrib.scrollIntoViewIfNeeded();
-    await page.screenshot({
-      path: "/tmp/ledger-v5-portfolio-pie-archived.png",
-      fullPage: false,
-    });
-
-    // 从组合页钻取查看已归档成员历史，再返回组合
     await archivedCard
       .getByRole("button", { name: "查看稳健定投账户" })
       .click();
     await expect(
       page.locator('[data-test="app-archived-topbar"]'),
     ).toContainText("稳健定投账户");
-    await expect(
-      page.locator('[data-test="app-archived-topbar"]'),
-    ).toContainText("已归档");
     await page
       .locator('[data-test="app-archived-topbar"]')
       .getByRole("button", { name: /返回组合/ })
       .click();
-    await expect(tabbar.getByRole("button", { name: "组合" })).toHaveAttribute(
-      "aria-current",
-      "page",
-    );
-
-    // 从「我的 → 已归档账户」进入归档查看态，验证持仓/收益/记录跨页签保持归档顶栏且 Android 返回键回到「我的」
-    await tabbar.getByRole("button", { name: "我的" }).click();
-    await page.locator('[data-test="profile-archived-entry"]').click();
-    const archivedSheet = page.locator('[data-test="archived-accounts-sheet"]');
-    await expect(archivedSheet).toContainText("稳健定投账户");
-    await expect(archivedSheet).toContainText("核心总组合");
-    await page.screenshot({
-      path: "/tmp/ledger-v5-archived-sheet.png",
-      fullPage: false,
-    });
-    await archivedSheet
-      .getByRole("button", { name: "查看已归档账户稳健定投账户" })
-      .click();
     await expect(
-      page.locator(".m-hero-card:visible .m-hero-figure"),
-    ).toHaveText("152,000.00");
-    await expect(
-      page.locator('[data-test="app-archived-topbar"]'),
-    ).toContainText("稳健定投账户");
-    await tabbar.getByRole("button", { name: "收益" }).click();
-    await expect(
-      page.locator('[data-test="app-archived-topbar"]'),
-    ).toContainText("稳健定投账户");
-    await expect(page.locator(".m-returns-sub")).toContainText("+32,000");
-    await tabbar.getByRole("button", { name: "记录" }).click();
-    await expect(
-      page.locator('[data-test="app-archived-topbar"]'),
-    ).toContainText("稳健定投账户");
-    await expect(recordsSection.getByText("定投年末市值")).toBeVisible();
-    await tabbar.getByRole("button", { name: "持仓" }).click();
-    await expect(
-      page.locator('[data-test="app-archived-topbar"]'),
-    ).toContainText("稳健定投账户");
-    await page.goBack();
-    await expect(tabbar.getByRole("button", { name: "我的" })).toHaveAttribute(
-      "aria-current",
-      "page",
-    );
+      dock.locator('[data-test="dock-scope-portfolios"]'),
+    ).toHaveAttribute("aria-selected", "true");
 
     // 验证网页端（!appMode）同步隐藏已归档账户、展示双视图环形图、支持查看已归档并恢复
     await page.goto("/ledger");
@@ -1179,17 +1076,17 @@ test.describe.serial("mobile ledger app end-to-end", () => {
     });
 
     await page.goto("/ledger?app=1");
-    await tabbar.getByRole("button", { name: "组合" }).click();
+    await dock.locator('[data-test="app-switcher-btn"]').click();
     await page
-      .locator('[data-test="app-portfolio-strip"]')
-      .getByRole("tab", { name: "复合检验组合" })
+      .locator('[data-test="mobile-account-switcher"]')
+      .locator('[data-test="switcher-portfolio-pf-3-mixed"]')
       .click();
+    await expect(anchor).toContainText("复合检验组合");
     const mixedContrib = page.locator('[data-test="portfolio-contributions"]');
     const mixedPie = mixedContrib.locator(
       '[data-test="portfolio-contrib-pie"]',
     );
     await expect(mixedPie).toContainText("含 1 个资产已清零成员（含归档）");
-    // 点击资产已清零的归档成员卡片，环形中心应准确显示该成员而不是停留在总资产
     await mixedContrib
       .locator(".m-contrib-item")
       .filter({ hasText: "历史清仓账户" })
@@ -1200,10 +1097,6 @@ test.describe.serial("mobile ledger app end-to-end", () => {
     );
     await expect(mixedPie.locator(".m-pie-center-arch")).toHaveText("已归档");
     await expect(mixedPie.locator(".m-pie-center-val")).toHaveText("0");
-    await expect(mixedPie.locator(".m-pie-center-sub")).toContainText(
-      "资产已清零",
-    );
-    // 经快捷链接切至「收益贡献」：历史清仓归档户成为盈利扇区，亏损副账户单列负贡献并支持点击联动
     await mixedPie
       .getByRole("button", { name: /切至「收益贡献」看历史盈利/ })
       .click();
@@ -1218,33 +1111,18 @@ test.describe.serial("mobile ledger app end-to-end", () => {
     await expect(mixedPie.locator(".m-pie-center-name")).toHaveText(
       "亏损副账户",
     );
-    await expect(mixedPie.locator(".m-pie-center-val")).toHaveText("-12,000");
-    await expect(mixedPie.locator(".m-pie-center-sub")).toHaveText(
-      "区间负贡献",
-    );
-    await mixedPie.locator(".m-pie-center").click();
-    await expect(mixedPie.locator(".m-pie-center-name")).toHaveText(
-      "盈利成员合计",
-    );
-    await mixedContrib.scrollIntoViewIfNeeded();
-    await page.screenshot({
-      path: "/tmp/ledger-v5-pie-mixed-archived.png",
-      fullPage: false,
-    });
 
-    await tabbar.getByRole("button", { name: "我的" }).click();
-
-    // 退出后检查毛玻璃登录页
-    await page.getByRole("button", { name: "退出登录" }).click();
+    // 经右上角头像抽屉退出登录，检查毛玻璃登录页
+    await page.locator('[data-test="app-profile-trigger"]').click();
+    await page
+      .locator('[data-test="app-profile-sheet"]')
+      .getByRole("button", { name: "退出登录" })
+      .click();
     await expect(page.locator(".m-auth-page")).toBeVisible();
     await expectNoHorizontalOverflow(page);
-    await page.screenshot({
-      path: "/tmp/ledger-v4-login.png",
-      fullPage: false,
-    });
   });
 
-  test("mobile defers returns/charts on holdings landing and revalidates cached reload via 304 and lightweight quotes", async ({
+  test("mobile revalidates cached reload via 304 and lightweight quotes and preserves user selection during in-flight /accounts", async ({
     page,
   }) => {
     await loginPage(page);
@@ -1255,25 +1133,35 @@ test.describe.serial("mobile ledger app end-to-end", () => {
 
     await page.goto("/ledger?app=1");
     await expect(page.getByText("贵州茅台").first()).toBeVisible();
-    // Wait briefly for any eager requests to settle (must NOT fire returns/instruments).
+    await expect(page.locator(".m-returns-embedded")).toBeVisible();
     await page.waitForTimeout(300);
 
-    expect(firstVisit.some((r) => r.url.includes("/analysis-basis"))).toBe(
-      false,
-    );
+    // 单户融合页懒加载了走势，但不请求全量证券目录 /instruments，且股票账本户默认折叠年度对比不发 /annual-returns
+    expect(firstVisit.some((r) => r.url.includes("/instruments"))).toBe(false);
     expect(firstVisit.some((r) => r.url.includes("/annual-returns"))).toBe(
       false,
     );
-    expect(firstVisit.some((r) => r.url.includes("/instruments"))).toBe(false);
     expect(
-      firstVisit.some((r) => r.url.includes("installCanvasRenderer")),
-    ).toBe(false);
+      firstVisit.some(
+        (r) =>
+          r.url.includes("/accounts?limit=100&include_summary=1") &&
+          r.status === 200,
+      ),
+    ).toBe(true);
     expect(
       firstVisit.some((r) => r.url.endsWith("/stock-book") && r.status === 200),
     ).toBe(true);
+    expect(
+      firstVisit.some(
+        (r) =>
+          r.url.includes("/analysis-basis") &&
+          r.url.includes("include_changes=0") &&
+          r.status === 200,
+      ),
+    ).toBe(true);
 
     // Reload: IndexedDB cache renders immediately and background revalidation
-    // uses 304 for /accounts and lightweight /stock-book/quotes instead of full /stock-book.
+    // uses 304 for /accounts?include_summary=1, /analysis-basis, and lightweight /stock-book/quotes.
     const secondVisit: { url: string; status: number }[] = [];
     const onSecond = (res: { url(): string; status(): number }) => {
       secondVisit.push({ url: res.url(), status: res.status() });
@@ -1285,8 +1173,9 @@ test.describe.serial("mobile ledger app end-to-end", () => {
       .poll(() =>
         secondVisit.some(
           (r) =>
-            r.url.includes("/api/platform/ledger/accounts?limit=100") &&
-            r.status === 304,
+            r.url.includes(
+              "/api/platform/ledger/accounts?limit=100&include_summary=1",
+            ) && r.status === 304,
         ),
       )
       .toBe(true);
@@ -1299,41 +1188,9 @@ test.describe.serial("mobile ledger app end-to-end", () => {
         ),
       )
       .toBe(true);
-    expect(secondVisit.some((r) => r.url.endsWith("/stock-book"))).toBe(false);
-
-    // Opening returns tab lazily requests analysis-basis with include_changes=0.
-    await page
-      .locator('[data-test="app-tabbar"]')
-      .getByRole("button", { name: "收益" })
-      .click();
-    await expect(page.locator(".m-returns-card")).toBeVisible();
     await expect
       .poll(() =>
         secondVisit.some(
-          (r) =>
-            r.url.includes("/analysis-basis") &&
-            r.url.includes("include_changes=0") &&
-            r.status === 200,
-        ),
-      )
-      .toBe(true);
-
-    // Third reload + switching to returns hits 304 Not Modified on analysis-basis.
-    const thirdVisit: { url: string; status: number }[] = [];
-    page.off("response", onSecond);
-    page.on("response", (res) => {
-      thirdVisit.push({ url: res.url(), status: res.status() });
-    });
-    await page.reload();
-    await expect(page.getByText("贵州茅台").first()).toBeVisible();
-    await page
-      .locator('[data-test="app-tabbar"]')
-      .getByRole("button", { name: "收益" })
-      .click();
-    await expect(page.locator(".m-returns-card")).toBeVisible();
-    await expect
-      .poll(() =>
-        thirdVisit.some(
           (r) =>
             r.url.includes("/analysis-basis") &&
             r.url.includes("include_changes=0") &&
@@ -1341,15 +1198,9 @@ test.describe.serial("mobile ledger app end-to-end", () => {
         ),
       )
       .toBe(true);
-    await expect
-      .poll(() =>
-        thirdVisit.some(
-          (r) => r.url.includes("/stock-book/quotes") && r.status === 304,
-        ),
-      )
-      .toBe(true);
+    expect(secondVisit.some((r) => r.url.endsWith("/stock-book"))).toBe(false);
 
-    // Cold-start swipe while background /accounts revalidation is still in flight
+    // Cold-start switching via switcher while background /accounts revalidation is in flight
     // must keep the user-selected account instead of snapping back to account #1.
     let releaseAccounts!: () => void;
     const accountsHeld = new Promise<void>((resolve) => {
@@ -1365,21 +1216,14 @@ test.describe.serial("mobile ledger app end-to-end", () => {
     });
 
     await page.reload();
-    const strip = page.locator('[data-test="app-account-strip"]');
-    await expect(strip.getByRole("tab", { name: /A股主账户/ })).toHaveAttribute(
-      "aria-selected",
-      "true",
-    );
-    await dispatchTouchSwipe(page, ".m-swipe-stage", 310, 200, 80, 204);
-    await expect(
-      strip.getByRole("tab", { name: /港美股账户/ }),
-    ).toHaveAttribute("aria-selected", "true");
+    const anchor = page.locator('[data-test="app-account-anchor"]');
+    await expect(anchor).toContainText("A股主账户");
+    await openSwitcherAndPickAccount(page, hkAccountID);
+    await expect(anchor).toContainText("港美股账户");
 
     releaseAccounts();
     await page.waitForTimeout(300);
-    await expect(
-      strip.getByRole("tab", { name: /港美股账户/ }),
-    ).toHaveAttribute("aria-selected", "true");
+    await expect(anchor).toContainText("港美股账户");
     await expect(page.getByText("美团-W").first()).toBeVisible();
   });
 });

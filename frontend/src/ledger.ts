@@ -93,9 +93,22 @@ export interface Account extends AccountInput {
 export interface AccountDetail extends Account {
   cash: Decimal | null;
 }
+export interface AccountListSummary {
+  row_count: number;
+  total_in: Decimal;
+  total_out: Decimal;
+  latest_assets: Decimal | null;
+  latest_asset_date: string | null;
+  profit: Decimal | null;
+  return_rate: Decimal | null;
+  has_stock_book: boolean;
+}
 export interface Page<T> {
   items: T[];
   next_cursor?: string;
+}
+export interface AccountsPage extends Page<Account> {
+  summaries?: Record<string, AccountListSummary>;
 }
 const errors: Record<string, string> = {
   stock_quantity: "卖出数量超过该日期的持股数量，请核对买卖记录",

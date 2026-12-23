@@ -17,13 +17,20 @@ import { useLedgerWorkspace } from "./useLedgerWorkspace";
 import { appMode } from "./appMode";
 import { maskMoney } from "./appPrivacy";
 
-const props = defineProps<{ account: Account; refreshKey: number }>();
+const props = defineProps<{
+  account: Account;
+  refreshKey: number;
+  inSheet?: boolean;
+}>();
 const emit = defineEmits<{
   edit: [id: string];
   detail: [id: string];
   create: [];
 }>();
-const { navigationLocked: locked } = useLedgerWorkspace();
+const workspace = useLedgerWorkspace();
+const locked = computed(() =>
+  props.inSheet ? workspace.locked.value : workspace.navigationLocked.value,
+);
 const pageSize = 10;
 const rows = reactive(useLedgerRead<AccountRecordPage>());
 const totalPages = computed(() =>
@@ -216,7 +223,7 @@ watch(
   () => {
     generation++;
     rows.clear();
-    expanded.value = false;
+    expanded.value = Boolean(props.inSheet);
     if (table.value) table.value.open = false;
     from.value = "";
     to.value = "";
@@ -227,6 +234,7 @@ watch(
     highlighted.value = "";
     notice.value = "";
     filterError.value = "";
+    if (props.inSheet) load();
   },
   { immediate: true },
 );
@@ -251,12 +259,20 @@ onBeforeUnmount(() => {
   <section
     v-if="appMode"
     class="m-records-screen"
+    :class="{ 'm-records-in-sheet': inSheet }"
     aria-labelledby="records-title"
     data-test="account-records"
   >
     <header class="m-section-bar">
       <div class="m-section-bar-left">
-        <h2 id="records-title">账户记录</h2>
+        <h2 id="records-title" :class="{ 'sr-only': inSheet }">账户记录</h2>
+        <span v-if="inSheet" class="m-records-count-caption">
+          {{
+            rows.data?.total_count !== undefined
+              ? `共 ${rows.data.total_count} 条记录`
+              : "资金与总资产明细"
+          }}
+        </span>
         <span
           v-if="rows.loading && rows.data"
           class="lp-spinner lp-record-spinner"

@@ -27,30 +27,54 @@ import { useLedgerWorkspace } from "./useLedgerWorkspace";
 import LedgerOverview from "./LedgerOverview.vue";
 import LedgerPortfolioDialog from "./LedgerPortfolioDialog.vue";
 import { appMode } from "./appMode";
-import { useAccountSwipe } from "./useAccountSwipe";
 import "./ledgerPortfolios.css";
 
-const props = defineProps<{ accounts: Account[]; refreshKey: number }>();
+const props = defineProps<{
+  accounts: Account[];
+  refreshKey: number;
+  selectedId?: string;
+}>();
 const emit = defineEmits<{
   account: [event: { id: string; portfolio: string }];
   locate: [
     event: { id: string; date: string; accountId: string; portfolio: string },
   ];
-  edgeNext: [];
+  loaded: [items: Portfolio[]];
+  selectedChange: [portfolio: Portfolio | undefined];
 }>();
-const { navigationLocked, locked, dialogs, invalidateWrites } =
-  useLedgerWorkspace();
+const { navigationLocked, locked, invalidateWrites } = useLedgerWorkspace();
 const list = reactive(useLedgerRead<Portfolio[]>());
-const selected = ref("");
-const mobilePortfolioStrip = ref<HTMLElement>();
+const selected = ref(props.selectedId ?? "");
 const current = computed(() => list.data?.find((p) => p.id === selected.value));
-const activeIndex = computed(
-  () => list.data?.findIndex((p) => p.id === selected.value) ?? -1,
-);
 const modal = ref<"" | "create" | "edit" | "delete">("");
 const actions = ref<HTMLDetailsElement>();
-const pendingEdge = ref<"" | "last">("");
 let generation = 0;
+
+watch(
+  () => props.selectedId,
+  (next) => {
+    if (
+      next &&
+      next !== selected.value &&
+      list.data?.some((p) => p.id === next)
+    ) {
+      selected.value = next;
+    }
+  },
+);
+watch(
+  () => list.data,
+  (items) => {
+    if (items) emit("loaded", items);
+  },
+);
+watch(
+  current,
+  (portfolio) => {
+    emit("selectedChange", portfolio);
+  },
+  { immediate: true },
+);
 
 const PORTFOLIOS_CACHE_KEY = "list:portfolios";
 function validPortfolioList(items: Portfolio[]): boolean {
@@ -68,15 +92,12 @@ async function load(preferred = selected.value) {
   const cached = peekPersisted<Portfolio[]>(PORTFOLIOS_CACHE_KEY);
   if (cached?.value && validPortfolioList(cached.value)) {
     list.data = cached.value;
-    if (pendingEdge.value === "last" && cached.value.length) {
-      selected.value = cached.value[cached.value.length - 1]!.id;
-      pendingEdge.value = "";
-    } else {
-      const target = explicitPreferred ? preferred : selected.value;
-      selected.value = cached.value.some((p) => p.id === target)
-        ? target
-        : (cached.value[0]?.id ?? "");
-    }
+    const target = explicitPreferred
+      ? preferred
+      : props.selectedId || selected.value;
+    selected.value = cached.value.some((p) => p.id === target)
+      ? target
+      : (cached.value[0]?.id ?? "");
   }
   const selectionBeforeFetch = selected.value;
   await list.load(async (signal) => {
@@ -132,18 +153,13 @@ async function load(preferred = selected.value) {
     return items;
   });
   if (currentGeneration !== generation || !list.data || list.error) return;
-  if (pendingEdge.value === "last" && list.data.length) {
-    selected.value = list.data[list.data.length - 1]!.id;
-    pendingEdge.value = "";
-    return;
-  }
   const userChanged =
     selected.value !== "" && selected.value !== selectionBeforeFetch;
   const target = userChanged
     ? selected.value
     : explicitPreferred
       ? preferred
-      : selected.value;
+      : props.selectedId || selected.value;
   selected.value = list.data.some((p) => p.id === target)
     ? target
     : (list.data[0]?.id ?? "");
@@ -204,49 +220,11 @@ onMounted(() => {
   document.addEventListener("keydown", actionsEscape);
 });
 function selectMobilePortfolio(id: string) {
-  if (navigationLocked.value) return;
+  if (locked.value) return;
   selected.value = id;
-  void nextTick(() => {
-    mobilePortfolioStrip.value
-      ?.querySelector<HTMLElement>(`[data-portfolio-id="${CSS.escape(id)}"]`)
-      ?.scrollIntoView?.({
-        behavior: "smooth",
-        block: "nearest",
-        inline: "center",
-      });
-  });
 }
-function stepMobilePortfolio(delta: -1 | 1) {
-  const items = list.data ?? [];
-  const idx = activeIndex.value;
-  const target = idx >= 0 ? items[idx + delta] : undefined;
-  if (target) {
-    selectMobilePortfolio(target.id);
-    return;
-  }
-  if (delta === 1) {
-    emit("edgeNext");
-  }
-}
-const portfolioSwipe = useAccountSwipe({
-  canSwipe: () => appMode && !navigationLocked.value && dialogs.value === 0,
-  hasPrev: () => activeIndex.value > 0,
-  hasNext: () => true,
-  onStep: stepMobilePortfolio,
-});
-function enterFromRight() {
-  const items = list.data ?? [];
-  if (items.length) {
-    pendingEdge.value = "";
-    selectMobilePortfolio(items[items.length - 1]!.id);
-  } else {
-    pendingEdge.value = "last";
-  }
-  portfolioSwipe.playSlide("right");
-}
-defineExpose({ enterFromRight });
+defineExpose({ selectMobilePortfolio });
 onBeforeUnmount(() => {
-  portfolioSwipe.cleanup();
   document.removeEventListener("click", closeActions, true);
   document.removeEventListener("keydown", actionsEscape);
 });
@@ -271,50 +249,6 @@ watch(
     class="m-portfolios-screen"
     data-test="app-portfolios"
   >
-    <header class="m-topbar m-portfolio-topbar">
-      <div
-        v-if="list.data?.length"
-        ref="mobilePortfolioStrip"
-        class="m-account-strip m-account-strip-full"
-        role="tablist"
-        aria-label="选择组合"
-        data-test="app-portfolio-strip"
-      >
-        <button
-          v-for="p in list.data"
-          :key="p.id"
-          type="button"
-          role="tab"
-          class="m-account-chip"
-          :data-portfolio-id="p.id"
-          :aria-selected="selected === p.id"
-          :disabled="navigationLocked"
-          @click="selectMobilePortfolio(p.id)"
-        >
-          <span class="m-account-chip-name">{{ p.name }}</span>
-        </button>
-      </div>
-      <span v-else class="m-brand-fallback">账户组合</span>
-    </header>
-
-    <div
-      v-if="list.data && list.data.length > 1"
-      class="m-swipe-dots"
-      aria-label="左右滑动切换组合"
-      data-test="app-portfolio-dots"
-    >
-      <button
-        v-for="p in list.data"
-        :key="p.id"
-        type="button"
-        class="m-swipe-dot"
-        :class="{ 'is-active': selected === p.id }"
-        :aria-label="`切换到${p.name}`"
-        :aria-current="selected === p.id ? 'true' : undefined"
-        @click="selectMobilePortfolio(p.id)"
-      />
-    </div>
-
     <p v-if="list.loading && !list.data" class="m-loading-state" role="status">
       正在读取账户组合…
     </p>
@@ -329,24 +263,7 @@ watch(
         重新读取组合
       </button>
     </div>
-    <div
-      v-else
-      class="m-swipe-stage"
-      :class="{
-        'is-swiping': portfolioSwipe.swiping.value,
-        'is-slide-left': portfolioSwipe.slideDirection.value === 'left',
-        'is-slide-right': portfolioSwipe.slideDirection.value === 'right',
-      }"
-      :style="
-        portfolioSwipe.dragX.value !== 0
-          ? { transform: `translate3d(${portfolioSwipe.dragX.value}px, 0, 0)` }
-          : undefined
-      "
-      @touchstart.passive="portfolioSwipe.onTouchStart"
-      @touchmove="portfolioSwipe.onTouchMove"
-      @touchend="portfolioSwipe.onTouchEnd"
-      @touchcancel="portfolioSwipe.onTouchCancel"
-    >
+    <template v-else>
       <LedgerOverview
         v-if="current"
         :key="current.id"
@@ -362,7 +279,7 @@ watch(
           在网页端创建账户组合后，即可在此合并查看总资产、合并收益走势与各账户贡献。
         </p>
       </div>
-    </div>
+    </template>
   </section>
   <section v-else aria-label="账户组合" class="lp-portfolios">
     <div v-if="list.data?.length" class="lp-portfolio-navigation">

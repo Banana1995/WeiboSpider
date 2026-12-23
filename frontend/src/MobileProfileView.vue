@@ -16,6 +16,7 @@ const props = defineProps<{
   accounts?: Account[];
   selectedId?: string;
   standalone?: boolean;
+  inSheet?: boolean;
 }>();
 
 const emit = defineEmits<{
@@ -136,7 +137,11 @@ async function logout() {
 </script>
 
 <template>
-  <section class="m-profile-view" aria-label="我的">
+  <section
+    class="m-profile-view"
+    :class="{ 'm-profile-in-sheet': inSheet }"
+    aria-label="我的"
+  >
     <div v-if="standalone" class="m-profile-standalone-bar">
       <a class="m-profile-back" href="/ledger?app=1" aria-label="返回账本">
         <svg
@@ -272,8 +277,8 @@ async function logout() {
       </div>
       <div class="m-pref-row">
         <div class="m-pref-text">
-          <strong>手势交互</strong>
-          <small>左右滑动切换组合、账户与底部页签，下拉刷新数据</small>
+          <strong>导航与手势</strong>
+          <small>底部悬浮双岛切换视角与账户，下拉刷新数据</small>
         </div>
         <span class="m-pref-tag">已开启</span>
       </div>

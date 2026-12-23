@@ -224,9 +224,18 @@ func (h Handler) accounts(w http.ResponseWriter, r *http.Request) {
 		h.reportedAccounts(w, r)
 		return
 	}
-	values, limit, err := page(r)
+	values, limit, err := page(r, "include_summary")
 	if err != nil {
 		h.fail(w, r, err)
+		return
+	}
+	includeSummary := false
+	switch values.Get("include_summary") {
+	case "", "0", "false":
+	case "1", "true":
+		includeSummary = true
+	default:
+		h.fail(w, r, ErrQuery)
 		return
 	}
 	accounts, err := h.Store.ListAccounts(r.Context(), PageQuery{Limit: limit, After: values.Get("cursor")})
@@ -234,14 +243,37 @@ func (h Handler) accounts(w http.ResponseWriter, r *http.Request) {
 		h.fail(w, r, err)
 		return
 	}
-	result := listJSON[accountView]{Items: make([]accountView, 0, len(accounts))}
+	items := make([]accountView, 0, len(accounts))
+	ids := make([]string, 0, len(accounts))
 	for _, a := range accounts {
-		result.Items = append(result.Items, viewAccount(a))
+		items = append(items, viewAccount(a))
+		ids = append(ids, a.ID)
 	}
+	nextCursor := ""
 	if len(accounts) == limit {
-		result.NextCursor = accounts[len(accounts)-1].ID
+		nextCursor = accounts[len(accounts)-1].ID
 	}
-	httpapi.WriteConditional(w, r, 200, result)
+	if !includeSummary {
+		httpapi.WriteConditional(w, r, 200, listJSON[accountView]{
+			Items:      items,
+			NextCursor: nextCursor,
+		})
+		return
+	}
+	summaries, err := h.Store.ListAccountSummaries(r.Context(), ids)
+	if err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	httpapi.WriteConditional(w, r, 200, struct {
+		Items      []accountView                 `json:"items"`
+		NextCursor string                        `json:"next_cursor,omitempty"`
+		Summaries  map[string]AccountListSummary `json:"summaries"`
+	}{
+		Items:      items,
+		NextCursor: nextCursor,
+		Summaries:  summaries,
+	})
 }
 func (h Handler) account(w http.ResponseWriter, r *http.Request) {
 	if !method(w, r, "GET", "HEAD", "DELETE", "PATCH") {

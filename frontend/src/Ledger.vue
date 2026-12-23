@@ -21,6 +21,8 @@ import ImportDiffDialog from "./ImportDiffDialog.vue";
 import LedgerManagement from "./LedgerManagement.vue";
 import LedgerHoldings from "./LedgerHoldings.vue";
 import MobileProfileView from "./MobileProfileView.vue";
+import MobileAccountView from "./MobileAccountView.vue";
+import MobileAccountSwitcher from "./MobileAccountSwitcher.vue";
 import {
   all,
   errorText,
@@ -30,9 +32,12 @@ import {
   requestConditional,
   setAccountArchived,
   type Account,
+  type AccountListSummary,
+  type AccountsPage,
   type Instrument,
   type Page,
 } from "./ledger";
+import { validPortfolio, type Portfolio } from "./ledgerPortfolios";
 import {
   hydrateLedgerPersist,
   peekPersisted,
@@ -48,9 +53,22 @@ import { useLedgerPrefetch } from "./useLedgerPrefetch";
 import { applyTabOrder, loadTabOrder, saveTabOrder } from "./ledgerTabOrder";
 import { importResultText, type ImportReport } from "./ledgerImport";
 import { appMode } from "./appMode";
+import { privacyHidden, togglePrivacy } from "./appPrivacy";
+import { siteUser } from "./siteAccount";
 import { pushBackHandler } from "./appHistory";
-import { useAccountSwipe } from "./useAccountSwipe";
 import { usePullToRefresh } from "./usePullToRefresh";
+import {
+  loadMobileContext,
+  loadPinnedAccounts,
+  loadSwitcherMode,
+  prioritizePrefetchAccounts,
+  saveMobileContext,
+  savePinnedAccounts,
+  saveSwitcherMode,
+  togglePinnedAccount,
+  type MobileAppScope,
+  type SwitcherGroupMode,
+} from "./mobileAccountPrefs";
 import "./ledger.css";
 import "./mobileApp.css";
 
@@ -78,12 +96,27 @@ let tabDrag: {
   moved: boolean;
 } | null = null;
 const workspaceView = ref<"accounts" | "portfolios">("accounts");
-const portfoliosOpened = ref(false);
-const returnsOpened = ref(!appMode);
-const recordsOpened = ref(!appMode);
+const savedMobileContext = appMode ? loadMobileContext() : null;
+const appScope = ref<MobileAppScope>(savedMobileContext?.scope ?? "account");
+const portfoliosOpened = ref(appMode && appScope.value === "portfolios");
 const returnPortfolio = ref("");
-const archiveOrigin = ref<"" | "profile" | "portfolios">("");
+const archiveOrigin = ref<"" | "profile" | "portfolios" | "switcher">("");
 const restoringArchived = ref(false);
+const accountSummaries = ref<Record<string, AccountListSummary>>({});
+const mobilePortfolios = ref<Portfolio[]>([]);
+const selectedPortfolioId = ref(savedMobileContext?.portfolioId ?? "");
+const currentMobilePortfolio = computed(
+  () =>
+    mobilePortfolios.value.find((p) => p.id === selectedPortfolioId.value) ??
+    mobilePortfolios.value[0],
+);
+const pinnedAccounts = ref<string[]>(appMode ? loadPinnedAccounts() : []);
+const switcherMode = ref<SwitcherGroupMode>(
+  appMode ? loadSwitcherMode() : "group",
+);
+const switcherOpen = ref(false);
+const recordsSheetOpen = ref(false);
+const profileSheetOpen = ref(false);
 const account = computed(() =>
   accounts.data?.find((a) => a.id === selected.value),
 );
@@ -92,23 +125,14 @@ const manage = ref(false);
 const managementTab = ref("info");
 const refreshKey = ref(0);
 const records = ref<InstanceType<typeof AccountRecords>>();
+const mobileRecords = ref<InstanceType<typeof AccountRecords>>();
 const holdingsRef = ref<InstanceType<typeof LedgerHoldings>>();
+const mobileAccountRef = ref<InstanceType<typeof MobileAccountView>>();
 const portfoliosRef = ref<InstanceType<typeof LedgerPortfolios>>();
-type AppTab = "portfolios" | "holdings" | "returns" | "records" | "profile";
-const APP_TABS: readonly AppTab[] = [
-  "portfolios",
-  "holdings",
-  "returns",
-  "records",
-  "profile",
-];
-const appTab = ref<AppTab>("holdings");
-const activeTabIndex = computed(() => APP_TABS.indexOf(appTab.value));
-const mobileAccountStrip = ref<HTMLElement>();
-let releaseTabBack: (() => void) | null = null;
+let releaseScopeBack: (() => void) | null = null;
 let releaseDrillBack: (() => void) | null = null;
-const activeAccountIndex = computed(() =>
-  activeAccounts.value.findIndex((a) => a.id === selected.value),
+const avatarInitial = computed(() =>
+  (siteUser.value?.username ?? "U").slice(0, 1).toUpperCase(),
 );
 const importedAccount = ref("");
 const importReport = shallowRef<ImportReport>();
@@ -131,7 +155,9 @@ watch(
 );
 useLedgerPrefetch(
   () => ({
-    accounts: activeAccounts.value,
+    accounts: appMode
+      ? prioritizePrefetchAccounts(activeAccounts.value, pinnedAccounts.value)
+      : activeAccounts.value,
     selected: viewingArchived.value ? "" : selected.value,
     ready: readyAccount.value,
     paused:
@@ -139,9 +165,9 @@ useLedgerPrefetch(
       manage.value ||
       viewingArchived.value ||
       workspaceView.value !== "accounts" ||
-      (appMode && appTab.value === "portfolios"),
+      (appMode && appScope.value === "portfolios"),
     epoch: workspace.cacheEpoch.value,
-    holdingsOnly: appMode && !returnsOpened.value,
+    holdingsOnly: false,
   }),
   workspace.accountCache,
   workspace.benchmarkCache,
@@ -161,7 +187,14 @@ watch(notice, (value) => {
     : undefined;
 });
 let accountRequest = 0;
+let mobilePortfolioRequest = 0;
 const ACCOUNTS_CACHE_KEY = "list:accounts";
+const ACCOUNTS_SUMMARY_CACHE_KEY = "list:accounts-summary-v1";
+const PORTFOLIOS_CACHE_KEY = "list:portfolios";
+type PersistedAccountsSummary = {
+  items: Account[];
+  summaries: Record<string, AccountListSummary>;
+};
 function validAccountsList(items: Account[]): boolean {
   return (
     !items.some(
@@ -178,6 +211,24 @@ function validAccountsList(items: Account[]): boolean {
     ) && new Set(items.map((a) => a.id)).size === items.length
   );
 }
+function validAccountSummaries(
+  raw: unknown,
+): raw is Record<string, AccountListSummary> {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return false;
+  for (const value of Object.values(raw as Record<string, unknown>)) {
+    if (!value || typeof value !== "object") return false;
+    const s = value as Record<string, unknown>;
+    if (
+      typeof s.row_count !== "number" ||
+      typeof s.total_in !== "string" ||
+      typeof s.total_out !== "string" ||
+      typeof s.has_stock_book !== "boolean"
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
 function resolveSelection(
   list: Account[],
   target: string,
@@ -185,20 +236,106 @@ function resolveSelection(
 ): string {
   const hit = list.find((a) => a.id === target);
   if (hit && (allowArchived || !hit.archived)) return hit.id;
+  if (appMode && pinnedAccounts.value.length) {
+    for (const pinnedId of pinnedAccounts.value) {
+      const p = list.find((a) => a.id === pinnedId && !a.archived);
+      if (p) return p.id;
+    }
+  }
   return activeAccounts.value[0]?.id ?? "";
+}
+async function loadMobilePortfolios() {
+  if (!appMode) return;
+  const gen = ++mobilePortfolioRequest;
+  await hydrateLedgerPersist();
+  if (gen !== mobilePortfolioRequest) return;
+  const cached = peekPersisted<Portfolio[]>(PORTFOLIOS_CACHE_KEY);
+  if (
+    cached?.value &&
+    Array.isArray(cached.value) &&
+    cached.value.every((p) => validPortfolio(p))
+  ) {
+    mobilePortfolios.value = cached.value;
+    if (
+      !selectedPortfolioId.value ||
+      !cached.value.some((p) => p.id === selectedPortfolioId.value)
+    ) {
+      selectedPortfolioId.value = cached.value[0]?.id ?? "";
+    }
+  }
+  try {
+    const first = await requestConditional<Page<Portfolio>>(
+      `/portfolios${query({ limit: "100" })}`,
+      { etag: cached?.etag || "" },
+    );
+    if (gen !== mobilePortfolioRequest) return;
+    if (first.notModified) return;
+    const page = first.data;
+    if (!page || !Array.isArray(page.items)) return;
+    const items = [...page.items];
+    let cursor = page.next_cursor ?? "";
+    const seen = new Set<string>([""]);
+    while (cursor && !seen.has(cursor) && seen.size < 100) {
+      seen.add(cursor);
+      const next = await requestConditional<Page<Portfolio>>(
+        `/portfolios${query({ limit: "100", cursor })}`,
+      );
+      if (gen !== mobilePortfolioRequest || next.notModified) return;
+      items.push(...next.data.items);
+      cursor = next.data.next_cursor ?? "";
+    }
+    if (items.every((p) => validPortfolio(p))) {
+      mobilePortfolios.value = items;
+      if (!items.some((p) => p.id === selectedPortfolioId.value)) {
+        selectedPortfolioId.value = items[0]?.id ?? "";
+      }
+      putPersisted(
+        PORTFOLIOS_CACHE_KEY,
+        items,
+        !page.next_cursor ? first.etag : "",
+      );
+    }
+  } catch {
+    // Non-blocking in background; Portfolios view surfaces its own errors.
+  }
 }
 async function loadAccounts(preferred = selected.value) {
   const generation = ++accountRequest;
+  const initialPreferred =
+    preferred === "" && appMode && !accounts.data
+      ? (savedMobileContext?.accountId ?? "")
+      : preferred;
   const explicitPreferred = preferred !== "";
   if (explicitPreferred) selected.value = preferred;
   await hydrateLedgerPersist();
   if (generation !== accountRequest) return;
-  const cached = peekPersisted<Account[]>(ACCOUNTS_CACHE_KEY);
-  if (cached?.value && validAccountsList(cached.value)) {
-    accounts.data = cached.value;
-    const target = explicitPreferred ? preferred : selected.value;
+  const cachedSummary = appMode
+    ? peekPersisted<PersistedAccountsSummary>(ACCOUNTS_SUMMARY_CACHE_KEY)
+    : undefined;
+  const cachedLegacy = peekPersisted<Account[]>(ACCOUNTS_CACHE_KEY);
+  if (
+    appMode &&
+    cachedSummary?.value &&
+    validAccountsList(cachedSummary.value.items) &&
+    validAccountSummaries(cachedSummary.value.summaries)
+  ) {
+    accounts.data = cachedSummary.value.items;
+    accountSummaries.value = cachedSummary.value.summaries;
+    const target = explicitPreferred
+      ? preferred
+      : selected.value || initialPreferred;
     selected.value = resolveSelection(
-      cached.value,
+      cachedSummary.value.items,
+      target,
+      Boolean(archiveOrigin.value) || explicitPreferred,
+    );
+  } else if (cachedLegacy?.value && validAccountsList(cachedLegacy.value)) {
+    accounts.data = cachedLegacy.value;
+    const target = explicitPreferred
+      ? preferred
+      : selected.value || initialPreferred;
+    selected.value = resolveSelection(
+      cachedLegacy.value,
       target,
       Boolean(archiveOrigin.value) || explicitPreferred,
     );
@@ -207,14 +344,24 @@ async function loadAccounts(preferred = selected.value) {
   }
   const selectionBeforeFetch = selected.value;
   await accounts.load(async (signal) => {
-    const first = await requestConditional<Page<Account>>(
-      `/accounts${query({ limit: "100" })}`,
-      { signal, etag: cached?.etag || "" },
+    const queryParams: Record<string, string> = appMode
+      ? { limit: "100", include_summary: "1" }
+      : { limit: "100" };
+    const etag = appMode ? cachedSummary?.etag || "" : cachedLegacy?.etag || "";
+    const first = await requestConditional<AccountsPage>(
+      `/accounts${query(queryParams)}`,
+      { signal, etag },
     );
-    if (first.notModified && cached?.value) {
-      return cached.value;
+    if (first.notModified) {
+      if (appMode && cachedSummary?.value) {
+        accountSummaries.value = cachedSummary.value.summaries;
+        return cachedSummary.value.items;
+      }
+      if (!appMode && cachedLegacy?.value) {
+        return cachedLegacy.value;
+      }
+      throw new LedgerError("invalid_response");
     }
-    if (first.notModified) throw new LedgerError("invalid_response");
     const page = first.data;
     if (
       !page ||
@@ -224,6 +371,10 @@ async function loadAccounts(preferred = selected.value) {
     )
       throw new LedgerError("invalid_response");
     const items = [...page.items];
+    const summaries: Record<string, AccountListSummary> =
+      appMode && validAccountSummaries(page.summaries)
+        ? { ...page.summaries }
+        : {};
     let cursor = page.next_cursor ?? "";
     const cursors = new Set<string>([""]);
     while (cursor) {
@@ -233,8 +384,8 @@ async function loadAccounts(preferred = selected.value) {
           "记录较多或分页发生变化，无法完整读取。请重新加载，不展示部分合计。",
         );
       cursors.add(cursor);
-      const next = await requestConditional<Page<Account>>(
-        `/accounts${query({ limit: "100", cursor })}`,
+      const next = await requestConditional<AccountsPage>(
+        `/accounts${query({ ...queryParams, cursor })}`,
         { signal },
       );
       if (next.notModified) throw new LedgerError("invalid_response");
@@ -248,26 +399,35 @@ async function loadAccounts(preferred = selected.value) {
       )
         throw new LedgerError("invalid_response");
       items.push(...nextPage.items);
+      if (appMode && validAccountSummaries(nextPage.summaries)) {
+        Object.assign(summaries, nextPage.summaries);
+      }
       cursor = nextPage.next_cursor ?? "";
     }
     if (!validAccountsList(items)) throw new LedgerError("invalid_response");
+    if (appMode) {
+      accountSummaries.value = summaries;
+      putPersisted(
+        ACCOUNTS_SUMMARY_CACHE_KEY,
+        { items, summaries },
+        !page.next_cursor ? first.etag : "",
+      );
+    }
     putPersisted(
       ACCOUNTS_CACHE_KEY,
       items,
-      !page.next_cursor ? first.etag : "",
+      !appMode && !page.next_cursor ? first.etag : "",
     );
     return items;
   });
   if (generation === accountRequest && accounts.data) {
-    // Preserve any account the user already switched to while the background
-    // /accounts refresh was in flight, otherwise default to the first saved tab.
     const userChanged =
       selected.value !== "" && selected.value !== selectionBeforeFetch;
     const target = userChanged
       ? selected.value
       : explicitPreferred
         ? preferred
-        : selected.value;
+        : selected.value || initialPreferred;
     const nextSelected = resolveSelection(
       accounts.data,
       target,
@@ -313,8 +473,17 @@ function loadInstruments() {
   });
 }
 function onHoldingsReady(id: string) {
-  if (appTab.value === "holdings") readyAccount.value = id;
+  if (appScope.value === "account") readyAccount.value = id;
 }
+function persistMobileContext() {
+  if (!appMode || viewingArchived.value) return;
+  saveMobileContext({
+    scope: appScope.value,
+    accountId: selected.value || undefined,
+    portfolioId: selectedPortfolioId.value || undefined,
+  });
+}
+watch([appScope, selected, selectedPortfolioId], persistMobileContext);
 function onDataChanged() {
   workspace.invalidateWrites();
   refreshKey.value++;
@@ -324,8 +493,8 @@ function refresh() {
   refreshKey.value++;
   if (manage.value) void loadAccounts(selected.value);
 }
-function selectAccount(id: string) {
-  if (navigationLocked.value) return;
+function selectAccount(id: string, allowWhileDialogOpen = false) {
+  if (allowWhileDialogOpen ? locked.value : navigationLocked.value) return;
   if (selected.value !== id) {
     notice.value = "";
     error.value = "";
@@ -418,7 +587,8 @@ function viewPortfolioAccount(event: { id: string; portfolio: string }) {
   archiveOrigin.value = target?.archived ? "portfolios" : "";
   if (appMode) {
     selectAccount(event.id);
-    appTab.value = "holdings";
+    appScope.value = "account";
+    scrollPageTop();
     if (!releaseDrillBack) {
       releaseDrillBack = pushBackHandler(() => {
         releaseDrillBack = null;
@@ -427,7 +597,7 @@ function viewPortfolioAccount(event: { id: string; portfolio: string }) {
         archiveOrigin.value = "";
         if (wasArchived) selected.value = activeAccounts.value[0]?.id ?? "";
         portfoliosOpened.value = true;
-        appTab.value = "portfolios";
+        appScope.value = "portfolios";
       });
     }
     return;
@@ -470,7 +640,9 @@ function accountKey(event: KeyboardEvent) {
   tabs[next]!.focus();
 }
 function openRecord(mode: "create" | "edit" | "detail", id = "") {
-  if (navigationLocked.value || !account.value) return;
+  const blocked =
+    appMode && recordsSheetOpen.value ? locked.value : navigationLocked.value;
+  if (blocked || !account.value) return;
   error.value = "";
   recordId.value = id;
   modal.value = mode;
@@ -524,17 +696,33 @@ async function onProfileArchivedChanged(event: {
   }
 }
 function openArchivedFromProfile(id: string) {
-  if (navigationLocked.value) return;
+  if (locked.value) return;
+  profileSheetOpen.value = false;
+  switcherOpen.value = false;
   clearDrillBack();
   archiveOrigin.value = "profile";
-  selectAccount(id);
-  appTab.value = "holdings";
+  selectAccount(id, true);
+  appScope.value = "account";
   scrollPageTop();
   releaseDrillBack = pushBackHandler(() => {
     releaseDrillBack = null;
     archiveOrigin.value = "";
     selected.value = activeAccounts.value[0]?.id ?? "";
-    appTab.value = "profile";
+    profileSheetOpen.value = true;
+  });
+}
+function openArchivedFromSwitcher(id: string) {
+  if (locked.value) return;
+  switcherOpen.value = false;
+  clearDrillBack();
+  archiveOrigin.value = "switcher";
+  selectAccount(id, true);
+  appScope.value = "account";
+  scrollPageTop();
+  releaseDrillBack = pushBackHandler(() => {
+    releaseDrillBack = null;
+    archiveOrigin.value = "";
+    selected.value = activeAccounts.value[0]?.id ?? "";
   });
 }
 function exitArchivedView() {
@@ -546,9 +734,11 @@ function exitArchivedView() {
   if (appMode) {
     if (origin === "portfolios") {
       portfoliosOpened.value = true;
-      selectAppTab("portfolios");
+      selectAppScope("portfolios");
+    } else if (origin === "profile") {
+      profileSheetOpen.value = true;
     } else {
-      selectAppTab("profile");
+      appScope.value = "account";
     }
   }
 }
@@ -588,10 +778,10 @@ function deleted() {
   refreshKey.value++;
   void loadAccounts(selected.value);
 }
-function clearTabBack() {
-  if (releaseTabBack) {
-    releaseTabBack();
-    releaseTabBack = null;
+function clearScopeBack() {
+  if (releaseScopeBack) {
+    releaseScopeBack();
+    releaseScopeBack = null;
   }
 }
 function clearDrillBack() {
@@ -608,164 +798,116 @@ function backToPortfolio() {
   archiveOrigin.value = "";
   if (wasArchived) selected.value = activeAccounts.value[0]?.id ?? "";
   portfoliosOpened.value = true;
-  selectAppTab("portfolios");
+  selectAppScope("portfolios");
 }
 function selectAppAccount(id: string) {
-  if (navigationLocked.value) return;
+  if (locked.value) return;
+  switcherOpen.value = false;
+  profileSheetOpen.value = false;
   if (returnPortfolio.value || archiveOrigin.value) {
     clearDrillBack();
     archiveOrigin.value = "";
-    if (appTab.value === "holdings") clearTabBack();
   }
-  selectAccount(id);
-  void nextTick(() => {
-    mobileAccountStrip.value
-      ?.querySelector<HTMLElement>(`[data-account-id="${CSS.escape(id)}"]`)
-      ?.scrollIntoView?.({
-        behavior: "smooth",
-        block: "nearest",
-        inline: "center",
-      });
-    if (appMode && appTab.value === "records") {
-      records.value?.open();
-    }
-  });
+  clearScopeBack();
+  selectAccount(id, true);
+  appScope.value = "account";
+  scrollPageTop();
+}
+function selectAppPortfolio(id: string) {
+  if (locked.value) return;
+  switcherOpen.value = false;
+  selectedPortfolioId.value = id;
+  selectAppScope("portfolios", true);
+  void nextTick(() => portfoliosRef.value?.selectMobilePortfolio(id));
+}
+function togglePinAccount(id: string) {
+  const next = togglePinnedAccount(pinnedAccounts.value, id);
+  pinnedAccounts.value = next;
+  savePinnedAccounts(next);
+}
+function changeSwitcherMode(mode: SwitcherGroupMode) {
+  switcherMode.value = mode;
+  saveSwitcherMode(mode);
+}
+function openSwitcher() {
+  if (navigationLocked.value) return;
+  switcherOpen.value = true;
+  if (!mobilePortfolios.value.length) void loadMobilePortfolios();
+}
+function openRecordsSheet() {
+  if (navigationLocked.value || !account.value) return;
+  recordsSheetOpen.value = true;
+}
+function openProfileSheet() {
+  if (navigationLocked.value) return;
+  profileSheetOpen.value = true;
+}
+function onPortfoliosLoaded(items: Portfolio[]) {
+  mobilePortfolios.value = items;
+  if (items.length && !items.some((p) => p.id === selectedPortfolioId.value)) {
+    selectedPortfolioId.value = items[0]!.id;
+  }
+}
+function onSelectedPortfolioChange(portfolio: Portfolio | undefined) {
+  if (portfolio) selectedPortfolioId.value = portfolio.id;
 }
 function scrollPageTop() {
   if (window.scrollY > 0) {
     window.scrollTo({ top: 0, behavior: "instant" });
   }
 }
-function stepAppAccount(delta: -1 | 1) {
-  const list = activeAccounts.value;
-  if (appTab.value === "profile") {
-    if (delta === -1) {
-      const last = list[list.length - 1];
-      if (last) selectAppAccount(last.id);
-      selectAppTab("records");
-      scrollPageTop();
-    }
-    return;
-  }
-  const idx = activeAccountIndex.value;
-  const target = idx >= 0 ? list[idx + delta] : undefined;
-  if (target) {
-    selectAppAccount(target.id);
-    return;
-  }
-  const nextTab = APP_TABS[activeTabIndex.value + delta];
-  if (!nextTab) return;
-  if (nextTab === "portfolios") {
-    selectAppTab("portfolios");
-    scrollPageTop();
-    void nextTick(() => portfoliosRef.value?.enterFromRight());
-    return;
-  }
-  if (nextTab === "profile") {
-    selectAppTab("profile");
-    scrollPageTop();
-    return;
-  }
-  const edgeAccount = delta === 1 ? list[0] : list[list.length - 1];
-  if (edgeAccount) selectAppAccount(edgeAccount.id);
-  selectAppTab(nextTab);
-  scrollPageTop();
-}
-function enterHoldingsFromPortfolios() {
-  const first = activeAccounts.value[0];
-  if (first) selectAppAccount(first.id);
-  selectAppTab("holdings");
-  scrollPageTop();
-  accountSwipe.playSlide("left");
-}
-const accountSwipe = useAccountSwipe({
-  canSwipe: () =>
-    appMode &&
-    appTab.value !== "portfolios" &&
-    !viewingArchived.value &&
-    !navigationLocked.value &&
-    workspace.dialogs.value === 0,
-  hasPrev: () =>
-    appTab.value === "profile"
-      ? true
-      : activeAccountIndex.value > 0 || activeTabIndex.value > 0,
-  hasNext: () =>
-    appTab.value === "profile"
-      ? false
-      : (activeAccountIndex.value >= 0 &&
-          activeAccountIndex.value < activeAccounts.value.length - 1) ||
-        activeTabIndex.value < APP_TABS.length - 1,
-  onStep: stepAppAccount,
-});
 function handleAppRefresh() {
   if (navigationLocked.value) return;
-  // Another device may have imported, archived or renamed an account.
   void loadAccounts(selected.value);
-  if (appTab.value === "holdings" && holdingsRef.value) {
-    holdingsRef.value.refreshPrices();
+  void loadMobilePortfolios();
+  if (appScope.value === "account" && mobileAccountRef.value) {
+    mobileAccountRef.value.refreshPrices();
   } else {
     refresh();
   }
 }
 const pullToRefresh = usePullToRefresh({
   canPull: () =>
-    appMode &&
-    appTab.value !== "profile" &&
-    !navigationLocked.value &&
-    !accountSwipe.swiping.value &&
-    workspace.dialogs.value === 0,
+    appMode && !navigationLocked.value && workspace.dialogs.value === 0,
   onRefresh: handleAppRefresh,
 });
-function selectAppTab(tab: AppTab) {
-  if (navigationLocked.value) return;
-  if (tab === "portfolios") {
+function selectAppScope(scope: MobileAppScope, allowWhileDialogOpen = false) {
+  if (allowWhileDialogOpen ? locked.value : navigationLocked.value) return;
+  if (scope === "portfolios") {
     portfoliosOpened.value = true;
     clearDrillBack();
     if (viewingArchived.value) {
       archiveOrigin.value = "";
       selected.value = activeAccounts.value[0]?.id ?? "";
     }
-  } else if (tab === "returns") {
-    returnsOpened.value = true;
-  } else if (tab === "records") {
-    recordsOpened.value = true;
-  } else if (tab === "profile") {
-    clearDrillBack();
-    if (viewingArchived.value) {
-      archiveOrigin.value = "";
-      selected.value = activeAccounts.value[0]?.id ?? "";
-    }
-  } else if (tab === "holdings" && !viewingArchived.value) {
+  } else if (!viewingArchived.value) {
     clearDrillBack();
   }
-  appTab.value = tab;
-  if (tab === "records") {
-    void nextTick(() => records.value?.open());
-  }
+  appScope.value = scope;
+  scrollPageTop();
   if (appMode) {
-    if (tab === "holdings" && !viewingArchived.value) {
-      clearTabBack();
-    } else if (tab !== "holdings" && !releaseTabBack) {
-      releaseTabBack = pushBackHandler(() => {
-        releaseTabBack = null;
-        const wasArchived = viewingArchived.value;
+    if (scope === "account" && !viewingArchived.value) {
+      clearScopeBack();
+    } else if (scope === "portfolios" && !releaseScopeBack) {
+      releaseScopeBack = pushBackHandler(() => {
+        releaseScopeBack = null;
         clearDrillBack();
         archiveOrigin.value = "";
-        if (wasArchived) selected.value = activeAccounts.value[0]?.id ?? "";
-        appTab.value = "holdings";
+        appScope.value = "account";
       });
     }
   }
 }
 function jumpToAccountFromProfile(id: string) {
   selectAppAccount(id);
-  selectAppTab("holdings");
 }
 async function locate(event: { id: string; date: string; accountId: string }) {
   if (locked.value) return;
   if (appMode) {
-    recordsOpened.value = true;
-    appTab.value = "records";
+    recordsSheetOpen.value = true;
+    await nextTick();
+    void mobileRecords.value?.locate(event);
+    return;
   }
   await nextTick();
   void records.value?.locate(event);
@@ -802,6 +944,7 @@ onMounted(() => {
   if (appMode) {
     document.addEventListener("visibilitychange", resumeLedger);
     window.addEventListener("pageshow", restoreLedger);
+    void loadMobilePortfolios();
   }
   void loadAccounts();
   if (!appMode) loadInstruments();
@@ -812,10 +955,9 @@ onMounted(() => {
 onBeforeUnmount(() => {
   document.removeEventListener("visibilitychange", resumeLedger);
   window.removeEventListener("pageshow", restoreLedger);
-  accountSwipe.cleanup();
   pullToRefresh.cleanup();
   releaseDrillBack = null;
-  releaseTabBack = null;
+  releaseScopeBack = null;
   workspace.accountCache.clear();
   workspace.benchmarkCache.clear();
   clearTimeout(noticeTimer);
@@ -866,12 +1008,7 @@ onBeforeUnmount(() => {
         }}</span>
       </div>
       <header
-        v-if="
-          appTab !== 'profile' &&
-          appTab !== 'portfolios' &&
-          viewingArchived &&
-          account
-        "
+        v-if="appScope === 'account' && viewingArchived && account"
         class="m-topbar m-topbar-archived"
         data-test="app-archived-topbar"
       >
@@ -887,50 +1024,146 @@ onBeforeUnmount(() => {
           <strong class="m-archived-title">{{ account.name }}</strong>
           <span class="m-archived-badge">已归档</span>
         </div>
-        <button
-          v-if="archiveOrigin !== 'portfolios'"
-          type="button"
-          class="m-archived-restore-btn"
-          :disabled="navigationLocked || restoringArchived"
-          @click="restoreCurrentArchived"
-        >
-          {{ restoringArchived ? "恢复中…" : "恢复" }}
-        </button>
-        <span v-else aria-hidden="true" />
-      </header>
-      <header
-        v-else-if="appTab !== 'profile' && appTab !== 'portfolios'"
-        class="m-topbar"
-      >
-        <div
-          v-if="activeAccounts.length"
-          ref="mobileAccountStrip"
-          class="m-account-strip m-account-strip-full"
-          role="tablist"
-          aria-label="切换账户"
-          data-test="app-account-strip"
-        >
+        <div class="m-archived-right-actions">
           <button
-            v-for="a in activeAccounts"
-            :key="a.id"
             type="button"
-            role="tab"
-            class="m-account-chip"
-            :data-account-id="a.id"
-            :aria-selected="selected === a.id"
+            class="m-topbar-records-btn"
             :disabled="navigationLocked"
-            @click="selectAppAccount(a.id)"
+            data-test="app-open-records"
+            @click="openRecordsSheet"
           >
-            <span class="m-account-chip-name">{{ a.name }}</span>
+            记录
+          </button>
+          <button
+            v-if="archiveOrigin !== 'portfolios'"
+            type="button"
+            class="m-archived-restore-btn"
+            :disabled="navigationLocked || restoringArchived"
+            @click="restoreCurrentArchived"
+          >
+            {{ restoringArchived ? "恢复中…" : "恢复" }}
           </button>
         </div>
-        <span v-else class="m-brand-fallback">投资账本</span>
       </header>
-      <header
-        v-else-if="appTab === 'profile'"
-        class="m-topbar m-topbar-profile"
-      >
-        <h1 class="m-profile-title">我的</h1>
+      <header v-else class="m-topbar m-topbar-unified" data-test="app-topbar">
+        <button
+          type="button"
+          class="m-topbar-anchor"
+          :disabled="navigationLocked || !accounts.data?.length"
+          aria-haspopup="dialog"
+          data-test="app-account-anchor"
+          @click="openSwitcher"
+        >
+          <span class="m-topbar-anchor-name">{{
+            appScope === "portfolios"
+              ? (currentMobilePortfolio?.name ?? "账户组合")
+              : (account?.name ?? "投资账本")
+          }}</span>
+          <span
+            v-if="appScope === 'portfolios' && currentMobilePortfolio"
+            class="m-topbar-anchor-badge"
+          >
+            组合
+          </span>
+          <span
+            v-else-if="appScope === 'account' && account"
+            class="m-topbar-anchor-badge"
+          >
+            {{ account.currency }}
+          </span>
+          <span
+            v-if="accounts.data?.length"
+            class="m-topbar-anchor-caret"
+            aria-hidden="true"
+            >▾</span
+          >
+        </button>
+
+        <div class="m-topbar-actions">
+          <button
+            v-if="appScope === 'account' && account"
+            type="button"
+            class="m-topbar-records-btn"
+            :disabled="navigationLocked"
+            aria-label="查看资金与资产记录"
+            data-test="app-open-records"
+            @click="openRecordsSheet"
+          >
+            <svg
+              viewBox="0 0 20 20"
+              width="14"
+              height="14"
+              fill="none"
+              aria-hidden="true"
+            >
+              <path
+                d="M6.5 5h9M6.5 10h9M6.5 15h6M3.5 5h.01M3.5 10h.01M3.5 15h.01"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+              />
+            </svg>
+            <span>记录</span>
+          </button>
+          <button
+            type="button"
+            class="m-icon-btn"
+            :aria-pressed="privacyHidden"
+            :aria-label="privacyHidden ? '显示金额' : '隐藏金额'"
+            data-test="app-privacy-toggle"
+            @click="togglePrivacy"
+          >
+            <svg
+              v-if="privacyHidden"
+              viewBox="0 0 24 24"
+              width="18"
+              height="18"
+              fill="none"
+              aria-hidden="true"
+            >
+              <path
+                d="M3 3l18 18M10.6 10.6a2 2 0 002.8 2.8M9.9 5.1A10.5 10.5 0 0112 5c5 0 9 3.5 10 7a11.3 11.3 0 01-3.1 4.5M6.2 6.2A11.3 11.3 0 002 12c1 3.5 5 7 10 7 1.7 0 3.3-.4 4.7-1.1"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              />
+            </svg>
+            <svg
+              v-else
+              viewBox="0 0 24 24"
+              width="18"
+              height="18"
+              fill="none"
+              aria-hidden="true"
+            >
+              <path
+                d="M2 12s3.8-7 10-7 10 7 10 7-3.8 7-10 7-10-7-10-7z"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linejoin="round"
+              />
+              <circle
+                cx="12"
+                cy="12"
+                r="2.8"
+                stroke="currentColor"
+                stroke-width="1.8"
+              />
+            </svg>
+          </button>
+          <button
+            type="button"
+            class="m-avatar-btn"
+            :disabled="navigationLocked"
+            aria-label="我的与设置"
+            aria-haspopup="dialog"
+            data-test="app-profile-trigger"
+            @click="openProfileSheet"
+          >
+            {{ avatarInitial }}
+          </button>
+        </div>
       </header>
     </template>
     <template v-else>
@@ -1081,30 +1314,14 @@ onBeforeUnmount(() => {
         :aria-labelledby="account ? `account-tab-${account.id}` : undefined"
         :class="{
           'lp-app-body': appMode,
-          'm-swipe-stage': appMode,
-          'is-swiping': appMode && accountSwipe.swiping.value,
-          'is-slide-left':
-            appMode && accountSwipe.slideDirection.value === 'left',
-          'is-slide-right':
-            appMode && accountSwipe.slideDirection.value === 'right',
         }"
-        :style="
-          appMode && accountSwipe.dragX.value !== 0
-            ? { transform: `translate3d(${accountSwipe.dragX.value}px, 0, 0)` }
-            : undefined
-        "
-        @touchstart.passive="accountSwipe.onTouchStart"
-        @touchmove="accountSwipe.onTouchMove"
-        @touchend="accountSwipe.onTouchEnd"
-        @touchcancel="accountSwipe.onTouchCancel"
       >
         <div
           v-if="
             appMode &&
             returnPortfolio &&
             !viewingArchived &&
-            appTab !== 'portfolios' &&
-            appTab !== 'profile'
+            appScope === 'account'
           "
           class="m-return-bar"
         >
@@ -1116,29 +1333,6 @@ onBeforeUnmount(() => {
           >
             ‹ 返回「{{ returnPortfolio }}」
           </button>
-        </div>
-        <div
-          v-if="
-            appMode &&
-            !viewingArchived &&
-            activeAccounts.length > 1 &&
-            appTab !== 'profile' &&
-            appTab !== 'portfolios'
-          "
-          class="m-swipe-dots"
-          aria-label="左右滑动切换账户"
-          data-test="app-account-dots"
-        >
-          <button
-            v-for="a in activeAccounts"
-            :key="a.id"
-            type="button"
-            class="m-swipe-dot"
-            :class="{ 'is-active': selected === a.id }"
-            :aria-label="`切换到${a.name}`"
-            :aria-current="selected === a.id ? 'true' : undefined"
-            @click="selectAppAccount(a.id)"
-          />
         </div>
         <div v-if="!appMode && account" class="lp-account-toolbar">
           <h2>
@@ -1157,101 +1351,46 @@ onBeforeUnmount(() => {
           </button>
         </div>
         <template v-if="appMode">
-          <div v-show="appTab === 'portfolios'" class="m-tab-pane">
+          <div v-show="appScope === 'portfolios'" class="m-tab-pane">
             <LedgerPortfolios
               v-if="portfoliosOpened && accounts.data"
               ref="portfoliosRef"
               :accounts="accounts.data"
               :refresh-key="refreshKey"
+              :selected-id="selectedPortfolioId"
+              @loaded="onPortfoliosLoaded"
+              @selected-change="onSelectedPortfolioChange"
               @account="viewPortfolioAccount"
               @locate="locatePortfolioRecord"
-              @edge-next="enterHoldingsFromPortfolios"
             />
           </div>
-          <div v-show="appTab === 'holdings'" class="m-tab-pane">
-            <LedgerHoldings
+          <div v-show="appScope === 'account'" class="m-tab-pane">
+            <MobileAccountView
               v-if="account"
-              ref="holdingsRef"
+              ref="mobileAccountRef"
               :key="account.id"
               :account="account"
-              :accounts="accounts.data ?? []"
-              :instruments="instruments.data ?? []"
-              :instruments-error="instruments.error"
-              :instruments-loading="instruments.loading"
+              :list-summary="accountSummaries[account.id]"
               :refresh-key="refreshKey"
-              @locked="workspace.externalLock.value = $event"
-              @create="openAccount"
+              @changed="onDataChanged"
               @instruments="loadInstruments"
               @ready="onHoldingsReady"
-              @changed="onDataChanged"
+              @locate="locate"
+              @open-records="openRecordsSheet"
             />
             <div v-else class="m-empty-card m-all-archived-card">
               <strong class="m-empty-title">全部账户已归档</strong>
               <p>
-                已归档账户的数据仍会正常计入所属组合收益，你可以在「我的」中随时查看或恢复。
+                已归档账户的数据仍会正常计入所属组合收益，你可以在右上角头像或切账户抽屉中随时查看或恢复。
               </p>
               <button
                 type="button"
                 class="m-btn-solid"
-                @click="selectAppTab('profile')"
-              >
-                前往「我的」查看归档
-              </button>
-            </div>
-          </div>
-          <div v-show="appTab === 'returns'" class="m-tab-pane">
-            <LedgerOverview
-              v-if="returnsOpened && account"
-              :key="account.id"
-              :account="account"
-              :refresh-key="refreshKey"
-              @locate="locate"
-              @ready="readyAccount = $event"
-              @loading="readyAccount = ''"
-            />
-            <div v-else-if="!account" class="m-empty-card m-all-archived-card">
-              <strong class="m-empty-title">全部账户已归档</strong>
-              <p>前往「我的」查看已归档账户的历史收益或恢复至首页。</p>
-              <button
-                type="button"
-                class="m-btn-solid"
-                @click="selectAppTab('profile')"
+                @click="openProfileSheet"
               >
                 查看已归档账户
               </button>
             </div>
-          </div>
-          <div v-show="appTab === 'records'" class="m-tab-pane">
-            <AccountRecords
-              v-if="recordsOpened && account"
-              :key="account.id"
-              ref="records"
-              :account="account"
-              :refresh-key="refreshKey"
-              @create="openRecord('create')"
-              @edit="openRecord('edit', $event)"
-              @detail="openRecord('detail', $event)"
-            />
-            <div v-else-if="!account" class="m-empty-card m-all-archived-card">
-              <strong class="m-empty-title">全部账户已归档</strong>
-              <p>前往「我的」查看已归档账户的资金记录或恢复至首页。</p>
-              <button
-                type="button"
-                class="m-btn-solid"
-                @click="selectAppTab('profile')"
-              >
-                查看已归档账户
-              </button>
-            </div>
-          </div>
-          <div v-show="appTab === 'profile'" class="m-tab-pane">
-            <MobileProfileView
-              :accounts="orderedAccounts"
-              :selected-id="selected"
-              @select-account="jumpToAccountFromProfile"
-              @open-archived="openArchivedFromProfile"
-              @archived-changed="onProfileArchivedChanged"
-            />
           </div>
         </template>
         <template v-else-if="account">
@@ -1348,162 +1487,162 @@ onBeforeUnmount(() => {
     </main>
     <nav
       v-if="appMode && accounts.data?.length"
-      class="m-tabbar"
-      aria-label="主导航"
+      class="m-dock-wrap"
+      aria-label="主导航与账户切换"
       data-test="app-tabbar"
     >
-      <button
-        type="button"
-        class="m-tab-btn"
-        :class="{ 'is-active': appTab === 'portfolios' }"
-        :aria-current="appTab === 'portfolios' ? 'page' : undefined"
-        :disabled="navigationLocked"
-        @click="selectAppTab('portfolios')"
-      >
-        <svg
-          viewBox="0 0 24 24"
-          width="20"
-          height="20"
-          fill="none"
-          aria-hidden="true"
+      <div class="m-dock-scope" role="tablist" aria-label="主视角">
+        <button
+          type="button"
+          role="tab"
+          class="m-dock-scope-btn"
+          :class="{ 'is-active': appScope === 'portfolios' }"
+          :aria-selected="appScope === 'portfolios'"
+          :disabled="navigationLocked"
+          data-test="dock-scope-portfolios"
+          @click="selectAppScope('portfolios')"
         >
-          <path
-            d="M12 3L3 7.5 12 12l9-4.5L12 3z"
-            stroke="currentColor"
-            stroke-width="1.8"
-            stroke-linejoin="round"
-          />
-          <path
-            d="M3 12.2l9 4.5 9-4.5M3 16.5l9 4.5 9-4.5"
-            stroke="currentColor"
-            stroke-width="1.8"
-            stroke-linecap="round"
-            stroke-linejoin="round"
-          />
-        </svg>
-        <span>组合</span>
-      </button>
-      <button
-        type="button"
-        class="m-tab-btn"
-        :class="{ 'is-active': appTab === 'holdings' }"
-        :aria-current="appTab === 'holdings' ? 'page' : undefined"
-        :disabled="navigationLocked"
-        @click="selectAppTab('holdings')"
-      >
-        <svg
-          viewBox="0 0 24 24"
-          width="21"
-          height="21"
-          fill="none"
-          aria-hidden="true"
-        >
-          <rect
-            x="3"
-            y="4"
+          <svg
+            viewBox="0 0 24 24"
             width="18"
-            height="16"
-            rx="3"
-            stroke="currentColor"
-            stroke-width="1.8"
-          />
-          <path
-            d="M3 10h18M9 15h6"
-            stroke="currentColor"
-            stroke-width="1.8"
-            stroke-linecap="round"
-          />
-        </svg>
-        <span>持仓</span>
-      </button>
+            height="18"
+            fill="none"
+            aria-hidden="true"
+          >
+            <path
+              d="M12 3L3 7.5 12 12l9-4.5L12 3z"
+              stroke="currentColor"
+              stroke-width="1.8"
+              stroke-linejoin="round"
+            />
+            <path
+              d="M3 12.2l9 4.5 9-4.5M3 16.5l9 4.5 9-4.5"
+              stroke="currentColor"
+              stroke-width="1.8"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+            />
+          </svg>
+          <span>组合</span>
+        </button>
+        <button
+          type="button"
+          role="tab"
+          class="m-dock-scope-btn"
+          :class="{ 'is-active': appScope === 'account' }"
+          :aria-selected="appScope === 'account'"
+          :disabled="navigationLocked"
+          data-test="dock-scope-account"
+          @click="selectAppScope('account')"
+        >
+          <svg
+            viewBox="0 0 24 24"
+            width="18"
+            height="18"
+            fill="none"
+            aria-hidden="true"
+          >
+            <rect
+              x="3"
+              y="4"
+              width="18"
+              height="16"
+              rx="3"
+              stroke="currentColor"
+              stroke-width="1.8"
+            />
+            <path
+              d="M3 10h18M9 15h6"
+              stroke="currentColor"
+              stroke-width="1.8"
+              stroke-linecap="round"
+            />
+          </svg>
+          <span>账户</span>
+        </button>
+      </div>
       <button
         type="button"
-        class="m-tab-btn"
-        :class="{ 'is-active': appTab === 'returns' }"
-        :aria-current="appTab === 'returns' ? 'page' : undefined"
+        class="m-dock-switcher"
         :disabled="navigationLocked"
-        @click="selectAppTab('returns')"
+        aria-haspopup="dialog"
+        data-test="app-switcher-btn"
+        @click="openSwitcher"
       >
         <svg
           viewBox="0 0 24 24"
-          width="21"
-          height="21"
+          width="17"
+          height="17"
           fill="none"
           aria-hidden="true"
         >
           <path
-            d="M4 17l5-5 4 3 7-8"
-            stroke="currentColor"
-            stroke-width="1.8"
-            stroke-linecap="round"
-            stroke-linejoin="round"
-          />
-          <path
-            d="M16 7h4v4"
-            stroke="currentColor"
-            stroke-width="1.8"
-            stroke-linecap="round"
-            stroke-linejoin="round"
-          />
-        </svg>
-        <span>收益</span>
-      </button>
-      <button
-        type="button"
-        class="m-tab-btn"
-        :class="{ 'is-active': appTab === 'records' }"
-        :aria-current="appTab === 'records' ? 'page' : undefined"
-        :disabled="navigationLocked"
-        @click="selectAppTab('records')"
-      >
-        <svg
-          viewBox="0 0 24 24"
-          width="20"
-          height="20"
-          fill="none"
-          aria-hidden="true"
-        >
-          <path
-            d="M8 6h12M8 12h12M8 18h8M4 6h.01M4 12h.01M4 18h.01"
+            d="M7 8h11m0 0l-3-3m3 3l-3 3M17 16H6m0 0l3-3m-3 3l3 3"
             stroke="currentColor"
             stroke-width="1.9"
             stroke-linecap="round"
+            stroke-linejoin="round"
           />
         </svg>
-        <span>记录</span>
-      </button>
-      <button
-        type="button"
-        class="m-tab-btn"
-        :class="{ 'is-active': appTab === 'profile' }"
-        :aria-current="appTab === 'profile' ? 'page' : undefined"
-        :disabled="navigationLocked"
-        @click="selectAppTab('profile')"
-      >
-        <svg
-          viewBox="0 0 24 24"
-          width="20"
-          height="20"
-          fill="none"
-          aria-hidden="true"
-        >
-          <circle
-            cx="12"
-            cy="8.5"
-            r="3.5"
-            stroke="currentColor"
-            stroke-width="1.8"
-          />
-          <path
-            d="M5 19.5c1.2-3.2 3.8-4.8 7-4.8s5.8 1.6 7 4.8"
-            stroke="currentColor"
-            stroke-width="1.8"
-            stroke-linecap="round"
-          />
-        </svg>
-        <span>我的</span>
+        <span>切账户</span>
+        <span class="m-dock-count">{{ activeAccounts.length }}</span>
       </button>
     </nav>
+    <MobileAccountSwitcher
+      v-if="appMode && switcherOpen && accounts.data"
+      :accounts="orderedAccounts"
+      :summaries="accountSummaries"
+      :portfolios="mobilePortfolios"
+      :active-scope="appScope"
+      :selected-account-id="selected"
+      :selected-portfolio-id="selectedPortfolioId"
+      :pinned-ids="pinnedAccounts"
+      :group-mode="switcherMode"
+      @close="switcherOpen = false"
+      @select-account="selectAppAccount"
+      @select-archived="openArchivedFromSwitcher"
+      @select-portfolio="selectAppPortfolio"
+      @toggle-pin="togglePinAccount"
+      @change-mode="changeSwitcherMode"
+    />
+    <LedgerDialog
+      v-if="appMode && recordsSheetOpen && account"
+      title="资金与资产记录"
+      :caption="account.name"
+      :show-write-status="false"
+      @close="recordsSheetOpen = false"
+    >
+      <div class="lp-dialog-body m-sheet-body" data-test="app-records-sheet">
+        <AccountRecords
+          :key="`mobile-records-${account.id}`"
+          ref="mobileRecords"
+          :account="account"
+          :refresh-key="refreshKey"
+          in-sheet
+          @create="openRecord('create')"
+          @edit="openRecord('edit', $event)"
+          @detail="openRecord('detail', $event)"
+        />
+      </div>
+    </LedgerDialog>
+    <LedgerDialog
+      v-if="appMode && profileSheetOpen"
+      title="我的与设置"
+      :caption="siteUser?.username ?? '个人投资账本'"
+      :show-write-status="false"
+      @close="profileSheetOpen = false"
+    >
+      <div class="lp-dialog-body m-sheet-body" data-test="app-profile-sheet">
+        <MobileProfileView
+          in-sheet
+          :accounts="orderedAccounts"
+          :selected-id="selected"
+          @select-account="jumpToAccountFromProfile"
+          @open-archived="openArchivedFromProfile"
+          @archived-changed="onProfileArchivedChanged"
+        />
+      </div>
+    </LedgerDialog>
     <LedgerRecordDialog
       v-if="
         account &&

@@ -48,8 +48,33 @@ import { appMode } from "./appMode";
 import { maskMoney } from "./appPrivacy";
 import "./stockBook.css";
 
-const props = defineProps<{ account: Account; refreshKey: number }>();
-const emit = defineEmits<{ changed: []; ready: [id: string] }>();
+export interface MobileStockHeroState {
+  loading: boolean;
+  manual: boolean;
+  error: string;
+  priceNotice: string;
+  fromRecords: boolean;
+  displayAssets: string | null | undefined;
+  positionsValue: string | null | undefined;
+  totalAssets: string | null | undefined;
+  accountProfit: string | null | undefined;
+  complete: boolean | undefined;
+  recordSummary: StockBook["record_summary"];
+  heroCashDisplay: { primary: string; showBreakdown: boolean };
+  cashTotals: { currency: string; amount: string }[];
+  hasHoldingsOrClosed: boolean;
+}
+
+const props = defineProps<{
+  account: Account;
+  refreshKey: number;
+  hideHero?: boolean;
+}>();
+const emit = defineEmits<{
+  changed: [];
+  ready: [id: string];
+  heroState: [state: MobileStockHeroState];
+}>();
 const { locked, accountCache, invalidateWrites } = useLedgerWorkspace();
 const read = reactive(useLedgerRead<StockBook>());
 const expanded = ref(appMode);
@@ -483,6 +508,30 @@ function refreshPrices() {
   }
   void loadBook(true);
 }
+watch(
+  () => ({
+    loading: read.loading,
+    manual: manual.value,
+    error: read.error,
+    priceNotice: priceNotice.value,
+    fromRecords: fromRecords.value,
+    displayAssets: displayAssets.value,
+    positionsValue: read.data?.positions_value,
+    totalAssets: read.data?.total_assets,
+    accountProfit: read.data?.account_profit,
+    complete: read.data?.complete,
+    recordSummary: recordSummary.value,
+    heroCashDisplay: heroCashDisplay.value,
+    cashTotals: cashTotals.value,
+    hasHoldingsOrClosed: Boolean(
+      read.data && (read.data.items.length || closedGroups.value.length),
+    ),
+  }),
+  (state) => {
+    if (appMode && props.hideHero) emit("heroState", state);
+  },
+  { immediate: true, deep: true },
+);
 defineExpose({ load, openAction, refreshPrices });
 </script>
 
@@ -493,7 +542,7 @@ defineExpose({ load, openAction, refreshPrices });
     aria-label="股票持仓"
     data-test="stock-book"
   >
-    <section class="m-hero-card" aria-label="账户资产概览">
+    <section v-if="!hideHero" class="m-hero-card" aria-label="账户资产概览">
       <div class="m-hero-top">
         <span class="m-hero-label"
           >{{ fromRecords ? "账本总资产" : "账户总资金" }}
@@ -605,11 +654,25 @@ defineExpose({ load, openAction, refreshPrices });
     <p v-if="read.error && !selected" class="lp-error" role="alert">
       {{ errorText(read.error) }}
     </p>
-    <p v-if="!read.data && read.loading" class="m-loading-state" role="status">
+    <p
+      v-if="!read.data && read.loading && !hideHero"
+      class="m-loading-state"
+      role="status"
+    >
       正在读取持仓…
     </p>
 
-    <div v-if="read.data" class="m-holdings-body">
+    <div
+      v-if="
+        read.data &&
+        (!hideHero ||
+          !fromRecords ||
+          read.data.items.length ||
+          closedGroups.length)
+      "
+      class="m-holdings-body"
+      :class="{ 'm-holdings-body-embedded': hideHero }"
+    >
       <StockChannelSummaryList
         v-if="read.data.channel_summaries?.length"
         :key="read.data.account_id"
@@ -714,12 +777,15 @@ defineExpose({ load, openAction, refreshPrices });
       </section>
 
       <div
-        v-else-if="fromRecords && recordSummary?.latest_asset_date"
+        v-else-if="!hideHero && fromRecords && recordSummary?.latest_asset_date"
         class="m-empty-card"
       >
         按最近一次总资产记录展示。可在「收益」查看走势，在「记录」核对明细。
       </div>
-      <div v-else-if="showPositions && !rows.length" class="m-empty-card">
+      <div
+        v-else-if="showPositions && !rows.length && !(hideHero && fromRecords)"
+        class="m-empty-card"
+      >
         <p>
           {{
             read.data.items.length

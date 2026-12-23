@@ -71,6 +71,8 @@ for i in $(seq 1 30); do
             "${COMPOSE[@]}" exec -T site-tls caddy reload --config /etc/caddy/Caddyfile
         fi
         curl --retry 12 --retry-all-errors --retry-delay 5 --connect-timeout 5 -fsS https://gaomanyi.site/login -o /dev/null || exit 1
+        echo "→ 清理超出 2GB 上限的旧构建缓存..."
+        docker builder prune -f --max-used-space=2GB || echo "⚠ 构建缓存清理未完成，不影响已上线服务"
         echo "全站登录: https://gaomanyi.site/login"
         exit 0
     fi

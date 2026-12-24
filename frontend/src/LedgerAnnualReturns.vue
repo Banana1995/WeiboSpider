@@ -9,6 +9,7 @@ import {
   type Account,
 } from "./ledger";
 import { appMode } from "./appMode";
+import { signedMetricPercent } from "./mobileFormat";
 import { benchmarkDefinitions, type BenchmarkCode } from "./ledgerBenchmark";
 import {
   returnPercent,
@@ -198,11 +199,16 @@ function chooseBenchmark(selectedCode: BenchmarkCode) {
     :aria-labelledby="`lp-${portfolio ? 'portfolio' : 'account'}-annual-${account.id}`"
   >
     <div class="m-annual-head">
-      <h2
-        :id="`lp-${portfolio ? 'portfolio' : 'account'}-annual-${account.id}`"
-      >
-        年度对比
-      </h2>
+      <div class="m-annual-title-group">
+        <h2
+          :id="`lp-${portfolio ? 'portfolio' : 'account'}-annual-${account.id}`"
+        >
+          年度收益对比
+        </h2>
+        <span class="m-annual-view-tag">{{
+          view === "personal" ? "资金加权" : "时间加权"
+        }}</span>
+      </div>
       <div class="m-annual-tools">
         <button
           type="button"
@@ -235,45 +241,54 @@ function chooseBenchmark(selectedCode: BenchmarkCode) {
 
     <template v-if="read.data">
       <p v-if="!read.data.years.length" class="m-empty-inline">
-        记录两天以上总资产后可查看年度收益。
+        记录两天以上总资产后可查看年度收益对比。
       </p>
       <div v-else class="m-annual-list">
         <div class="m-annual-col-head" aria-hidden="true">
-          <span>周期</span>
-          <span>账户</span>
+          <span>统计周期</span>
+          <span>{{ portfolio ? "组合收益" : "账户收益" }}</span>
           <span>{{ read.data.benchmark_name }}</span>
         </div>
         <div
           v-for="row in shortRows"
           :key="row.year || title(row)"
           class="m-annual-row"
+          :class="{ 'is-summary-row': !row.year }"
         >
           <div class="m-annual-period">
             <strong>{{ title(row) }}</strong>
             <small v-if="periodVisible(row)">{{ period(row) }}</small>
           </div>
-          <strong
-            class="m-annual-val"
-            :class="
-              selectedMetric(row).value === null
-                ? 'is-muted'
-                : selectedMetric(row).value?.startsWith('-')
-                  ? 'stock-loss'
-                  : 'stock-gain'
-            "
-            >{{ percent(selectedMetric(row)) }}</strong
-          >
-          <strong
-            class="m-annual-val"
-            :class="
-              row.benchmark.value === null
-                ? 'is-muted'
-                : row.benchmark.value?.startsWith('-')
-                  ? 'stock-loss'
-                  : 'stock-gain'
-            "
-            >{{ percent(row.benchmark) }}</strong
-          >
+          <span class="m-annual-cell">
+            <strong
+              class="m-annual-val"
+              :class="
+                selectedMetric(row).value === null
+                  ? 'is-muted'
+                  : selectedMetric(row).value?.startsWith('-')
+                    ? 'stock-loss'
+                    : /[1-9]/.test(selectedMetric(row).value ?? '')
+                      ? 'stock-gain'
+                      : ''
+              "
+              >{{ signedMetricPercent(selectedMetric(row)) }}</strong
+            >
+          </span>
+          <span class="m-annual-cell">
+            <strong
+              class="m-annual-val is-bench"
+              :class="
+                row.benchmark.value === null
+                  ? 'is-muted'
+                  : row.benchmark.value?.startsWith('-')
+                    ? 'stock-loss'
+                    : /[1-9]/.test(row.benchmark.value ?? '')
+                      ? 'stock-gain'
+                      : ''
+              "
+              >{{ signedMetricPercent(row.benchmark) }}</strong
+            >
+          </span>
         </div>
       </div>
     </template>
@@ -319,16 +334,20 @@ function chooseBenchmark(selectedCode: BenchmarkCode) {
         <p v-if="modalRead.loading && !modalRead.data" class="m-loading-state">
           正在计算年度收益…
         </p>
-        <div v-else-if="modalRead.data" class="m-annual-list">
+        <div
+          v-else-if="modalRead.data"
+          class="m-annual-list m-annual-sheet-list"
+        >
           <div class="m-annual-col-head" aria-hidden="true">
-            <span>周期</span>
-            <span>账户</span>
+            <span>统计周期</span>
+            <span>{{ portfolio ? "组合收益" : "账户收益" }}</span>
             <span>{{ modalRead.data.benchmark_name }}</span>
           </div>
           <div
             v-for="row in modalRows"
             :key="row.year || title(row, modalRead.data)"
             class="m-annual-row"
+            :class="{ 'is-summary-row': !row.year }"
           >
             <div class="m-annual-period">
               <strong>{{ title(row, modalRead.data) }}</strong>
@@ -336,28 +355,38 @@ function chooseBenchmark(selectedCode: BenchmarkCode) {
                 period(row)
               }}</small>
             </div>
-            <strong
-              class="m-annual-val"
-              :class="
-                selectedMetric(row).value === null
-                  ? 'is-muted'
-                  : selectedMetric(row).value?.startsWith('-')
-                    ? 'stock-loss'
-                    : 'stock-gain'
-              "
-              >{{ percent(selectedMetric(row)) }}</strong
-            >
-            <strong
-              class="m-annual-val"
-              :class="
-                row.benchmark.value === null
-                  ? 'is-muted'
-                  : row.benchmark.value?.startsWith('-')
-                    ? 'stock-loss'
-                    : 'stock-gain'
-              "
-              >{{ percent(row.benchmark) }}</strong
-            >
+            <span class="m-annual-cell">
+              <strong
+                class="m-annual-val"
+                :class="
+                  selectedMetric(row, modalView).value === null
+                    ? 'is-muted'
+                    : selectedMetric(row, modalView).value?.startsWith('-')
+                      ? 'stock-loss'
+                      : /[1-9]/.test(selectedMetric(row, modalView).value ?? '')
+                        ? 'stock-gain'
+                        : ''
+                "
+                >{{
+                  signedMetricPercent(selectedMetric(row, modalView))
+                }}</strong
+              >
+            </span>
+            <span class="m-annual-cell">
+              <strong
+                class="m-annual-val is-bench"
+                :class="
+                  row.benchmark.value === null
+                    ? 'is-muted'
+                    : row.benchmark.value?.startsWith('-')
+                      ? 'stock-loss'
+                      : /[1-9]/.test(row.benchmark.value ?? '')
+                        ? 'stock-gain'
+                        : ''
+                "
+                >{{ signedMetricPercent(row.benchmark) }}</strong
+              >
+            </span>
           </div>
         </div>
       </div>

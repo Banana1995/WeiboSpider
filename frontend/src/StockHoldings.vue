@@ -46,6 +46,11 @@ import { useLedgerRead } from "./useLedgerRead";
 import { useLedgerWorkspace } from "./useLedgerWorkspace";
 import { appMode } from "./appMode";
 import { maskMoney } from "./appPrivacy";
+import {
+  formatPositionWeight,
+  marketBadgeClass,
+  signedRateText,
+} from "./mobileFormat";
 import "./stockBook.css";
 
 export interface MobileStockHeroState {
@@ -679,101 +684,237 @@ defineExpose({ load, openAction, refreshPrices });
         :book="read.data"
       />
 
-      <div
+      <section
         v-if="read.data.items.length || closedGroups.length"
-        class="m-list-controls"
+        class="m-holdings-panel"
+        aria-label="证券持仓明细"
       >
-        <div class="m-segment" role="group" aria-label="持仓筛选">
+        <div class="m-holdings-panel-head">
+          <div class="m-holdings-title-group">
+            <h3 class="m-card-heading">证券持仓</h3>
+            <div
+              class="m-segment m-holdings-filter"
+              role="group"
+              aria-label="持仓筛选"
+            >
+              <button
+                v-for="option in [
+                  filterOptions[1]!,
+                  filterOptions[2]!,
+                  filterOptions[0]!,
+                ]"
+                :key="option.key"
+                type="button"
+                class="m-segment-btn"
+                :aria-pressed="filter === option.key"
+                @click="filter = option.key"
+              >
+                {{ mobileFilterLabels[option.key]
+                }}<span
+                  v-if="filterCount(option.key) !== null"
+                  class="m-seg-cnt"
+                  >{{ filterCount(option.key) }}</span
+                >
+              </button>
+            </div>
+          </div>
           <button
-            v-for="option in filterOptions"
-            :key="option.key"
+            v-if="showPositions && rows.length"
             type="button"
-            class="m-segment-btn"
-            :aria-pressed="filter === option.key"
-            @click="filter = option.key"
+            class="m-sort-trigger m-holdings-sort-btn"
+            aria-haspopup="dialog"
+            :aria-label="`持仓排序：按${activeSortShortLabel}${sortDir === -1 ? '从高到低' : '从低到高'}`"
+            @click="sortSheetOpen = true"
           >
-            {{ mobileFilterLabels[option.key]
-            }}<span v-if="filterCount(option.key) !== null" class="m-seg-cnt">{{
-              filterCount(option.key)
+            <span>{{ activeSortShortLabel }}</span>
+            <span class="m-sort-arrow" aria-hidden="true">{{
+              sortDir === -1 ? "↓" : "↑"
             }}</span>
           </button>
         </div>
-        <button
-          v-if="showPositions && rows.length"
-          type="button"
-          class="m-sort-trigger"
-          aria-haspopup="dialog"
-          :aria-label="`持仓排序：按${activeSortShortLabel}${sortDir === -1 ? '从高到低' : '从低到高'}`"
-          @click="sortSheetOpen = true"
-        >
-          <span>{{ activeSortShortLabel }}</span>
-          <span class="m-sort-arrow" aria-hidden="true">{{
-            sortDir === -1 ? "↓" : "↑"
-          }}</span>
-        </button>
-      </div>
 
-      <section v-if="showPositions && rows.length" class="m-card-list">
-        <div class="m-list-head" aria-hidden="true">
-          <span>股票 / 仓位</span>
-          <span>{{
-            sortKey === "total_profit" ? "市值 / 累计盈亏" : "市值 / 持仓盈亏"
-          }}</span>
-        </div>
-        <button
-          v-for="row in rows"
-          :key="row.instrument.id"
-          type="button"
-          class="m-holding-row"
-          :disabled="locked"
-          :aria-label="`查看${row.instrument.name}持仓详情`"
-          @click="view(row.instrument.id)"
-        >
-          <span class="m-holding-left">
-            <span class="m-holding-title-line">
-              <strong class="m-holding-name">{{ row.instrument.name }}</strong>
-              <span class="m-market-tag"
-                >{{ row.instrument.market }} {{ row.instrument.code }}</span
-              >
+        <div v-if="showPositions && rows.length" class="m-positions-table">
+          <div class="m-list-head m-holdings-grid" aria-hidden="true">
+            <span>名称 / 仓位</span>
+            <span class="is-right">现价 / 成本</span>
+            <span class="is-right">{{
+              sortKey === "total_profit" ? "市值 / 累计盈亏" : "市值 / 持仓盈亏"
+            }}</span>
+          </div>
+          <button
+            v-for="row in rows"
+            :key="row.instrument.id"
+            type="button"
+            class="m-holding-row m-holdings-grid"
+            :disabled="locked"
+            :aria-label="`查看${row.instrument.name}持仓详情`"
+            @click="view(row.instrument.id)"
+          >
+            <span class="m-h-col-identity">
+              <span class="m-holding-title-line">
+                <strong class="m-holding-name">{{
+                  row.instrument.name
+                }}</strong>
+                <span v-if="!/[1-9]/.test(row.quantity)" class="m-closed-pill"
+                  >已清仓</span
+                >
+              </span>
+              <span class="m-holding-code-line">
+                <span
+                  class="m-market-badge"
+                  :class="marketBadgeClass(row.instrument.market)"
+                  >{{ row.instrument.market }}</span
+                >
+                <span class="m-stock-code">{{ row.instrument.code }}</span>
+                <span class="m-dot" aria-hidden="true">·</span>
+                <span class="m-stock-qty"
+                  >{{ holdingNumber(row.quantity) }}股</span
+                >
+              </span>
+              <span class="m-holding-weight-line">
+                <span
+                  v-if="row.weight !== null"
+                  class="m-weight-track"
+                  aria-hidden="true"
+                >
+                  <i
+                    class="m-weight-fill"
+                    :style="{
+                      width: formatPositionWeight(row.weight).barWidth,
+                    }"
+                  />
+                </span>
+                <span class="m-weight-text"
+                  >仓位 {{ formatPositionWeight(row.weight).text }}</span
+                >
+              </span>
             </span>
-            <span class="m-holding-sub">
-              <span>{{ holdingNumber(row.quantity) }} 股</span>
-              <span class="m-dot" aria-hidden="true">·</span>
+
+            <span class="m-h-col-price">
+              <strong class="m-price-live">{{
+                row.price !== null ? holdingNumber(row.price) : "—"
+              }}</strong>
+              <span class="m-price-cost">{{
+                row.opening ? "成本待补" : holdingMoney(row.metrics.cost)
+              }}</span>
+            </span>
+
+            <span class="m-h-col-pnl">
+              <span class="m-holding-val-wrap">
+                <strong class="m-holding-val">{{
+                  maskMoney(wholeMoney(row.market_value))
+                }}</strong>
+                <small
+                  v-if="row.instrument.currency !== account.currency"
+                  class="m-val-ccy"
+                  >{{ row.instrument.currency }}</small
+                >
+              </span>
               <span
-                >仓位 {{ row.weight === null ? "—" : `${row.weight}%` }}</span
+                class="m-holding-pnl-amt"
+                :class="stockTone(primaryProfit(row))"
               >
-              <span v-if="!/[1-9]/.test(row.quantity)" class="m-closed-pill"
-                >已清仓</span
+                {{ maskMoney(signedWholeMoney(primaryProfit(row))) }}
+              </span>
+              <em
+                class="m-holding-rate-pill"
+                :class="stockTone(primaryProfit(row))"
               >
+                {{ signedRateText(primaryRate(row)) }}
+              </em>
             </span>
+
             <span
               v-if="row.instrument.currency !== account.currency"
-              class="m-holding-fx"
+              class="m-holding-fx-bar"
               :class="{ 'is-missing': row.account_market_value === null }"
             >
-              <template v-if="row.account_market_value !== null"
-                >≈ {{ maskMoney(wholeMoney(row.account_market_value)) }}
-                {{ account.currency }}</template
+              <span>{{ row.instrument.currency }} 计价</span>
+              <template v-if="row.account_market_value !== null">
+                <span
+                  >折合 ≈ {{ maskMoney(wholeMoney(row.account_market_value)) }}
+                  {{ account.currency }}</span
+                >
+              </template>
+              <template v-else>
+                <span>{{ accountCurrencyName }}估值暂缺</span>
+              </template>
+            </span>
+          </button>
+        </div>
+
+        <p v-else-if="showPositions && !rows.length" class="m-empty-inline">
+          {{
+            filter === "open"
+              ? "当前没有未清仓股票，可切换至「清仓」查看历史交割。"
+              : "暂无当前持仓记录。"
+          }}
+        </p>
+
+        <div
+          v-if="showClosed"
+          class="m-closed-table"
+          :class="{ 'has-top-divider': showPositions && rows.length }"
+          aria-label="已清仓记录"
+        >
+          <div class="m-list-head m-closed-grid">
+            <span>已清仓（{{ closedGroups.length }} 只）</span>
+            <span class="is-right">股数 / 周期</span>
+            <span class="is-right">已实现盈亏</span>
+          </div>
+          <p v-if="!closedGroups.length" class="m-empty-inline">
+            还没有录入历史已清仓记录。
+          </p>
+          <button
+            v-for="row in sortedClosedGroups"
+            :key="row.instrument.id"
+            type="button"
+            class="m-holding-row m-closed-grid"
+            :disabled="locked"
+            :aria-label="`查看${row.instrument.name}已清仓详情`"
+            @click="selectedClosed = row.instrument.id"
+          >
+            <span class="m-h-col-identity">
+              <span class="m-holding-title-line">
+                <strong class="m-holding-name">{{
+                  row.instrument.name
+                }}</strong>
+                <span v-if="row.newStock" class="m-new-chip">新股</span>
+              </span>
+              <span class="m-holding-code-line">
+                <span
+                  class="m-market-badge"
+                  :class="marketBadgeClass(row.instrument.market)"
+                  >{{ row.instrument.market }}</span
+                >
+                <span class="m-stock-code">{{ row.instrument.code }}</span>
+              </span>
+              <span class="m-closed-dates"
+                >{{ row.openedOn.slice(2) }} ~ {{ row.closedOn.slice(2) }}</span
               >
-              <template v-else>{{ accountCurrencyName }}估值暂缺</template>
             </span>
-          </span>
-          <span class="m-holding-right">
-            <strong class="m-holding-val"
-              >{{ maskMoney(wholeMoney(row.market_value))
-              }}<small
-                v-if="row.instrument.currency !== account.currency"
-                class="m-val-ccy"
-                >{{ row.instrument.currency }}</small
-              ></strong
-            >
-            <span class="m-holding-pnl" :class="stockTone(primaryProfit(row))">
-              <span>{{ maskMoney(signedWholeMoney(primaryProfit(row))) }}</span>
-              <em class="m-holding-rate">{{ percent(primaryRate(row)) }}</em>
+
+            <span class="m-h-col-price">
+              <strong class="m-price-live"
+                >{{ holdingNumber(row.quantity) }}股</strong
+              >
+              <span class="m-price-cost">{{
+                row.rounds.length > 1
+                  ? `${row.rounds.length} 轮累计`
+                  : `持有 ${row.holdingDays} 天`
+              }}</span>
             </span>
-          </span>
-          <span class="m-row-chevron" aria-hidden="true">›</span>
-        </button>
+
+            <span class="m-h-col-pnl">
+              <strong class="m-holding-val" :class="stockTone(row.profit)">{{
+                maskMoney(signedWholeMoney(row.profit))
+              }}</strong>
+              <em class="m-holding-rate-pill" :class="stockTone(row.profit)">{{
+                signedRateText(row.profitRate)
+              }}</em>
+            </span>
+          </button>
+        </div>
       </section>
 
       <div
@@ -782,69 +923,9 @@ defineExpose({ load, openAction, refreshPrices });
       >
         按最近一次总资产记录展示。可在「收益」查看走势，在「记录」核对明细。
       </div>
-      <div
-        v-else-if="showPositions && !rows.length && !(hideHero && fromRecords)"
-        class="m-empty-card"
-      >
-        <p>
-          {{
-            read.data.items.length
-              ? filter === "open"
-                ? "当前没有未清仓的股票，可切换查看全部或清仓记录。"
-                : "还没有持仓记录。"
-              : "当前账户暂无股票持仓。"
-          }}
-        </p>
+      <div v-else-if="!(hideHero && fromRecords)" class="m-empty-card">
+        <p>当前账户暂无股票持仓。</p>
       </div>
-
-      <section
-        v-if="showClosed"
-        class="m-card-list m-closed-section"
-        aria-label="已清仓记录"
-      >
-        <div class="m-list-head">
-          <span>已清仓（{{ closedGroups.length }} 只）</span>
-          <span>已实现盈亏</span>
-        </div>
-        <p v-if="!closedGroups.length" class="m-empty-inline">
-          还没有录入历史已清仓记录。
-        </p>
-        <button
-          v-for="row in sortedClosedGroups"
-          :key="row.instrument.id"
-          type="button"
-          class="m-holding-row"
-          :disabled="locked"
-          :aria-label="`查看${row.instrument.name}已清仓详情`"
-          @click="selectedClosed = row.instrument.id"
-        >
-          <span class="m-holding-left">
-            <span class="m-holding-title-line">
-              <strong class="m-holding-name">{{ row.instrument.name }}</strong>
-              <span class="m-market-tag"
-                >{{ row.instrument.market }} {{ row.instrument.code }}</span
-              >
-            </span>
-            <span class="m-holding-sub">
-              <span>{{
-                row.rounds.length > 1
-                  ? `${row.rounds.length} 轮`
-                  : `${row.holdingDays} 天`
-              }}</span>
-              <span class="m-dot" aria-hidden="true">·</span>
-              <span>{{ row.openedOn }} ~ {{ row.closedOn }}</span>
-            </span>
-          </span>
-          <span class="m-holding-right">
-            <strong class="m-holding-val" :class="stockTone(row.profit)">{{
-              maskMoney(signedWholeMoney(row.profit))
-            }}</strong>
-            <span class="m-holding-pnl" :class="stockTone(row.profit)">{{
-              percent(row.profitRate)
-            }}</span>
-          </span>
-        </button>
-      </section>
 
       <div v-if="referenceRates.length" class="m-fx-footnote">
         <StockFxReference
@@ -1304,7 +1385,7 @@ defineExpose({ load, openAction, refreshPrices });
                 <span class="m-kv-label">最新价</span>
                 <strong>{{ holdingNumber(detail.price) }}</strong>
                 <span v-if="detail.weight !== null" class="m-weight-chip"
-                  >仓位 {{ detail.weight }}%</span
+                  >仓位 {{ formatPositionWeight(detail.weight).text }}</span
                 >
               </div>
             </div>
@@ -1314,18 +1395,22 @@ defineExpose({ load, openAction, refreshPrices });
                 <strong :class="stockTone(detail.metrics.profit)">{{
                   maskMoney(signedWholeMoney(detail.metrics.profit))
                 }}</strong>
-                <em :class="stockTone(detail.metrics.profit_rate)">{{
-                  percent(detail.metrics.profit_rate)
-                }}</em>
+                <em
+                  class="m-holding-rate-pill"
+                  :class="stockTone(detail.metrics.profit_rate)"
+                  >{{ signedRateText(detail.metrics.profit_rate) }}</em
+                >
               </div>
               <div class="m-stock-pnl-item">
                 <span class="m-kv-label">个股累计盈亏</span>
                 <strong :class="stockTone(detail.metrics.total_profit)">{{
                   maskMoney(signedWholeMoney(detail.metrics.total_profit))
                 }}</strong>
-                <em :class="stockTone(detail.metrics.total_rate)">{{
-                  percent(detail.metrics.total_rate)
-                }}</em>
+                <em
+                  class="m-holding-rate-pill"
+                  :class="stockTone(detail.metrics.total_rate)"
+                  >{{ signedRateText(detail.metrics.total_rate) }}</em
+                >
               </div>
             </div>
           </section>

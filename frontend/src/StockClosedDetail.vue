@@ -2,7 +2,11 @@
 import { computed } from "vue";
 import LedgerDialog from "./LedgerDialog.vue";
 import { holdingMoney, holdingNumber } from "./holdings";
+import { signedWholeMoney, wholeMoney } from "./ledgerView";
 import { stockTone } from "./stockBook";
+import { appMode } from "./appMode";
+import { maskMoney } from "./appPrivacy";
+import { signedRateText } from "./mobileFormat";
 import type { ClosedGroup, ClosedRound } from "./closedPositions";
 
 const props = defineProps<{ group: ClosedGroup; accountCurrency: string }>();
@@ -41,16 +45,123 @@ const roundCurrency = (round: ClosedRound) =>
 <template>
   <LedgerDialog
     class="stock-detail-dialog stock-closed-dialog"
+    :class="{ 'm-stock-sheet': appMode }"
     :title="props.group.instrument.name"
-    :caption="`已清仓 · ${props.group.instrument.code}.${props.group.instrument.market}${merged ? ` · ${rounds.length} 轮` : ''}`"
+    :caption="
+      appMode
+        ? `已清仓 · ${props.group.instrument.market} ${props.group.instrument.code}${merged ? ` · ${rounds.length} 轮` : ''}`
+        : `已清仓 · ${props.group.instrument.code}.${props.group.instrument.market}${merged ? ` · ${rounds.length} 轮` : ''}`
+    "
     :show-write-status="false"
     @close="$emit('close')"
   >
-    <template #title-extra>
+    <template v-if="!appMode" #title-extra>
       <span class="stock-closed-status"> 已于 {{ group.closedOn }} 清仓 </span>
       <span v-if="group.newStock" class="stock-new-badge">新股</span>
     </template>
-    <div class="lp-dialog-body stock-closed-body">
+    <div v-if="appMode" class="lp-dialog-body m-sheet-body">
+      <section class="m-stock-head-card" aria-label="清仓盈亏概览">
+        <div class="m-stock-head-row">
+          <div>
+            <span class="m-kv-label">已实现总盈亏 ({{ currency }})</span>
+            <strong class="m-stock-big-val" :class="stockTone(group.profit)">{{
+              maskMoney(signedWholeMoney(group.profit))
+            }}</strong>
+          </div>
+          <div class="m-stock-quote-box">
+            <span class="m-kv-label">清仓收益率</span>
+            <em class="m-holding-rate-pill" :class="stockTone(group.profit)">{{
+              signedRateText(group.profitRate)
+            }}</em>
+            <span class="m-weight-chip">
+              {{
+                merged
+                  ? `累计 ${rounds.length} 轮`
+                  : `持有 ${group.holdingDays} 天`
+              }}
+            </span>
+          </div>
+        </div>
+        <div class="m-stock-pnl-pair is-closed-pair">
+          <div class="m-stock-pnl-item">
+            <span class="m-kv-label">持有区间</span>
+            <strong class="m-closed-sheet-range"
+              >{{ group.openedOn }} ~ {{ group.closedOn }}</strong
+            >
+          </div>
+          <div class="m-stock-pnl-item is-right">
+            <span class="m-kv-label">清仓数量</span>
+            <strong>{{ holdingNumber(group.quantity) }} 股</strong>
+          </div>
+        </div>
+      </section>
+
+      <section class="m-kv-grid" aria-label="清仓收支统计">
+        <div class="m-kv-cell">
+          <span>累计回款</span>
+          <strong>{{ maskMoney(wholeMoney(group.income)) }}</strong>
+        </div>
+        <div class="m-kv-cell">
+          <span>累计投入</span>
+          <strong>{{ maskMoney(wholeMoney(group.expense)) }}</strong>
+        </div>
+        <div class="m-kv-cell">
+          <span>交易费用</span>
+          <strong>{{ maskMoney(holdingNumber(group.fees, 2)) }}</strong>
+        </div>
+      </section>
+
+      <section
+        v-for="(round, index) in ordered"
+        :key="round.item.id"
+        class="m-trade-section"
+        :aria-label="merged ? roundLabel(index) : '流水明细'"
+      >
+        <h3 class="m-sheet-subtitle">
+          {{
+            merged
+              ? `${roundLabel(index)} · ${round.record.opened_on} ~ ${round.record.closed_on}`
+              : "交割流水"
+          }}
+        </h3>
+        <p v-if="!round.record.flows.length" class="m-empty-inline">
+          该轮记录仅保存了盈亏汇总，无逐笔流水。
+        </p>
+        <div v-else class="m-trade-list">
+          <div
+            v-for="(flow, flowIndex) in round.record.flows"
+            :key="flowIndex"
+            class="m-trade-item"
+          >
+            <div class="m-trade-left">
+              <span class="m-trade-top">
+                <span
+                  class="m-trade-badge"
+                  :class="`is-${flow.kind === 'subscribe' ? 'buy' : flow.kind}`"
+                >
+                  {{ flowLabels[flow.kind] }}
+                </span>
+                <span class="m-trade-date">{{ flow.date }}</span>
+              </span>
+              <span class="m-trade-desc">
+                {{ flowDetail(flow) }}
+                <template v-if="/[1-9]/.test(flow.fee)">
+                  · 费 {{ holdingNumber(flow.fee, 2) }}</template
+                >
+              </span>
+            </div>
+            <div class="m-trade-right">
+              <strong>
+                {{ flow.kind === "tax" ? "−" : ""
+                }}{{ maskMoney(holdingMoney(flow.amount)) }}
+              </strong>
+              <span>{{ roundCurrency(round) }}</span>
+            </div>
+          </div>
+        </div>
+      </section>
+    </div>
+    <div v-else class="lp-dialog-body stock-closed-body">
       <section class="stock-closed-hero" aria-label="清仓结果">
         <div class="stock-closed-result">
           <span class="stock-closed-label"

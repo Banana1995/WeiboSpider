@@ -49,6 +49,11 @@ import { portfolioMemberColor } from "./portfolioContributionChart";
 import { appMode } from "./appMode";
 import { maskMoney } from "./appPrivacy";
 import {
+  formatMobileCompactMoney,
+  formatMobileUnitHint,
+  signedMetricPercent,
+} from "./mobileFormat";
+import {
   accountEncoding,
   benchmarkDash,
   benchmarkDefinitions,
@@ -77,7 +82,6 @@ const props = defineProps<{
   refreshKey: number;
   embedded?: boolean;
   externalView?: "personal" | "manager";
-  collapseAnnual?: boolean;
 }>();
 const emit = defineEmits<{
   locate: [event: { id: string; date: string; accountId: string }];
@@ -107,7 +111,6 @@ const titleID = computed(() =>
   props.portfolio ? `portfolio-income-${props.account.id}` : "income-title",
 );
 const annualOpened = ref(false);
-const embeddedAnnualOpen = ref(false);
 const basisDetails = ref<HTMLDetailsElement>();
 const fxSheetOpen = ref(false);
 const basisSheetOpen = ref(false);
@@ -210,6 +213,25 @@ const metricText = (m?: ReturnMetric, amount = false) =>
     : amount
       ? money(m.value)
       : returnPercent(m.value, m.percentage);
+const mobileMetricTone = (m?: ReturnMetric) =>
+  !m || m.value === null
+    ? ""
+    : m.value.startsWith("-")
+      ? "stock-loss"
+      : /[1-9]/.test(m.value)
+        ? "stock-gain"
+        : "";
+const mobileHeroTone = (m?: ReturnMetric) =>
+  !m || m.value === null
+    ? ""
+    : m.value.startsWith("-")
+      ? "m-hero-down"
+      : /[1-9]/.test(m.value)
+        ? "m-hero-up"
+        : "";
+const portfolioAssetsHint = computed(() =>
+  formatMobileUnitHint(result.value?.closing?.assets, false),
+);
 const statusText = (m?: ReturnMetric) =>
   !m
     ? "等待数据"
@@ -282,7 +304,9 @@ const samples = computed(() => {
       .map((p) => ({
         date: p.date,
         value: p.assets === null ? null : Number(p.assets),
-        text: money(p.assets),
+        text: appMode
+          ? maskMoney(formatMobileCompactMoney(p.assets, false))
+          : money(p.assets),
         note: "",
       }));
   }
@@ -294,15 +318,22 @@ const samples = computed(() => {
         props.account.currency,
       )
     : new Map<string, string>();
-  return (result.value?.curve ?? []).map((p) => ({
-    date: p.date,
-    value:
-      p[metricKey.value].value === null
-        ? null
-        : Number(p[metricKey.value].value),
-    text: metricText(p[metricKey.value], chartMode.value === "profit"),
-    note: notes.get(p.record_id) ?? "",
-  }));
+  return (result.value?.curve ?? []).map((p) => {
+    const metric = p[metricKey.value];
+    const text = appMode
+      ? chartMode.value === "profit"
+        ? metric.value === null
+          ? "—"
+          : maskMoney(formatMobileCompactMoney(metric.value, true))
+        : signedMetricPercent(metric)
+      : metricText(metric, chartMode.value === "profit");
+    return {
+      date: p.date,
+      value: metric.value === null ? null : Number(metric.value),
+      text,
+      note: notes.get(p.record_id) ?? "",
+    };
+  });
 });
 const plottedSamples = computed(() =>
   samples.value.filter((p) => p.value !== null),
@@ -310,16 +341,25 @@ const plottedSamples = computed(() =>
 const flows = computed(() => {
   if (portfolioData.value)
     return portfolioData.value.entries
-      .filter((e) => /[1-9]/.test(e.amount))
-      .map((e) => ({
-        id: e.id,
-        date: e.date,
-        amount: money(e.amount.replace(/^-/, "")),
-        direction: e.amount.startsWith("-")
-          ? ("out" as const)
-          : ("in" as const),
-        label: e.kind === "opening" ? "期初资产带入" : undefined,
-      }));
+      .filter(
+        (e) =>
+          /[1-9]/.test(e.amount) &&
+          (!appMode || chartMode.value === "profit" || e.kind !== "opening"),
+      )
+      .map((e) => {
+        const rawAbs = e.amount.replace(/^-/, "");
+        return {
+          id: e.id,
+          date: e.date,
+          amount: appMode
+            ? maskMoney(formatMobileCompactMoney(rawAbs, false))
+            : money(rawAbs),
+          direction: e.amount.startsWith("-")
+            ? ("out" as const)
+            : ("in" as const),
+          label: e.kind === "opening" ? "期初资产带入" : undefined,
+        };
+      });
   const rows: {
     id: string;
     date: string;
@@ -332,20 +372,29 @@ const flows = computed(() => {
     if (
       p.flow === null ||
       !/[1-9]/.test(p.flow) ||
-      !p.record ||
+      (!p.record && !p.record_id) ||
       p.date < from ||
       p.date > to
     )
       continue;
+    const rawAbs = p.flow.replace(/^-/, "");
     rows.push({
-      id: p.record.id,
+      id: p.record?.id ?? p.record_id,
       date: p.date,
-      amount: money(p.flow.replace(/^-/, "")),
+      amount: appMode
+        ? maskMoney(formatMobileCompactMoney(rawAbs, false))
+        : money(rawAbs),
       direction: p.flow.startsWith("-") ? "out" : "in",
     });
   }
   return rows;
 });
+const hasInFlows = computed(() =>
+  flows.value.some((f) => f.direction === "in"),
+);
+const hasOutFlows = computed(() =>
+  flows.value.some((f) => f.direction === "out"),
+);
 async function locateFromBasisSheet(entry: { id: string; date: string }) {
   basisSheetOpen.value = false;
   await nextTick();
@@ -486,7 +535,6 @@ watch(
   () => props.account.id,
   () => {
     range.value = "all";
-    embeddedAnnualOpen.value = false;
     today.value = todayShanghai();
     customFrom.value = "";
     customTo.value = today.value;
@@ -559,98 +607,83 @@ watch([() => props.refreshKey, cacheEpoch], () => {
       :class="{ 'm-returns-embedded': embedded }"
       :aria-labelledby="titleID"
     >
-      <template v-if="!embedded">
-        <div class="m-returns-head">
-          <div class="m-segment" role="group" aria-label="收益视角">
-            <button
-              type="button"
-              class="m-segment-btn"
-              :aria-pressed="view === 'personal'"
-              @click="view = 'personal'"
-            >
-              个人视角
-            </button>
-            <button
-              type="button"
-              class="m-segment-btn"
-              :aria-pressed="view === 'manager'"
-              @click="view = 'manager'"
-            >
-              基金经理视角
-            </button>
-          </div>
+      <div class="m-returns-card-head">
+        <div class="m-chart-title-wrap">
+          <h2 :id="titleID" class="m-card-heading">收益走势</h2>
           <span class="m-returns-range">{{
             singleValuation
-              ? singleValuation.date
+              ? `估值日 ${singleValuation.date}`
               : result?.effective_from && result?.effective_to
                 ? `${result.effective_from} ~ ${result.effective_to}`
-                : "暂无区间"
+                : "暂无可计算区间"
           }}</span>
         </div>
-
-        <h2 :id="titleID" class="sr-only">收益曲线</h2>
-
-        <div class="m-returns-hero">
-          <div class="m-returns-primary">
-            <span class="m-kv-label">{{
-              view === "personal" ? "资金加权收益率" : "时间加权收益率"
-            }}</span>
-            <strong
-              class="m-returns-rate"
-              :class="
-                rate?.value
-                  ? rate.value.startsWith('-')
-                    ? 'stock-loss'
-                    : 'stock-gain'
-                  : ''
-              "
-              >{{ metricText(rate) }}</strong
-            >
-          </div>
-          <div class="m-returns-annual" data-test="annual-return">
-            <span class="m-kv-label">{{
-              view === "personal" ? "XIRR 年化" : "TWR 年化"
-            }}</span>
-            <strong
-              :class="
-                annual?.value
-                  ? annual.value.startsWith('-')
-                    ? 'stock-loss'
-                    : 'stock-gain'
-                  : ''
-              "
-              >{{ metricText(annual) }}</strong
-            >
-          </div>
+        <div class="m-mode-pills" role="group" aria-label="收益视角">
+          <button
+            type="button"
+            class="m-mode-pill"
+            :aria-pressed="view === 'personal'"
+            @click="view = 'personal'"
+          >
+            个人
+          </button>
+          <button
+            type="button"
+            class="m-mode-pill"
+            :aria-pressed="view === 'manager'"
+            @click="view = 'manager'"
+          >
+            经理
+          </button>
         </div>
+      </div>
 
-        <div class="m-returns-sub">
-          <div class="lp-assets">
-            <span>账本总资产 ({{ account.currency }})</span>
-            <strong>{{
-              maskMoney(wholeMoney(summary.data?.latest_assets))
-            }}</strong>
-          </div>
-          <div>
-            <span>区间收益 ({{ account.currency }})</span>
-            <strong
-              :class="
-                result?.profit.value
-                  ? result.profit.value.startsWith('-')
-                    ? 'stock-loss'
-                    : 'stock-gain'
-                  : ''
-              "
-              >{{
-                result?.profit.value
-                  ? maskMoney(signedWholeMoney(result.profit.value))
-                  : "—"
-              }}</strong
-            >
-          </div>
+      <div
+        v-if="!embedded && summary.data?.latest_assets != null"
+        class="m-returns-sub"
+      >
+        <div class="lp-assets">
+          <span>账本总资产 ({{ account.currency }})</span>
+          <strong>{{
+            maskMoney(wholeMoney(summary.data?.latest_assets))
+          }}</strong>
         </div>
-      </template>
-      <h2 v-else :id="titleID" class="sr-only">收益曲线</h2>
+        <div>
+          <span>区间收益 ({{ account.currency }})</span>
+          <strong :class="mobileMetricTone(result?.profit)">{{
+            result?.profit.value
+              ? maskMoney(formatMobileCompactMoney(result.profit.value, true))
+              : "—"
+          }}</strong>
+        </div>
+      </div>
+
+      <div
+        v-if="!rangeError && result && result.days > 0"
+        class="m-interval-kpis"
+        aria-label="区间收益指标"
+      >
+        <div class="m-interval-kpi">
+          <span>{{ view === "personal" ? "资金加权" : "时间加权" }}</span>
+          <strong :class="mobileMetricTone(rate)">{{
+            signedMetricPercent(rate)
+          }}</strong>
+        </div>
+        <div class="m-interval-kpi" data-test="annual-return">
+          <span>{{ view === "personal" ? "XIRR 年化" : "TWR 年化" }}</span>
+          <strong :class="mobileMetricTone(annual)">{{
+            signedMetricPercent(annual)
+          }}</strong>
+        </div>
+        <div class="m-interval-kpi">
+          <span>区间净收益</span>
+          <strong :class="mobileMetricTone(result.profit)">{{
+            result.profit.value
+              ? maskMoney(formatMobileCompactMoney(result.profit.value, true))
+              : "—"
+          }}</strong>
+        </div>
+      </div>
 
       <p v-if="summary.error" class="lp-error" role="alert">
         {{ errorText(summary.error) }}
@@ -660,17 +693,30 @@ watch([() => props.refreshKey, cacheEpoch], () => {
       </p>
 
       <div class="m-chart-controls">
+        <div class="m-range-tabs" aria-label="收益区间">
+          <button
+            v-for="item in [
+              ['all', '成立以来'],
+              ['year1', '近1年'],
+              ['year', '今年'],
+              ['custom', '自定义'],
+            ]"
+            :key="item[0]"
+            type="button"
+            class="m-range-tab"
+            :disabled="locked"
+            :aria-pressed="range === item[0]"
+            @click="range = item[0]!"
+          >
+            {{ item[1] }}
+          </button>
+        </div>
         <div class="m-mode-row">
-          <div class="m-chart-title-wrap">
-            <span class="m-chart-label">收益走势</span>
-            <span v-if="embedded" class="m-returns-range">{{
-              singleValuation
-                ? singleValuation.date
-                : result?.effective_from && result?.effective_to
-                  ? `${result.effective_from} ~ ${result.effective_to}`
-                  : ""
-            }}</span>
-          </div>
+          <span class="m-chart-subhint">{{
+            chartMode === "profit"
+              ? `单位：${account.currency}（点选圆点可定位流水）`
+              : "曲线叠加资金转入 / 转出节点"
+          }}</span>
           <div class="m-mode-pills" aria-label="曲线指标">
             <button
               type="button"
@@ -689,24 +735,6 @@ watch([() => props.refreshKey, cacheEpoch], () => {
               累计收益
             </button>
           </div>
-        </div>
-        <div class="m-range-tabs" aria-label="收益区间">
-          <button
-            v-for="item in [
-              ['all', '成立以来'],
-              ['year1', '近1年'],
-              ['year', '今年'],
-              ['custom', '自定义'],
-            ]"
-            :key="item[0]"
-            type="button"
-            class="m-range-tab"
-            :disabled="locked"
-            :aria-pressed="range === item[0]"
-            @click="range = item[0]!"
-          >
-            {{ item[1] }}
-          </button>
         </div>
       </div>
 
@@ -753,17 +781,34 @@ watch([() => props.refreshKey, cacheEpoch], () => {
           :benchmarks="activeBenchmarks"
           series-name="账户"
           :markers="joinMarkers"
+          mobile
           @locate="locate"
         />
         <div class="m-legend-rail" aria-label="图例" data-no-account-swipe>
           <template v-if="chartMode === 'profit'">
-            <span class="m-legend-chip"><i class="lp-in" />转入</span>
-            <span class="m-legend-chip"><i class="lp-out" />转出</span>
+            <span class="m-legend-chip is-static"
+              ><i class="m-flow-dot is-in" />转入</span
+            >
+            <span class="m-legend-chip is-static"
+              ><i class="m-flow-dot is-out" />转出</span
+            >
           </template>
           <template v-else>
             <span class="m-legend-chip is-account">
               <i :style="{ background: accountEncoding.color }" />账户
             </span>
+            <span
+              v-if="hasInFlows"
+              class="m-legend-chip is-static"
+              title="红点代表资金转入，点击圆点可定位记录"
+              ><i class="m-flow-dot is-in" />转入</span
+            >
+            <span
+              v-if="hasOutFlows"
+              class="m-legend-chip is-static"
+              title="绿点代表资金转出，点击圆点可定位记录"
+              ><i class="m-flow-dot is-out" />转出</span
+            >
             <button
               v-for="definition in benchmarkDefinitions"
               :key="definition.code"
@@ -798,20 +843,8 @@ watch([() => props.refreshKey, cacheEpoch], () => {
       <p v-if="warnings.length" class="m-returns-warn">
         {{ warnings.join(" ") }}
       </p>
-      <button
-        v-if="embedded && collapseAnnual"
-        type="button"
-        class="m-annual-fold-trigger"
-        :aria-expanded="embeddedAnnualOpen"
-        data-test="embedded-annual-toggle"
-        @click="embeddedAnnualOpen = !embeddedAnnualOpen"
-      >
-        <span>年度收益对比</span>
-        <span>{{ embeddedAnnualOpen ? "收起 ▴" : "展开对比 ▾" }}</span>
-      </button>
     </section>
     <LedgerAnnualReturns
-      v-if="!embedded || !collapseAnnual || embeddedAnnualOpen"
       :account="account"
       :refresh-key="refreshKey"
       :view="view"
@@ -821,9 +854,13 @@ watch([() => props.refreshKey, cacheEpoch], () => {
   <template v-else-if="appMode && portfolio">
     <section class="m-hero-card m-portfolio-hero" :aria-labelledby="titleID">
       <div class="m-hero-top">
-        <span class="m-hero-label"
-          >组合总资产 <em class="m-hero-ccy">{{ account.currency }}</em></span
-        >
+        <span class="m-hero-label">
+          <span>组合总资产</span>
+          <em class="m-hero-ccy">{{ account.currency }}</em>
+          <small v-if="portfolioAssetsHint" class="m-hero-unit-hint"
+            >约 {{ maskMoney(portfolioAssetsHint) }}</small
+          >
+        </span>
         <div class="m-portfolio-hero-tools">
           <button
             v-if="portfolioData?.fx.length"
@@ -875,13 +912,7 @@ watch([() => props.refreshKey, cacheEpoch], () => {
           <span class="m-hero-stat-label">区间收益</span>
           <strong
             class="m-hero-stat-val"
-            :class="
-              result?.profit.value
-                ? result.profit.value.startsWith('-')
-                  ? 'm-hero-down'
-                  : 'm-hero-up'
-                : ''
-            "
+            :class="mobileHeroTone(result?.profit)"
             >{{
               result?.profit.value
                 ? maskMoney(signedWholeMoney(result.profit.value))
@@ -893,31 +924,15 @@ watch([() => props.refreshKey, cacheEpoch], () => {
           <span class="m-hero-stat-label">{{
             view === "personal" ? "资金加权" : "时间加权"
           }}</span>
-          <strong
-            class="m-hero-stat-val"
-            :class="
-              rate?.value
-                ? rate.value.startsWith('-')
-                  ? 'm-hero-down'
-                  : 'm-hero-up'
-                : ''
-            "
-            >{{ metricText(rate) }}</strong
-          >
+          <strong class="m-hero-stat-val" :class="mobileHeroTone(rate)">{{
+            signedMetricPercent(rate)
+          }}</strong>
         </div>
         <div class="m-hero-stat" data-test="annual-return">
           <span class="m-hero-stat-label">年化收益率</span>
-          <strong
-            class="m-hero-stat-val"
-            :class="
-              annual?.value
-                ? annual.value.startsWith('-')
-                  ? 'm-hero-down'
-                  : 'm-hero-up'
-                : ''
-            "
-            >{{ metricText(annual) }}</strong
-          >
+          <strong class="m-hero-stat-val" :class="mobileHeroTone(annual)">{{
+            signedMetricPercent(annual)
+          }}</strong>
         </div>
       </div>
 
@@ -938,7 +953,7 @@ watch([() => props.refreshKey, cacheEpoch], () => {
     <section class="lp-income m-returns-card m-portfolio-chart-card">
       <div class="m-chart-controls m-portfolio-controls">
         <div class="m-mode-row">
-          <span class="m-chart-label">组合走势</span>
+          <span class="m-card-heading">组合走势</span>
           <div class="m-mode-pills" aria-label="曲线指标">
             <button
               type="button"
@@ -1032,17 +1047,28 @@ watch([() => props.refreshKey, cacheEpoch], () => {
           :benchmarks="activeBenchmarks"
           series-name="组合"
           :markers="joinMarkers"
+          mobile
           @locate="locate"
         />
         <div class="m-legend-rail" aria-label="图例" data-no-account-swipe>
           <template v-if="chartMode === 'profit'">
-            <span class="m-legend-chip"><i class="lp-in" />转入</span>
-            <span class="m-legend-chip"><i class="lp-out" />转出</span>
+            <span class="m-legend-chip is-static"
+              ><i class="m-flow-dot is-in" />转入</span
+            >
+            <span class="m-legend-chip is-static"
+              ><i class="m-flow-dot is-out" />转出</span
+            >
           </template>
           <template v-else-if="chartMode === 'rate'">
             <span class="m-legend-chip is-account">
               <i :style="{ background: accountEncoding.color }" />组合
             </span>
+            <span v-if="hasInFlows" class="m-legend-chip is-static"
+              ><i class="m-flow-dot is-in" />转入</span
+            >
+            <span v-if="hasOutFlows" class="m-legend-chip is-static"
+              ><i class="m-flow-dot is-out" />转出</span
+            >
             <button
               v-for="definition in benchmarkDefinitions"
               :key="definition.code"
@@ -1059,9 +1085,15 @@ watch([() => props.refreshKey, cacheEpoch], () => {
               />{{ definition.name }}
             </button>
           </template>
-          <span v-else class="m-legend-note"
-            >成员未更新期间按资产与净转入沿用</span
-          >
+          <template v-else>
+            <span v-if="hasInFlows" class="m-legend-chip is-static"
+              ><i class="m-flow-dot is-in" />转入</span
+            >
+            <span v-if="hasOutFlows" class="m-legend-chip is-static"
+              ><i class="m-flow-dot is-out" />转出</span
+            >
+            <span class="m-legend-note">成员未更新期间按资产与净转入沿用</span>
+          </template>
         </div>
       </div>
       <div v-else-if="!rangeError && !basis.error" class="m-chart-empty">

@@ -6,6 +6,7 @@ import { holdingMoney, holdingNumber } from "./holdings";
 import { signedWholeMoney, wholeMoney } from "./ledgerView";
 import { appMode } from "./appMode";
 import { maskMoney } from "./appPrivacy";
+import { marketBadgeClass } from "./mobileFormat";
 import {
   stockTone,
   type StockBook,
@@ -112,14 +113,10 @@ const share = (channel: string) => {
 </script>
 
 <template>
-  <section
-    v-if="appMode"
-    class="m-ch-section"
-    :aria-labelledby="`${id}-heading`"
-  >
+  <section v-if="appMode" class="m-ch-panel" :aria-labelledby="`${id}-heading`">
     <div class="m-ch-head">
-      <h3 :id="`${id}-heading`">渠道分布</h3>
-      <span>{{ rows.length }} 个渠道 · {{ book.currency }}</span>
+      <h3 :id="`${id}-heading`" class="m-card-heading">券商渠道</h3>
+      <span>{{ rows.length }} 个渠道 · 按 {{ book.currency }} 折算</span>
     </div>
     <div
       v-if="visibleComposition.length && rows.length > 1"
@@ -133,7 +130,7 @@ const share = (channel: string) => {
         :style="{ background: part.color, flexGrow: part.share }"
       />
     </div>
-    <div class="m-ch-rail">
+    <div class="m-ch-rail" :class="{ 'is-single': rows.length === 1 }">
       <button
         v-for="(row, index) in rows"
         :key="row.channel"
@@ -161,7 +158,7 @@ const share = (channel: string) => {
         }}</strong>
         <span class="m-ch-sub">
           <template v-if="row.holdings.length">
-            <span>{{ row.holdings.length }} 只</span>
+            <span>{{ row.holdings.length }} 只持仓</span>
             <span
               v-if="row.profit !== null"
               class="m-ch-pnl"
@@ -169,7 +166,7 @@ const share = (channel: string) => {
               >{{ maskMoney(signedWholeMoney(row.profit)) }}</span
             >
           </template>
-          <template v-else>仅现金</template>
+          <template v-else><span>仅现金账户</span></template>
         </span>
       </button>
     </div>
@@ -301,48 +298,56 @@ const share = (channel: string) => {
         该渠道暂无持仓。
       </p>
       <div v-else class="m-sheet-list">
-        <div class="m-sheet-list-head">
-          <span>股票 / 成本</span>
-          <span>市值 / 盈亏</span>
+        <div class="m-list-head m-holdings-grid is-in-sheet">
+          <span>名称 / 股数</span>
+          <span class="is-right">现价 / 成本</span>
+          <span class="is-right">市值 / 盈亏</span>
         </div>
         <div
           v-for="h in detail.holdings"
           :key="h.instrument_id"
-          class="m-sheet-holding"
+          class="m-sheet-holding m-holdings-grid"
         >
-          <div class="m-holding-left">
+          <div class="m-h-col-identity">
             <span class="m-holding-title-line">
               <strong class="m-holding-name">{{
                 h.item.instrument.name
               }}</strong>
-              <span class="m-market-tag"
-                >{{ h.item.instrument.market }}
-                {{ h.item.instrument.code }}</span
-              >
             </span>
-            <span class="m-holding-sub">
-              <span>{{
-                h.quantity === null
-                  ? "股数待核对"
-                  : `${holdingNumber(h.quantity)} 股`
-              }}</span>
-              <span class="m-dot" aria-hidden="true">·</span>
+            <span class="m-holding-code-line">
               <span
-                >现 {{ holdingNumber(h.item.price) }} / 本
-                {{ h.cost === null ? "—" : holdingNumber(h.cost) }}</span
+                class="m-market-badge"
+                :class="marketBadgeClass(h.item.instrument.market)"
+                >{{ h.item.instrument.market }}</span
               >
+              <span class="m-stock-code">{{ h.item.instrument.code }}</span>
             </span>
+            <span class="m-stock-qty">{{
+              h.quantity === null
+                ? "股数待核对"
+                : `${holdingNumber(h.quantity)} 股`
+            }}</span>
           </div>
-          <div class="m-holding-right">
-            <strong class="m-holding-val"
-              >{{ maskMoney(wholeMoney(h.market_value))
-              }}<small
+          <div class="m-h-col-price">
+            <strong class="m-price-live">{{
+              holdingNumber(h.item.price)
+            }}</strong>
+            <span class="m-price-cost">{{
+              h.cost === null ? "—" : holdingNumber(h.cost)
+            }}</span>
+          </div>
+          <div class="m-h-col-pnl">
+            <span class="m-holding-val-wrap">
+              <strong class="m-holding-val">{{
+                maskMoney(wholeMoney(h.market_value))
+              }}</strong>
+              <small
                 v-if="h.item.instrument.currency !== book.currency"
                 class="m-val-ccy"
                 >{{ h.item.instrument.currency }}</small
-              ></strong
-            >
-            <span class="m-holding-pnl" :class="stockTone(h.profit)">{{
+              >
+            </span>
+            <span class="m-holding-pnl-amt" :class="stockTone(h.profit)">{{
               h.profit === null ? "—" : maskMoney(signedWholeMoney(h.profit))
             }}</span>
           </div>

@@ -2,6 +2,7 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import type { EChartsType } from "echarts/core";
 import { returnPercent } from "./ledgerReturns";
+import { formatMobileAxisMoney, formatMobileAxisPercent } from "./mobileFormat";
 import {
   accountEncoding,
   benchmarkRate,
@@ -31,11 +32,14 @@ const props = defineProps<{
     label?: string;
   }[];
   benchmarks: Benchmark[];
+  mobile?: boolean;
 }>();
 const emit = defineEmits<{ locate: [{ id: string; date: string }] }>();
 
 const TRANSFER_IN = "#b4482d";
 const TRANSFER_OUT = "#365c4a";
+const MOBILE_TRANSFER_IN = "#d94452";
+const MOBILE_TRANSFER_OUT = "#12936f";
 
 const element = ref<HTMLDivElement>();
 const chartError = ref("");
@@ -87,26 +91,49 @@ function curveValue(date: string): number | null {
   const samples = plotted.value;
   let low = 0;
   let high = samples.length - 1;
-  let match: (typeof samples)[number] | undefined;
+  let matchIndex = -1;
   while (low <= high) {
     const middle = (low + high) >> 1;
     if (samples[middle]!.date <= date) {
-      match = samples[middle];
+      matchIndex = middle;
       low = middle + 1;
     } else high = middle - 1;
   }
-  return match?.value ?? null;
+  if (matchIndex < 0) return null;
+  const match = samples[matchIndex]!;
+  if (
+    props.mobile &&
+    props.mode !== "assets" &&
+    match.date < date &&
+    matchIndex + 1 < samples.length
+  ) {
+    const next = samples[matchIndex + 1]!;
+    const t0 = time(match.date);
+    const t1 = time(next.date);
+    const ratio = t1 > t0 ? (time(date) - t0) / (t1 - t0) : 0;
+    return match.value! + (next.value! - match.value!) * ratio;
+  }
+  return match.value ?? null;
 }
 
 const flowSeries = computed(() =>
-  props.mode === "profit"
+  props.mobile || props.mode === "profit"
     ? (["in", "out"] as const).map((direction) => ({
         name: direction === "in" ? "转入" : "转出",
         type: "scatter" as const,
         symbol: "circle",
-        symbolSize: 7,
-        z: 4,
-        itemStyle: { color: direction === "in" ? TRANSFER_IN : TRANSFER_OUT },
+        symbolSize: props.mobile ? 8.5 : 7,
+        z: props.mobile ? 6 : 4,
+        itemStyle: props.mobile
+          ? {
+              color:
+                direction === "in" ? MOBILE_TRANSFER_IN : MOBILE_TRANSFER_OUT,
+              borderColor: "#ffffff",
+              borderWidth: 2,
+              shadowBlur: 4,
+              shadowColor: "rgba(15, 23, 42, 0.16)",
+            }
+          : { color: direction === "in" ? TRANSFER_IN : TRANSFER_OUT },
         data: props.flows
           .filter((flow) => flow.direction === direction)
           .map((flow) => ({
@@ -174,6 +201,13 @@ function onClick(params: unknown) {
 function render() {
   if (!chart) return;
   try {
+    const isMobile = Boolean(props.mobile);
+    const spanMs =
+      plotted.value.length >= 2
+        ? time(plotted.value.at(-1)!.date) - time(plotted.value[0]!.date)
+        : 0;
+    const mobileDateFormatter =
+      spanMs > 180 * 86400000 ? "{yyyy}-{MM}" : "{MM}-{dd}";
     const account = {
       name: props.seriesName ?? "账户",
       type: "line" as const,
@@ -189,10 +223,28 @@ function render() {
       sampling: "lttb" as const,
       animation: false,
       lineStyle: {
-        width: 1.8,
+        width: isMobile ? 2.2 : 1.8,
         color: accountEncoding.color,
         type: "solid" as const,
       },
+      ...(isMobile
+        ? {
+            areaStyle: {
+              origin: "start" as const,
+              color: {
+                type: "linear" as const,
+                x: 0,
+                y: 0,
+                x2: 0,
+                y2: 1,
+                colorStops: [
+                  { offset: 0, color: "rgba(23, 102, 182, 0.12)" },
+                  { offset: 1, color: "rgba(23, 102, 182, 0.0)" },
+                ],
+              },
+            },
+          }
+        : {}),
       itemStyle: { color: accountEncoding.color },
       triggerLineEvent: true,
       emphasis: {
@@ -244,14 +296,19 @@ function render() {
             '-apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif',
           color: "#62748b",
         },
-        grid: { left: 56, right: 18, top: 18, bottom: 30 },
+        grid: isMobile
+          ? { left: 46, right: 12, top: 14, bottom: 26 }
+          : { left: 56, right: 18, top: 18, bottom: 30 },
         tooltip: {
           trigger: "axis",
           confine: true,
-          backgroundColor: "#fff",
-          borderColor: "#ccd7e2",
-          padding: [10, 12],
-          textStyle: { color: "#263445", fontSize: 12 },
+          backgroundColor: isMobile ? "rgba(15, 23, 42, 0.92)" : "#fff",
+          borderColor: isMobile ? "rgba(255, 255, 255, 0.12)" : "#ccd7e2",
+          padding: isMobile ? [8, 11] : [10, 12],
+          textStyle: {
+            color: isMobile ? "#f8fafc" : "#263445",
+            fontSize: 12,
+          },
           formatter: tooltip,
           axisPointer: { triggerEmphasis: false },
         },
@@ -262,20 +319,36 @@ function render() {
           axisPointer: { triggerEmphasis: false },
           axisLabel: {
             hideOverlap: true,
-            formatter: "{yyyy}-{MM}-{dd}",
-            color: "#62748b",
+            formatter: isMobile ? mobileDateFormatter : "{yyyy}-{MM}-{dd}",
+            color: isMobile ? "#64748b" : "#62748b",
+            ...(isMobile ? { fontSize: 10.5 } : {}),
           },
-          axisLine: { lineStyle: { color: "#ccd7e2" } },
+          axisLine: {
+            lineStyle: { color: isMobile ? "#dce3ee" : "#ccd7e2" },
+          },
           splitLine: { show: false },
         },
         yAxis: {
           type: "value",
           scale: true,
+          ...(isMobile ? { splitNumber: 4 } : {}),
           axisLabel: {
-            color: "#62748b",
-            formatter: props.mode === "rate" ? percentLabel : amountLabel,
+            color: isMobile ? "#64748b" : "#62748b",
+            ...(isMobile ? { fontSize: 11 } : {}),
+            formatter: isMobile
+              ? props.mode === "rate"
+                ? formatMobileAxisPercent
+                : formatMobileAxisMoney
+              : props.mode === "rate"
+                ? percentLabel
+                : amountLabel,
           },
-          splitLine: { lineStyle: { color: "#e5eaf0", type: "dashed" } },
+          splitLine: {
+            lineStyle: {
+              color: isMobile ? "#e8edf5" : "#e5eaf0",
+              type: "dashed",
+            },
+          },
         },
         series: [
           account,
@@ -317,6 +390,7 @@ watch(
     props.benchmarks,
     props.markers,
     props.seriesName,
+    props.mobile,
   ],
   render,
 );

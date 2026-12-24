@@ -15,6 +15,7 @@ import {
 import LedgerPortfolioPieChart from "./LedgerPortfolioPieChart.vue";
 import { appMode } from "./appMode";
 import { maskMoney } from "./appPrivacy";
+import { signedMetricPercent } from "./mobileFormat";
 
 const props = defineProps<{
   basis: PortfolioBasis;
@@ -182,7 +183,9 @@ const reason = (m: ReturnMetric) =>
                         : 'stock-gain'
                   "
                   >{{
-                    percent(view === "personal" ? m.modified_dietz : m.twr)
+                    signedMetricPercent(
+                      view === "personal" ? m.modified_dietz : m.twr,
+                    )
                   }}</em
                 >
               </div>
@@ -213,7 +216,9 @@ const reason = (m: ReturnMetric) =>
           <div>
             <span>年化收益率</span>
             <strong>{{
-              percent(view === "personal" ? m.xirr : m.twr_annualized)
+              signedMetricPercent(
+                view === "personal" ? m.xirr : m.twr_annualized,
+              )
             }}</strong>
           </div>
           <div>

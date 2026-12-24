@@ -533,13 +533,34 @@ test.describe.serial("mobile ledger app end-to-end", () => {
     );
     expect(clippedStats).toBe(0);
 
-    // 同一页自然呈现紧凑收益走势卡（含可折叠年度对比）+ 券商渠道 + 持仓列表 + 页底记录入口
-    await expect(page.locator(".m-returns-embedded")).toBeVisible();
+    // 同一页自然呈现紧凑收益走势卡（含区间指标、转入节点与万级单位）+ 常驻年度对比 + 券商渠道 + 3列持仓表格 + 页底记录入口
+    const returnsCard = page.locator(".m-returns-embedded");
+    await expect(returnsCard).toBeVisible();
+    await expect(returnsCard.locator(".m-interval-kpis")).toContainText(
+      "+32.59%",
+    );
+    await expect(returnsCard.locator(".m-interval-kpis")).toContainText(
+      "+11万",
+    );
     await expect(page.locator(".lp-chart canvas").first()).toBeVisible();
-    // 股票账本户年度对比默认折叠，点击展开并支持切换指数与查看全部
-    await expect(page.locator(".m-annual-card")).toHaveCount(0);
-    await page.locator('[data-test="embedded-annual-toggle"]').click();
+    // 默认收益率模式即展示转入图例与圆点标记
+    await expect(
+      returnsCard.locator(".m-legend-rail .m-flow-dot.is-in"),
+    ).toBeVisible();
+    // 切换至累计收益模式截取万级纵轴与转入节点，再切回收益率模式
+    await returnsCard.getByRole("button", { name: "累计收益" }).click();
+    await page.screenshot({
+      path: "/tmp/ledger-v7-profit-chart.png",
+      fullPage: false,
+    });
+    await returnsCard.getByRole("button", { name: "收益率" }).click();
+
+    // 年度收益对比常驻展开，无折叠开关，且与卡片标题融为一体
+    await expect(
+      page.locator('[data-test="embedded-annual-toggle"]'),
+    ).toHaveCount(0);
     await expect(page.locator(".m-annual-card")).toBeVisible();
+    await expect(page.locator(".m-annual-card")).toContainText("年度收益对比");
     await page.locator(".m-benchmark-trigger").first().click();
     const bmSheet = page.getByRole("dialog");
     await expect(bmSheet.getByText("选择对比指数")).toBeVisible();
@@ -551,9 +572,10 @@ test.describe.serial("mobile ledger app end-to-end", () => {
     await expect(page.getByRole("dialog")).toBeVisible();
     await page.goBack();
     await expect(page.locator("dialog[open]")).toHaveCount(0);
-    await page.locator('[data-test="embedded-annual-toggle"]').click();
-    await expect(page.locator(".m-annual-card")).toHaveCount(0);
 
+    // 3 列专业持仓表格：名称/仓位 | 现价/成本 | 市值/盈亏（含显式 +/- 盈亏率胶囊与跨币种折算条）
+    const holdingsPanel = page.locator(".m-holdings-panel");
+    await expect(holdingsPanel).toContainText("现价 / 成本");
     const maotaiRow = page.getByRole("button", {
       name: "查看贵州茅台持仓详情",
     });
@@ -561,6 +583,20 @@ test.describe.serial("mobile ledger app end-to-end", () => {
     await expect(maotaiRow.locator(".m-holding-val")).toHaveText(
       /^\d{1,3}(,\d{3})*$/,
     );
+    await expect(maotaiRow.locator(".m-price-cost")).toContainText("1,500.05");
+    await expect(maotaiRow.locator(".m-holding-rate-pill")).toHaveText(
+      /^[+-]\d+\.\d+%$/,
+    );
+    await maotaiRow.scrollIntoViewIfNeeded();
+    await page.screenshot({
+      path: "/tmp/ledger-v7-holdings-and-channels.png",
+      fullPage: false,
+    });
+    await page.locator(".m-annual-card").scrollIntoViewIfNeeded();
+    await page.screenshot({
+      path: "/tmp/ledger-v7-annual-card.png",
+      fullPage: false,
+    });
     await expect(
       page.locator('[data-test="open-records-footer"]'),
     ).toBeVisible();
@@ -569,7 +605,7 @@ test.describe.serial("mobile ledger app end-to-end", () => {
     // 回到顶部截取首屏融合视图，再验证顶部下拉刷新
     await page.evaluate(() => window.scrollTo(0, 0));
     await page.screenshot({
-      path: "/tmp/ledger-v6-unified-account.png",
+      path: "/tmp/ledger-v7-unified-account.png",
       fullPage: false,
     });
 
@@ -602,7 +638,7 @@ test.describe.serial("mobile ledger app end-to-end", () => {
     ).toContainText("港美股账户");
 
     await page.screenshot({
-      path: "/tmp/ledger-v6-switcher-sheet.png",
+      path: "/tmp/ledger-v7-switcher-sheet.png",
       fullPage: false,
     });
 
@@ -653,7 +689,7 @@ test.describe.serial("mobile ledger app end-to-end", () => {
     await expect(channelSheet.getByText("贵州茅台")).toBeVisible();
     await expect(channelSheet.getByText("腾讯控股")).toBeVisible();
     await page.screenshot({
-      path: "/tmp/ledger-v4-channel.png",
+      path: "/tmp/ledger-v7-channel.png",
       fullPage: false,
     });
     await page
@@ -684,6 +720,10 @@ test.describe.serial("mobile ledger app end-to-end", () => {
     await expect(page.getByText("招商银行").first()).toBeVisible();
     await page.getByRole("button", { name: "查看招商银行已清仓详情" }).click();
     await expect(page.getByRole("dialog")).toBeVisible();
+    await page.screenshot({
+      path: "/tmp/ledger-v7-closed-detail.png",
+      fullPage: false,
+    });
     await page.goBack();
     await expect(page.locator("dialog[open]")).toHaveCount(0);
     expect(page.url()).toContain("/ledger?app=1");
@@ -703,7 +743,7 @@ test.describe.serial("mobile ledger app end-to-end", () => {
       0,
     );
     await page.screenshot({
-      path: "/tmp/ledger-v4-stock-detail.png",
+      path: "/tmp/ledger-v7-stock-detail.png",
       fullPage: false,
     });
     await dispatchTouchSwipe(
@@ -739,7 +779,7 @@ test.describe.serial("mobile ledger app end-to-end", () => {
     await expectNoHorizontalOverflow(page);
 
     await page.screenshot({
-      path: "/tmp/ledger-v6-portfolios.png",
+      path: "/tmp/ledger-v7-portfolios.png",
       fullPage: false,
     });
 
@@ -1136,11 +1176,13 @@ test.describe.serial("mobile ledger app end-to-end", () => {
     await expect(page.locator(".m-returns-embedded")).toBeVisible();
     await page.waitForTimeout(300);
 
-    // 单户融合页懒加载了走势，但不请求全量证券目录 /instruments，且股票账本户默认折叠年度对比不发 /annual-returns
+    // 单户融合页不请求全量证券目录 /instruments；常驻展开年度收益对比因此首屏即请求 /annual-returns
     expect(firstVisit.some((r) => r.url.includes("/instruments"))).toBe(false);
-    expect(firstVisit.some((r) => r.url.includes("/annual-returns"))).toBe(
-      false,
-    );
+    expect(
+      firstVisit.some(
+        (r) => r.url.includes("/annual-returns") && r.status === 200,
+      ),
+    ).toBe(true);
     expect(
       firstVisit.some(
         (r) =>

@@ -4,11 +4,15 @@ import LedgerOverview, { type OverviewHeroMetrics } from "./LedgerOverview.vue";
 import StockHoldings, { type MobileStockHeroState } from "./StockHoldings.vue";
 import type { Account, AccountListSummary } from "./ledger";
 import { holdingNumber } from "./holdings";
-import { returnPercent } from "./ledgerReturns";
 import { signedWholeMoney, wholeMoney } from "./ledgerView";
 import { stockTone } from "./stockBook";
 import { maskMoney } from "./appPrivacy";
 import { decimalToCents } from "./mobileAccountPrefs";
+import {
+  formatMobileUnitHint,
+  signedMetricPercent,
+  signedRateText,
+} from "./mobileFormat";
 
 const props = defineProps<{
   account: Account;
@@ -67,9 +71,13 @@ const displayAssetsText = computed(() => {
   );
 });
 
+const assetsUnitHint = computed(() =>
+  formatMobileUnitHint(displayAssets.value, false),
+);
+
 const heroProfitValue = computed(() => {
-  if (!isSnapshotOnly.value && stockHero.value?.accountProfit != null) {
-    return stockHero.value.accountProfit;
+  if (!isSnapshotOnly.value) {
+    return stockHero.value?.accountProfit ?? null;
   }
   if (overviewMetrics.value?.profit?.value != null) {
     return overviewMetrics.value.profit.value;
@@ -77,41 +85,54 @@ const heroProfitValue = computed(() => {
   return props.listSummary?.profit ?? null;
 });
 
-const heroRateValue = computed(() => {
+const profitUnitHint = computed(() =>
+  formatMobileUnitHint(heroProfitValue.value, true),
+);
+
+const snapshotRateValue = computed(() => {
+  if (!isSnapshotOnly.value) return null;
   const metric = overviewMetrics.value?.rate;
   if (metric && metric.value !== null) {
     return {
       raw: metric.value,
-      text: returnPercent(metric.value, metric.percentage),
+      text: signedMetricPercent(metric),
     };
   }
   const fallback = props.listSummary?.return_rate;
   if (fallback != null && returnView.value === "personal") {
-    const text = fallback.startsWith("-") ? `${fallback}%` : `+${fallback}%`;
-    return { raw: fallback, text };
+    return { raw: fallback, text: signedRateText(fallback) };
   }
   return null;
 });
 
-const heroAnnualValue = computed(() => {
+const snapshotAnnualValue = computed(() => {
+  if (!isSnapshotOnly.value) return null;
   const metric = overviewMetrics.value?.annual;
   if (metric && metric.value !== null) {
     return {
       raw: metric.value,
-      text: returnPercent(metric.value, metric.percentage),
+      text: signedMetricPercent(metric),
     };
   }
   return null;
 });
 
-const positionRatioText = computed(() => {
+const positionRatio = computed(() => {
   const pos = decimalToCents(stockHero.value?.positionsValue);
   const total = decimalToCents(stockHero.value?.totalAssets);
-  if (pos === null || total === null || total <= 0n) return "—";
+  if (pos === null || total === null || total <= 0n) {
+    return { text: "—", width: null as string | null };
+  }
   const permille = (pos * 1000n + total / 2n) / total;
-  const whole = permille / 10n;
-  const tenth = permille % 10n;
-  return `${whole}.${tenth}%`;
+  const clamped = permille < 0n ? 0n : permille > 1000n ? 1000n : permille;
+  const whole = clamped / 10n;
+  const tenth = clamped % 10n;
+  const text = whole >= 100n ? "100%" : `${whole}.${tenth}%`;
+  const pct = Number(clamped) / 10;
+  return {
+    text,
+    width: pct <= 0 ? "0%" : `${Math.min(100, Math.max(3, Math.round(pct)))}%`,
+  };
 });
 
 const recordSummary = computed(
@@ -141,12 +162,26 @@ defineExpose({ refreshPrices });
     <section class="m-hero-card m-unified-hero" aria-label="账户资产与收益概览">
       <div class="m-hero-top">
         <span class="m-hero-label">
-          {{ isSnapshotOnly ? "账本总资产" : "账户总资金" }}
+          <span>{{ isSnapshotOnly ? "账本总资产" : "账户总资金" }}</span>
           <em class="m-hero-ccy">{{ account.currency }}</em>
+          <small v-if="assetsUnitHint" class="m-hero-unit-hint"
+            >约 {{ maskMoney(assetsUnitHint) }}</small
+          >
         </span>
         <div class="m-unified-hero-right">
           <span
-            v-if="stockHero?.loading"
+            v-if="isSnapshotOnly"
+            class="m-hero-date-badge"
+            data-test="asset-observation"
+          >
+            {{
+              recordSummary?.latest_asset_date
+                ? `截至 ${recordSummary.latest_asset_date}`
+                : "暂无总资产记录"
+            }}
+          </span>
+          <span
+            v-else-if="stockHero?.loading"
             class="m-hero-status"
             role="status"
             aria-label="正在读取持仓"
@@ -155,7 +190,7 @@ defineExpose({ refreshPrices });
               stockHero.manual
                 ? "刷新报价中…"
                 : stockHero.displayAssets != null
-                  ? "更新行情…"
+                  ? "同步行情…"
                   : "读取中…"
             }}
           </span>
@@ -173,28 +208,30 @@ defineExpose({ refreshPrices });
           >
             读取失败
           </span>
-          <div
-            class="m-mode-pills m-hero-view-pills"
-            role="group"
-            aria-label="收益视角"
+          <button
+            v-else-if="!isSnapshotOnly && stockHero?.hasHoldingsOrClosed"
+            type="button"
+            class="m-hero-refresh-pill"
+            aria-label="刷新实时报价"
+            @click="refreshPrices"
           >
-            <button
-              type="button"
-              class="m-mode-pill"
-              :aria-pressed="returnView === 'personal'"
-              @click="returnView = 'personal'"
+            <svg
+              viewBox="0 0 16 16"
+              width="12"
+              height="12"
+              fill="none"
+              aria-hidden="true"
             >
-              个人
-            </button>
-            <button
-              type="button"
-              class="m-mode-pill"
-              :aria-pressed="returnView === 'manager'"
-              @click="returnView = 'manager'"
-            >
-              经理
-            </button>
-          </div>
+              <path
+                d="M13.5 8a5.5 5.5 0 11-1.6-3.9M13.5 2.5v2.8h-2.8"
+                stroke="currentColor"
+                stroke-width="1.5"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              />
+            </svg>
+            <span>刷新行情</span>
+          </button>
         </div>
       </div>
 
@@ -204,43 +241,49 @@ defineExpose({ refreshPrices });
 
       <div class="m-unified-return-strip">
         <span class="m-unified-profit" data-test="hero-account-profit">
-          <span class="m-unified-ret-label">累计收益</span>
+          <span class="m-unified-ret-label">{{
+            isSnapshotOnly ? "累计收益" : "持仓账本盈亏"
+          }}</span>
           <strong :class="toneClass(heroProfitValue)">{{
             heroProfitValue != null
               ? maskMoney(signedWholeMoney(heroProfitValue))
               : "—"
           }}</strong>
+          <small
+            v-if="profitUnitHint"
+            class="m-unified-unit-sub"
+            :class="toneClass(heroProfitValue)"
+          >
+            {{ maskMoney(profitUnitHint) }}
+          </small>
         </span>
-        <span
-          v-if="heroRateValue"
-          class="m-unified-rate-pill"
-          :class="heroRateValue.raw.startsWith('-') ? 'is-down' : 'is-up'"
-        >
-          {{ heroRateValue.text }}
-        </span>
-        <span class="m-unified-annual" data-test="annual-return">
-          <span class="m-unified-ret-label">{{
-            returnView === "personal" ? "年化" : "TWR年化"
-          }}</span>
-          <strong :class="toneClass(heroAnnualValue?.raw)">{{
-            heroAnnualValue ? heroAnnualValue.text : "—"
-          }}</strong>
-        </span>
+        <template v-if="isSnapshotOnly">
+          <span
+            v-if="snapshotRateValue"
+            class="m-unified-rate-pill"
+            :class="
+              snapshotRateValue.raw.startsWith('-')
+                ? 'is-down'
+                : /[1-9]/.test(snapshotRateValue.raw)
+                  ? 'is-up'
+                  : ''
+            "
+          >
+            {{ snapshotRateValue.text }}
+          </span>
+          <span v-if="snapshotAnnualValue" class="m-unified-annual">
+            <span class="m-unified-ret-label">{{
+              returnView === "personal" ? "年化" : "TWR年化"
+            }}</span>
+            <strong :class="toneClass(snapshotAnnualValue.raw)">{{
+              snapshotAnnualValue.text
+            }}</strong>
+          </span>
+        </template>
       </div>
 
       <p
-        v-if="isSnapshotOnly"
-        class="m-hero-note m-hero-note-calm"
-        data-test="asset-observation"
-      >
-        {{
-          recordSummary?.latest_asset_date
-            ? `最近记录 · ${recordSummary.latest_asset_date}`
-            : "暂无总资产记录"
-        }}
-      </p>
-      <p
-        v-else-if="stockHero && stockHero.complete === false"
+        v-if="!isSnapshotOnly && stockHero && stockHero.complete === false"
         class="m-hero-note"
       >
         {{
@@ -288,9 +331,17 @@ defineExpose({ refreshPrices });
           </div>
           <div class="m-hero-stat">
             <span class="m-hero-stat-label">当前仓位</span>
-            <strong class="m-hero-stat-val">{{ positionRatioText }}</strong>
+            <strong class="m-hero-stat-val">{{ positionRatio.text }}</strong>
           </div>
         </template>
+      </div>
+
+      <div
+        v-if="!isSnapshotOnly && positionRatio.width !== null"
+        class="m-hero-pos-track"
+        aria-hidden="true"
+      >
+        <i class="m-hero-pos-fill" :style="{ width: positionRatio.width }" />
       </div>
 
       <div
@@ -321,7 +372,6 @@ defineExpose({ refreshPrices });
       :refresh-key="refreshKey"
       embedded
       :external-view="returnView"
-      :collapse-annual="!isSnapshotOnly"
       @update:view="returnView = $event"
       @metrics="overviewMetrics = $event"
       @locate="emit('locate', $event)"

@@ -5,6 +5,7 @@ import type { Account, AccountListSummary } from "./ledger";
 import type { Portfolio } from "./ledgerPortfolios";
 import { maskMoney } from "./appPrivacy";
 import { signedWholeMoney, wholeMoney } from "./ledgerView";
+import { signedRateText } from "./mobileFormat";
 import {
   buildSwitcherSections,
   filterArchivedAccounts,
@@ -91,9 +92,9 @@ function formatShortDate(date: string | null | undefined): string {
 function accountSubtitle(account: Account): string {
   const summary = props.summaries[account.id];
   if (!summary) return `始于 ${account.opening_date}`;
-  const kind = summary.has_stock_book ? "个股持仓" : "资产快照";
+  const kind = summary.has_stock_book ? "持仓账本" : "资产快照";
   if (summary.latest_asset_date) {
-    return `${kind} · ${formatShortDate(summary.latest_asset_date)}`;
+    return `${kind} · 净值日 ${formatShortDate(summary.latest_asset_date)}`;
   }
   return summary.row_count > 0
     ? `${kind} · ${summary.row_count} 条记录`
@@ -102,8 +103,7 @@ function accountSubtitle(account: Account): string {
 
 function formatRate(rate: string | null | undefined): string {
   if (rate == null) return "";
-  if (rate.startsWith("-")) return `${rate}%`;
-  return `+${rate}%`;
+  return signedRateText(rate);
 }
 
 function profitClass(value: string | null | undefined): string {

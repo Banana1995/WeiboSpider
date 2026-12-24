@@ -1,25 +1,27 @@
 /* 移动端 App 晨雾流光 · 液态毛玻璃设计系统（仅 data-ledger-app="1" 生效，桌面网页零影响） */
 
 :root[data-ledger-app="1"] {
-  --m-bg-base: #eef2f8;
-  --m-glass: rgba(255, 255, 255, 0.68);
-  --m-glass-strong: rgba(255, 255, 255, 0.82);
-  --m-glass-sheet: rgba(255, 255, 255, 0.9);
-  --m-glass-border: rgba(255, 255, 255, 0.9);
+  --m-bg-base: #f2f5fa;
+  --m-glass: rgba(255, 255, 255, 0.94);
+  --m-glass-strong: rgba(255, 255, 255, 0.97);
+  --m-glass-sheet: rgba(255, 255, 255, 0.98);
+  --m-glass-border: rgba(15, 23, 42, 0.065);
   --m-glass-shadow:
-    0 8px 28px rgba(27, 50, 96, 0.055), 0 1px 2px rgba(27, 50, 96, 0.03),
-    inset 0 1px 0 rgba(255, 255, 255, 0.94);
-  --m-ink: #111827;
-  --m-muted: #5a677d;
-  --m-subtle: #8b97ac;
-  --m-hairline: rgba(15, 23, 42, 0.065);
-  --m-accent: #2b5ce6;
-  --m-accent-soft: rgba(43, 92, 230, 0.1);
-  --m-up: #d94452;
-  --m-up-bg: rgba(217, 68, 82, 0.09);
-  --m-down: #12936f;
-  --m-down-bg: rgba(18, 147, 111, 0.09);
-  --m-dock-space: 96px;
+    0 2px 12px rgba(15, 23, 42, 0.035), 0 1px 2px rgba(15, 23, 42, 0.02);
+  --m-num-font:
+    "SF Pro Display", "DIN Alternate", "Helvetica Neue", -apple-system,
+    BlinkMacSystemFont, "PingFang SC", sans-serif;
+  --m-ink: #0f172a;
+  --m-muted: #475569;
+  --m-subtle: #7c8aa0;
+  --m-hairline: rgba(15, 23, 42, 0.06);
+  --m-accent: #2557e0;
+  --m-accent-soft: rgba(37, 87, 224, 0.09);
+  --m-up: #d93848;
+  --m-up-bg: rgba(217, 56, 72, 0.095);
+  --m-down: #0e8f6b;
+  --m-down-bg: rgba(14, 143, 107, 0.095);
+  --m-dock-space: 86px;
 }
 
 :root[data-ledger-app="1"] body {
@@ -38,25 +40,11 @@
   background-color: var(--m-bg-base);
   background-image:
     radial-gradient(
-      ellipse 88% 52% at 12% -4%,
-      rgba(155, 194, 255, 0.44),
-      transparent 66%
+      ellipse 96% 34% at 50% -6%,
+      rgba(59, 111, 242, 0.11),
+      transparent 70%
     ),
-    radial-gradient(
-      ellipse 72% 48% at 92% 6%,
-      rgba(198, 184, 255, 0.34),
-      transparent 64%
-    ),
-    radial-gradient(
-      ellipse 70% 54% at 14% 86%,
-      rgba(154, 228, 220, 0.28),
-      transparent 65%
-    ),
-    radial-gradient(
-      ellipse 60% 42% at 88% 78%,
-      rgba(191, 219, 254, 0.26),
-      transparent 62%
-    );
+    linear-gradient(180deg, #eef3fb 0%, #f3f5fa 260px, #f2f5fa 100%);
 }
 
 .ledger-page.m-app-shell {
@@ -92,11 +80,12 @@
   align-items: center;
   justify-content: space-between;
   gap: 10px;
-  min-height: 54px;
-  padding: calc(env(safe-area-inset-top, 0px) + 8px) 18px 8px;
-  background: rgba(238, 242, 248, 0.56);
-  backdrop-filter: blur(22px) saturate(165%);
-  -webkit-backdrop-filter: blur(22px) saturate(165%);
+  min-height: 50px;
+  padding: calc(env(safe-area-inset-top, 0px) + 6px) 14px 6px;
+  background: rgba(242, 245, 250, 0.84);
+  backdrop-filter: blur(20px) saturate(160%);
+  -webkit-backdrop-filter: blur(20px) saturate(160%);
+  border-bottom: 1px solid rgba(15, 23, 42, 0.045);
 }
 
 .m-topbar-profile {
@@ -293,7 +282,7 @@
   width: 100%;
   max-width: 100%;
   margin: 0;
-  padding: 6px 18px 16px;
+  padding: 8px 14px 16px;
   overflow-x: clip;
 }
 
@@ -411,21 +400,13 @@
 /* ---------- Luminous Frosted Glass Hero Card ---------- */
 .m-hero-card,
 .m-glass-hero {
-  border-radius: 24px;
-  padding: 22px 20px 20px;
-  background: linear-gradient(
-    145deg,
-    rgba(255, 255, 255, 0.86) 0%,
-    rgba(244, 248, 255, 0.68) 58%,
-    rgba(236, 243, 255, 0.76) 100%
-  );
-  backdrop-filter: blur(28px) saturate(185%);
-  -webkit-backdrop-filter: blur(28px) saturate(185%);
-  border: 1px solid rgba(255, 255, 255, 0.94);
+  border-radius: 20px;
+  padding: 18px 16px 16px;
+  background: linear-gradient(165deg, #ffffff 0%, #f8faff 100%);
+  border: 1px solid rgba(15, 23, 42, 0.07);
   box-shadow:
-    0 14px 40px rgba(31, 56, 108, 0.085),
-    0 2px 6px rgba(31, 56, 108, 0.03),
-    inset 0 1px 0 rgba(255, 255, 255, 0.98);
+    0 6px 20px rgba(15, 23, 42, 0.045),
+    0 1px 2px rgba(15, 23, 42, 0.02);
   color: var(--m-ink);
 }
 
@@ -437,21 +418,70 @@
 }
 
 .m-hero-label {
-  font-size: 13px;
-  font-weight: 500;
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  font-size: 12.5px;
+  font-weight: 600;
   color: var(--m-muted);
 }
 
 .m-hero-ccy {
   font-style: normal;
-  margin-left: 6px;
-  padding: 2px 7px;
-  border-radius: 999px;
-  background: rgba(43, 92, 230, 0.08);
+  padding: 1.5px 6px;
+  border-radius: 6px;
+  background: var(--m-accent-soft);
   color: var(--m-accent);
   font-size: 10px;
   font-weight: 700;
   letter-spacing: 0.03em;
+}
+
+.m-hero-unit-hint {
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--m-subtle);
+  font-variant-numeric: tabular-nums;
+}
+
+.m-hero-date-badge {
+  display: inline-flex;
+  align-items: center;
+  height: 24px;
+  padding: 0 8px;
+  border-radius: 999px;
+  background: #f3f6fb;
+  color: var(--m-muted);
+  font-size: 11px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+
+.ledger-page.m-app-shell .m-hero-refresh-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 26px;
+  min-height: 26px;
+  padding: 0 9px;
+  border: 1px solid rgba(15, 23, 42, 0.08);
+  border-radius: 999px;
+  background: #f8fafd;
+  color: var(--m-muted);
+  font-size: 11px;
+  font-weight: 600;
+  box-shadow: none;
+}
+
+.ledger-page.m-app-shell .m-hero-refresh-pill:hover:not(:disabled) {
+  border-color: rgba(37, 87, 224, 0.24);
+  background: var(--m-accent-soft);
+  color: var(--m-accent);
+}
+
+.ledger-page.m-app-shell .m-hero-refresh-pill:active:not(:disabled) {
+  transform: scale(0.96);
 }
 
 .m-hero-status {
@@ -469,10 +499,11 @@
 
 .m-hero-figure strong {
   display: block;
-  font-size: 36px;
+  font-family: var(--m-num-font);
+  font-size: 34px;
   font-weight: 700;
-  line-height: 1.1;
-  letter-spacing: -0.03em;
+  line-height: 1.08;
+  letter-spacing: -0.025em;
   font-variant-numeric: tabular-nums;
   color: var(--m-ink);
 }
@@ -484,12 +515,11 @@
 }
 
 .m-hero-stats {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 12px;
-  margin-top: 20px;
-  padding-top: 16px;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+  margin-top: 14px;
+  padding-top: 13px;
   border-top: 1px solid var(--m-hairline);
 }
 
@@ -497,14 +527,15 @@
   display: flex;
   flex-direction: column;
   align-items: flex-start;
-  gap: 4px;
-  flex: 0 1 auto;
+  gap: 3px;
   min-width: 0;
 }
 
 .ledger-page.m-app-shell .m-hero-stat:nth-child(2) {
-  align-items: center;
-  text-align: center;
+  align-items: flex-start;
+  text-align: left;
+  padding-left: 10px;
+  border-left: 1px solid var(--m-hairline);
 }
 
 .ledger-page.m-app-shell .m-hero-stat:last-child {
@@ -522,11 +553,34 @@
 .m-hero-stat-val {
   display: block;
   white-space: nowrap;
+  font-family: var(--m-num-font);
   font-size: 15px;
-  font-weight: 650;
-  letter-spacing: -0.015em;
+  font-weight: 700;
+  letter-spacing: -0.01em;
   font-variant-numeric: tabular-nums;
   color: var(--m-ink);
+}
+
+.m-hero-stat-hint {
+  font-size: 10.5px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  opacity: 0.85;
+}
+
+.m-hero-pos-track {
+  height: 4px;
+  margin-top: 11px;
+  border-radius: 999px;
+  background: rgba(15, 23, 42, 0.06);
+  overflow: hidden;
+}
+
+.m-hero-pos-fill {
+  display: block;
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #2557e0 0%, #4f7bf7 100%);
 }
 
 .m-hero-cash-bar,
@@ -586,43 +640,49 @@
   color: var(--m-down);
 }
 
-/* ---------- Horizontal Frosted Broker Rail ---------- */
+/* ---------- Broker Channel Allocation Card ---------- */
 .m-holdings-body {
-  margin-top: 20px;
+  margin-top: 12px;
 }
 
-.m-ch-section {
-  margin-bottom: 20px;
+.m-card-heading {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  color: var(--m-ink);
+}
+
+.m-ch-panel {
+  margin-bottom: 12px;
+  padding: 14px;
+  border-radius: 18px;
+  background: var(--m-glass-strong);
+  border: 1px solid var(--m-glass-border);
+  box-shadow: var(--m-glass-shadow);
 }
 
 .m-ch-head {
   display: flex;
-  align-items: baseline;
+  align-items: center;
   justify-content: space-between;
   margin-bottom: 10px;
-  padding: 0 2px;
-}
-
-.m-ch-head h3 {
-  margin: 0;
-  font-size: 14px;
-  font-weight: 700;
-  color: var(--m-ink);
 }
 
 .m-ch-head span {
   font-size: 11px;
+  font-weight: 500;
   color: var(--m-subtle);
 }
 
 .m-ch-bar {
   display: flex;
-  height: 4px;
+  height: 6px;
   border-radius: 999px;
   overflow: hidden;
-  gap: 3px;
-  margin-bottom: 12px;
-  background: rgba(15, 23, 42, 0.06);
+  gap: 2.5px;
+  margin-bottom: 11px;
+  background: rgba(15, 23, 42, 0.055);
 }
 
 .m-ch-bar-seg {
@@ -632,40 +692,47 @@
 }
 
 .m-ch-rail {
-  display: flex;
-  gap: 10px;
-  overflow-x: auto;
-  scrollbar-width: none;
-  -webkit-overflow-scrolling: touch;
-  padding: 2px 0 4px;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
 }
 
-.m-ch-rail::-webkit-scrollbar {
-  display: none;
+.m-ch-rail.is-single {
+  grid-template-columns: 1fr;
+}
+
+.m-ch-rail:not(.is-single) > .m-ch-card:last-child:nth-child(odd) {
+  grid-column: 1 / -1;
 }
 
 .ledger-page.m-app-shell .m-ch-card {
   display: flex;
   flex-direction: column;
   align-items: flex-start;
-  gap: 7px;
-  flex-shrink: 0;
-  width: 154px;
+  gap: 5px;
+  width: 100%;
+  min-width: 0;
   min-height: 0;
-  padding: 14px;
-  border: 1px solid var(--m-glass-border);
-  border-radius: 18px;
-  background: var(--m-glass);
-  backdrop-filter: blur(20px) saturate(160%);
-  -webkit-backdrop-filter: blur(20px) saturate(160%);
+  padding: 11px 12px;
+  border: 1px solid rgba(15, 23, 42, 0.055);
+  border-radius: 13px;
+  background: #f7f9fd;
   color: var(--m-ink);
   text-align: left;
-  box-shadow: var(--m-glass-shadow);
-  transition: transform 0.16s ease;
+  box-shadow: none;
+  transition:
+    transform 0.14s ease,
+    background-color 0.14s ease;
+}
+
+.ledger-page.m-app-shell .m-ch-card:hover:not(:disabled) {
+  border-color: rgba(37, 87, 224, 0.18);
+  background: #f2f6fd;
+  color: var(--m-ink);
 }
 
 .ledger-page.m-app-shell .m-ch-card:active {
-  transform: scale(0.97);
+  transform: scale(0.98);
 }
 
 .m-ch-card-top {
@@ -684,7 +751,7 @@
 }
 
 .m-ch-name {
-  font-size: 13px;
+  font-size: 12.5px;
   font-weight: 650;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -694,16 +761,21 @@
 
 .m-ch-share {
   flex-shrink: 0;
-  font-size: 11px;
-  color: var(--m-subtle);
+  padding: 1px 5px;
+  border-radius: 5px;
+  background: rgba(15, 23, 42, 0.05);
+  font-size: 10.5px;
+  font-weight: 600;
+  color: var(--m-muted);
   font-variant-numeric: tabular-nums;
 }
 
 .m-ch-amount {
+  font-family: var(--m-num-font);
   font-size: 16px;
   font-weight: 700;
   font-variant-numeric: tabular-nums;
-  letter-spacing: -0.02em;
+  letter-spacing: -0.015em;
   color: var(--m-ink);
   white-space: nowrap;
 }
@@ -715,18 +787,18 @@
   gap: 6px;
   width: 100%;
   font-size: 11px;
-  color: var(--m-muted);
+  color: var(--m-subtle);
   font-variant-numeric: tabular-nums;
 }
 
 .m-ch-pnl.stock-gain {
   color: var(--m-up);
-  font-weight: 600;
+  font-weight: 700;
 }
 
 .m-ch-pnl.stock-loss {
   color: var(--m-down);
-  font-weight: 600;
+  font-weight: 700;
 }
 
 /* ---------- Airy Filter Tabs & Frosted Sort Pill ---------- */
@@ -828,41 +900,95 @@
   opacity: 0.85;
 }
 
-/* ---------- Frosted Glass Holdings & Records Panels ---------- */
+/* ---------- Unified Brokerage Holdings Panel & 3-Column Table ---------- */
 .m-card-list,
-.m-glass-panel {
-  border-radius: 22px;
-  background: var(--m-glass);
-  backdrop-filter: blur(22px) saturate(165%);
-  -webkit-backdrop-filter: blur(22px) saturate(165%);
+.m-glass-panel,
+.m-holdings-panel {
+  border-radius: 18px;
+  background: var(--m-glass-strong);
   border: 1px solid var(--m-glass-border);
   box-shadow: var(--m-glass-shadow);
   overflow: hidden;
 }
 
-.m-closed-section {
-  margin-top: 14px;
+.m-holdings-panel-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 12px 14px;
+  border-bottom: 1px solid var(--m-hairline);
+}
+
+.m-holdings-title-group {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.m-holdings-filter {
+  background: #f2f5fa;
+  border: 0;
+  padding: 2.5px;
+}
+
+.ledger-page.m-app-shell .m-holdings-filter .m-segment-btn {
+  height: 27px;
+  min-height: 27px;
+  padding: 0 9px;
+  font-size: 11.5px;
+}
+
+.ledger-page.m-app-shell .m-holdings-sort-btn {
+  height: 29px;
+  min-height: 29px;
+  padding: 0 10px;
+  background: #f5f7fb;
+  border-color: rgba(15, 23, 42, 0.07);
+  font-size: 11.5px;
+  box-shadow: none;
+}
+
+.m-closed-table.has-top-divider {
+  border-top: 6px solid #f2f5fa;
 }
 
 .m-list-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 12px 18px 10px;
+  padding: 9px 14px;
+  background: #f8fafd;
   border-bottom: 1px solid var(--m-hairline);
   color: var(--m-subtle);
   font-size: 11px;
   font-weight: 600;
 }
 
-.ledger-page.m-app-shell .m-holding-row {
-  display: flex;
+.m-list-head.is-in-sheet {
+  padding: 8px 2px;
+  background: transparent;
+}
+
+.m-list-head .is-right {
+  text-align: right;
+}
+
+.m-holdings-grid,
+.m-closed-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.32fr) minmax(0, 0.82fr) minmax(0, 1.06fr);
   align-items: center;
-  justify-content: space-between;
-  gap: 10px;
+  column-gap: 8px;
+}
+
+.ledger-page.m-app-shell .m-holding-row {
   width: 100%;
   min-height: 74px;
-  padding: 14px 16px 14px 18px;
+  padding: 12px 14px;
   border: 0;
   border-bottom: 1px solid var(--m-hairline);
   border-radius: 0;
@@ -871,7 +997,7 @@
   text-align: left;
   cursor: pointer;
   box-shadow: none;
-  transition: background-color 0.14s ease;
+  transition: background-color 0.12s ease;
 }
 
 .ledger-page.m-app-shell .m-holding-row:last-child {
@@ -879,21 +1005,22 @@
 }
 
 .ledger-page.m-app-shell .m-holding-row:active {
-  background: rgba(255, 255, 255, 0.55);
+  background: #f4f7fc;
 }
 
-.m-holding-left {
+.m-h-col-identity {
   display: flex;
   flex-direction: column;
-  gap: 5px;
+  align-items: flex-start;
+  gap: 4px;
   min-width: 0;
-  flex: 1;
 }
 
 .m-holding-title-line {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 5px;
+  max-width: 100%;
   min-width: 0;
 }
 
@@ -901,9 +1028,218 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: 15px;
+  font-size: 14.5px;
+  font-weight: 650;
+  line-height: 1.25;
+  color: var(--m-ink);
+}
+
+.m-holding-code-line {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 100%;
+  font-size: 11px;
+  color: var(--m-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.m-market-badge {
+  flex-shrink: 0;
+  padding: 1px 4.5px;
+  border-radius: 4px;
+  background: rgba(15, 23, 42, 0.065);
+  color: var(--m-muted);
+  font-size: 9.5px;
+  font-weight: 700;
+  line-height: 1.35;
+  letter-spacing: 0.02em;
+}
+
+.m-market-badge.is-sh {
+  background: rgba(37, 87, 224, 0.1);
+  color: #2451d1;
+}
+
+.m-market-badge.is-sz {
+  background: rgba(14, 116, 144, 0.11);
+  color: #0e7490;
+}
+
+.m-market-badge.is-hk {
+  background: rgba(217, 119, 6, 0.12);
+  color: #b45309;
+}
+
+.m-market-badge.is-us {
+  background: rgba(79, 70, 229, 0.11);
+  color: #4338ca;
+}
+
+.m-stock-code {
+  font-family: var(--m-num-font);
+  font-weight: 600;
+  color: var(--m-muted);
+}
+
+.m-stock-qty {
+  font-size: 11px;
+  color: var(--m-subtle);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.m-holding-weight-line {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 1px;
+}
+
+.m-weight-track {
+  width: 32px;
+  height: 3.5px;
+  border-radius: 999px;
+  background: rgba(15, 23, 42, 0.075);
+  overflow: hidden;
+  flex-shrink: 0;
+}
+
+.m-weight-fill {
+  display: block;
+  height: 100%;
+  border-radius: 999px;
+  background: var(--m-accent);
+}
+
+.m-weight-text,
+.m-closed-dates {
+  font-size: 10.5px;
+  color: var(--m-subtle);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.m-new-chip {
+  flex-shrink: 0;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: var(--m-up-bg);
+  color: var(--m-up);
+  font-size: 10px;
+  font-weight: 650;
+}
+
+.m-h-col-price {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  justify-content: center;
+  gap: 4px;
+  min-width: 0;
+  text-align: right;
+  font-family: var(--m-num-font);
+  font-variant-numeric: tabular-nums;
+}
+
+.m-price-live {
+  font-size: 14px;
   font-weight: 650;
   color: var(--m-ink);
+  white-space: nowrap;
+}
+
+.m-price-cost {
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--m-subtle);
+  white-space: nowrap;
+}
+
+.m-h-col-pnl {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  justify-content: center;
+  gap: 3px;
+  min-width: 0;
+  text-align: right;
+  font-family: var(--m-num-font);
+  font-variant-numeric: tabular-nums;
+}
+
+.m-holding-val-wrap {
+  display: inline-flex;
+  align-items: baseline;
+  justify-content: flex-end;
+  gap: 3px;
+  white-space: nowrap;
+}
+
+.m-holding-val {
+  font-size: 14.5px;
+  font-weight: 700;
+  color: var(--m-ink);
+  white-space: nowrap;
+}
+
+.m-val-ccy {
+  font-size: 9.5px;
+  font-weight: 700;
+  color: var(--m-muted);
+}
+
+.m-holding-pnl-amt {
+  font-size: 12px;
+  font-weight: 700;
+  white-space: nowrap;
+  color: var(--m-muted);
+}
+
+.m-holding-rate-pill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-style: normal;
+  padding: 1.5px 6px;
+  border-radius: 5px;
+  font-size: 10.5px;
+  font-weight: 700;
+  line-height: 1.3;
+  background: rgba(15, 23, 42, 0.055);
+  color: var(--m-muted);
+  white-space: nowrap;
+}
+
+.m-holding-rate-pill.stock-gain {
+  background: var(--m-up-bg);
+  color: var(--m-up);
+}
+
+.m-holding-rate-pill.stock-loss {
+  background: var(--m-down-bg);
+  color: var(--m-down);
+}
+
+.m-holding-fx-bar {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 8px;
+  padding: 4px 8px;
+  border-radius: 7px;
+  background: #f5f7fc;
+  font-size: 10.5px;
+  font-weight: 500;
+  color: var(--m-subtle);
+  font-variant-numeric: tabular-nums;
+}
+
+.m-holding-fx-bar.is-missing {
+  background: rgba(245, 158, 11, 0.1);
+  color: #b45309;
 }
 
 .m-market-tag {
@@ -914,16 +1250,6 @@
   color: var(--m-muted);
   font-size: 10px;
   font-weight: 600;
-  font-variant-numeric: tabular-nums;
-}
-
-.m-holding-sub {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 4px;
-  font-size: 12px;
-  color: var(--m-muted);
   font-variant-numeric: tabular-nums;
 }
 
@@ -949,73 +1275,24 @@
   color: #b45309;
 }
 
-.m-holding-right {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-end;
-  gap: 5px;
-  flex-shrink: 0;
-  text-align: right;
-  font-variant-numeric: tabular-nums;
-}
-
-.m-holding-val {
-  font-size: 15px;
-  font-weight: 700;
-  color: var(--m-ink);
-  white-space: nowrap;
-}
-
-.m-val-ccy {
-  margin-left: 3px;
-  font-size: 10px;
-  font-weight: 600;
-  color: var(--m-muted);
-}
-
-.m-holding-pnl {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  font-size: 12px;
-  font-weight: 600;
-  white-space: nowrap;
-}
-
-.m-holding-rate {
-  font-style: normal;
-  padding: 2px 6px;
-  border-radius: 6px;
-  font-size: 11px;
-  font-weight: 650;
-}
-
 .m-row-chevron {
   flex-shrink: 0;
   font-size: 16px;
-  color: rgba(15, 23, 42, 0.22);
+  color: rgba(15, 23, 42, 0.24);
   margin-left: 2px;
 }
 
 .ledger-page.m-app-shell .stock-gain,
-.ledger-page.m-app-shell .m-holding-pnl.stock-gain,
-.ledger-page.m-app-shell .m-holding-val.stock-gain {
-  color: var(--m-up);
-}
-
-.m-holding-pnl.stock-gain .m-holding-rate {
-  background: var(--m-up-bg);
+.ledger-page.m-app-shell .m-holding-pnl-amt.stock-gain,
+.ledger-page.m-app-shell .m-holding-val.stock-gain,
+.m-stock-sheet .stock-gain {
   color: var(--m-up);
 }
 
 .ledger-page.m-app-shell .stock-loss,
-.ledger-page.m-app-shell .m-holding-pnl.stock-loss,
-.ledger-page.m-app-shell .m-holding-val.stock-loss {
-  color: var(--m-down);
-}
-
-.m-holding-pnl.stock-loss .m-holding-rate {
-  background: var(--m-down-bg);
+.ledger-page.m-app-shell .m-holding-pnl-amt.stock-loss,
+.ledger-page.m-app-shell .m-holding-val.stock-loss,
+.m-stock-sheet .stock-loss {
   color: var(--m-down);
 }
 
@@ -1052,24 +1329,21 @@
   font-size: 13px;
 }
 
-/* ---------- Frosted Glass Returns Tab ---------- */
+/* ---------- Returns Card & Interval KPIs ---------- */
 .ledger-page.m-app-shell .m-returns-card {
-  margin: 0 0 16px;
-  padding: 20px 18px 18px;
-  border-radius: 24px;
+  margin: 0 0 12px;
+  padding: 15px 14px;
+  border-radius: 18px;
   border: 1px solid var(--m-glass-border);
   background: var(--m-glass-strong);
-  backdrop-filter: blur(26px) saturate(180%);
-  -webkit-backdrop-filter: blur(26px) saturate(180%);
   box-shadow: var(--m-glass-shadow);
 }
 
-.m-returns-head {
+.m-returns-card-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
-  flex-wrap: wrap;
+  gap: 10px;
 }
 
 .m-returns-range {
@@ -1078,53 +1352,64 @@
   font-variant-numeric: tabular-nums;
 }
 
-.m-returns-hero {
-  display: flex;
-  align-items: flex-end;
-  justify-content: space-between;
-  gap: 12px;
-  margin-top: 18px;
+.m-interval-kpis {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  margin-top: 12px;
+  padding: 10px 12px;
+  border-radius: 13px;
+  background: #f6f8fc;
+  border: 1px solid rgba(15, 23, 42, 0.045);
 }
 
-.m-returns-primary,
-.m-returns-annual {
+.m-interval-kpi {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 3px;
+  min-width: 0;
 }
 
-.m-returns-annual {
+.m-interval-kpi:nth-child(2) {
+  padding-left: 8px;
+  border-left: 1px solid var(--m-hairline);
+}
+
+.m-interval-kpi:last-child {
   align-items: flex-end;
   text-align: right;
 }
 
-.m-returns-rate {
-  font-size: 34px;
-  font-weight: 700;
-  line-height: 1.08;
-  letter-spacing: -0.03em;
-  font-variant-numeric: tabular-nums;
+.m-interval-kpi span {
+  font-size: 10.5px;
+  font-weight: 500;
+  color: var(--m-subtle);
+  white-space: nowrap;
 }
 
-.m-returns-annual strong {
-  font-size: 18px;
+.m-interval-kpi strong {
+  font-family: var(--m-num-font);
+  font-size: 15px;
   font-weight: 700;
+  letter-spacing: -0.015em;
   font-variant-numeric: tabular-nums;
+  color: var(--m-ink);
+  white-space: nowrap;
 }
 
 .m-returns-sub {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 12px;
-  margin-top: 16px;
-  padding-top: 16px;
+  margin-top: 12px;
+  padding-top: 12px;
   border-top: 1px solid var(--m-hairline);
 }
 
 .m-returns-sub > div {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 3px;
 }
 
 .m-returns-sub span {
@@ -1133,6 +1418,7 @@
 }
 
 .m-returns-sub strong {
+  font-family: var(--m-num-font);
   font-size: 16px;
   font-weight: 700;
   font-variant-numeric: tabular-nums;
@@ -1149,41 +1435,43 @@
 
 .m-chart-controls {
   display: grid;
-  gap: 12px;
-  margin-top: 18px;
-  padding-top: 16px;
-  border-top: 1px solid var(--m-hairline);
+  gap: 10px;
+  margin-top: 12px;
 }
 
 .m-mode-row {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
+  gap: 8px;
 }
 
-.m-chart-label {
-  font-size: 13px;
-  font-weight: 700;
-  color: var(--m-ink);
+.m-chart-subhint {
+  font-size: 11px;
+  color: var(--m-subtle);
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .m-mode-pills {
   display: inline-flex;
-  padding: 3px;
+  padding: 2.5px;
   border-radius: 999px;
-  background: rgba(15, 23, 42, 0.05);
+  background: #f1f4f9;
+  flex-shrink: 0;
 }
 
 .ledger-page.m-app-shell .m-mode-pill {
-  height: 30px;
-  min-height: 30px;
-  padding: 0 12px;
+  height: 27px;
+  min-height: 27px;
+  padding: 0 11px;
   border: 0;
   border-radius: 999px;
   background: transparent;
   color: var(--m-muted);
-  font-size: 12px;
+  font-size: 11.5px;
   font-weight: 600;
   box-shadow: none;
 }
@@ -1191,7 +1479,7 @@
 .ledger-page.m-app-shell .m-mode-pill[aria-pressed="true"] {
   background: #ffffff;
   color: var(--m-ink);
-  box-shadow: 0 2px 6px rgba(15, 23, 42, 0.08);
+  box-shadow: 0 1px 4px rgba(15, 23, 42, 0.08);
 }
 
 .m-range-tabs {
@@ -1201,21 +1489,21 @@
 }
 
 .ledger-page.m-app-shell .m-range-tab {
-  height: 36px;
-  min-height: 36px;
-  padding: 0 6px;
+  height: 32px;
+  min-height: 32px;
+  padding: 0 4px;
   border: 1px solid transparent;
-  border-radius: 11px;
-  background: rgba(15, 23, 42, 0.04);
+  border-radius: 9px;
+  background: #f3f6fb;
   color: var(--m-muted);
-  font-size: 12px;
+  font-size: 11.5px;
   font-weight: 600;
   white-space: nowrap;
   box-shadow: none;
 }
 
 .ledger-page.m-app-shell .m-range-tab[aria-pressed="true"] {
-  border-color: rgba(43, 92, 230, 0.2);
+  border-color: rgba(37, 87, 224, 0.2);
   background: var(--m-accent-soft);
   color: var(--m-accent);
 }
@@ -1224,7 +1512,7 @@
   display: grid;
   grid-template-columns: 1fr 1fr;
   gap: 10px;
-  margin-top: 12px;
+  margin-top: 10px;
 }
 
 .m-custom-dates label {
@@ -1235,16 +1523,16 @@
 }
 
 .m-chart-wrap {
-  margin-top: 14px;
+  margin-top: 10px;
 }
 
 .m-legend-rail {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
   overflow-x: auto;
   scrollbar-width: none;
-  margin-top: 10px;
+  margin-top: 8px;
   padding-bottom: 2px;
 }
 
@@ -1255,14 +1543,14 @@
 .ledger-page.m-app-shell .m-legend-chip {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: 5px;
   flex-shrink: 0;
-  height: 32px;
-  min-height: 32px;
-  padding: 0 11px;
-  border: 1px solid rgba(15, 23, 42, 0.08);
+  height: 28px;
+  min-height: 28px;
+  padding: 0 10px;
+  border: 1px solid rgba(15, 23, 42, 0.075);
   border-radius: 999px;
-  background: rgba(255, 255, 255, 0.65);
+  background: #f8fafd;
   color: var(--m-muted);
   font-size: 11px;
   font-weight: 600;
@@ -1270,9 +1558,14 @@
   box-shadow: none;
 }
 
+.ledger-page.m-app-shell .m-legend-chip.is-static {
+  background: #ffffff;
+  color: var(--m-ink);
+}
+
 .ledger-page.m-app-shell .m-legend-chip[aria-pressed="true"],
 .ledger-page.m-app-shell .m-legend-chip.is-account {
-  border-color: rgba(43, 92, 230, 0.24);
+  border-color: rgba(37, 87, 224, 0.24);
   background: #ffffff;
   color: var(--m-ink);
 }
@@ -1280,8 +1573,25 @@
 .m-legend-chip i {
   display: inline-block;
   width: 9px;
-  height: 3px;
+  height: 2.5px;
   border-radius: 999px;
+}
+
+.m-legend-chip i.m-flow-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  box-sizing: border-box;
+  border: 1.5px solid #ffffff;
+  box-shadow: 0 0 0 1px rgba(15, 23, 42, 0.14);
+}
+
+.m-legend-chip i.m-flow-dot.is-in {
+  background: var(--m-up);
+}
+
+.m-legend-chip i.m-flow-dot.is-out {
+  background: var(--m-down);
 }
 
 .m-chart-empty {
@@ -1315,15 +1625,13 @@
   line-height: 1.5;
 }
 
-/* ---------- Frosted Glass Annual Comparison ---------- */
+/* ---------- Cohesive Annual Returns Card ---------- */
 .ledger-page.m-app-shell .m-annual-card {
   margin: 0;
   padding: 0;
-  border-radius: 22px;
+  border-radius: 18px;
   border: 1px solid var(--m-glass-border);
-  background: var(--m-glass);
-  backdrop-filter: blur(22px) saturate(165%);
-  -webkit-backdrop-filter: blur(22px) saturate(165%);
+  background: var(--m-glass-strong);
   box-shadow: var(--m-glass-shadow);
   overflow: hidden;
 }
@@ -1333,52 +1641,74 @@
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  padding: 14px 16px 12px 18px;
+  padding: 12px 14px;
   border-bottom: 1px solid var(--m-hairline);
+}
+
+.m-annual-title-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
 }
 
 .m-annual-head h2 {
   margin: 0;
   font-size: 15px;
   font-weight: 700;
+  letter-spacing: -0.01em;
   color: var(--m-ink);
+}
+
+.m-annual-view-tag {
+  padding: 1.5px 6px;
+  border-radius: 5px;
+  background: var(--m-accent-soft);
+  color: var(--m-accent);
+  font-size: 10.5px;
+  font-weight: 650;
+  white-space: nowrap;
 }
 
 .m-annual-tools {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
 }
 
 .ledger-page.m-app-shell .m-benchmark-trigger {
-  height: 34px;
-  min-height: 34px;
-  padding: 0 11px;
-  font-size: 12px;
+  height: 29px;
+  min-height: 29px;
+  padding: 0 10px;
+  background: #f5f7fb;
+  border-color: rgba(15, 23, 42, 0.07);
+  font-size: 11.5px;
+  box-shadow: none;
 }
 
 .ledger-page.m-app-shell .m-annual-more {
-  height: 34px;
-  min-height: 34px;
-  padding: 0 6px;
+  height: 29px;
+  min-height: 29px;
+  padding: 0 4px;
   border: 0;
   background: transparent;
   color: var(--m-accent);
   font-size: 12px;
-  font-weight: 600;
+  font-weight: 650;
   box-shadow: none;
 }
 
 .m-annual-col-head,
 .m-annual-row {
   display: grid;
-  grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr) minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1.24fr) minmax(0, 0.98fr) minmax(0, 0.98fr);
   align-items: center;
   gap: 8px;
-  padding: 11px 18px;
+  padding: 9px 14px;
 }
 
 .m-annual-col-head {
+  background: #f8fafd;
   border-bottom: 1px solid var(--m-hairline);
   font-size: 11px;
   font-weight: 600;
@@ -1390,8 +1720,12 @@
 }
 
 .m-annual-row {
-  padding-block: 14px;
+  padding-block: 11px;
   border-bottom: 1px solid var(--m-hairline);
+}
+
+.m-annual-row.is-summary-row {
+  background: #f8faff;
 }
 
 .m-annual-row:last-child {
@@ -1406,26 +1740,47 @@
 }
 
 .m-annual-period strong {
-  font-size: 14px;
+  font-size: 13.5px;
   font-weight: 650;
   color: var(--m-ink);
 }
 
+.m-annual-row.is-summary-row .m-annual-period strong {
+  font-weight: 700;
+}
+
 .m-annual-period small {
-  font-size: 11px;
+  font-size: 10.5px;
   color: var(--m-subtle);
+  font-variant-numeric: tabular-nums;
+}
+
+.m-annual-cell {
+  display: flex;
+  justify-content: flex-end;
 }
 
 .m-annual-val {
+  font-family: var(--m-num-font);
   text-align: right;
-  font-size: 14px;
+  font-size: 13.5px;
   font-weight: 700;
   font-variant-numeric: tabular-nums;
+}
+
+.m-annual-val.is-bench {
+  font-weight: 650;
 }
 
 .m-annual-val.is-muted {
   color: var(--m-subtle);
   font-weight: 500;
+}
+
+.m-annual-sheet-list {
+  border: 1px solid var(--m-hairline);
+  border-radius: 14px;
+  overflow: hidden;
 }
 
 .m-annual-sheet-bar {
@@ -2835,11 +3190,21 @@
   border-top: 1px solid var(--m-hairline);
 }
 
+.m-stock-pnl-pair.is-closed-pair {
+  grid-template-columns: minmax(0, 1.55fr) minmax(0, 0.85fr);
+}
+
 .m-stock-pnl-item {
   display: flex;
   flex-direction: column;
-  gap: 3px;
+  align-items: flex-start;
+  gap: 4px;
   font-variant-numeric: tabular-nums;
+}
+
+.m-stock-pnl-item.is-right {
+  align-items: flex-end;
+  text-align: right;
 }
 
 .m-stock-pnl-item strong {
@@ -2856,8 +3221,26 @@
 .m-kv-grid {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 14px 8px;
-  padding: 2px;
+  gap: 13px 10px;
+  padding: 13px 14px;
+  border-radius: 14px;
+  background: #f7f9fd;
+  border: 1px solid var(--m-hairline);
+}
+
+.m-closed-sheet-range {
+  font-size: 12.5px !important;
+  font-weight: 650 !important;
+  white-space: nowrap;
+}
+
+:root[data-ledger-app="1"] .m-trade-item .dividend-channels {
+  margin-top: 2px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: #f6f8fc;
+  border: 1px solid var(--m-hairline);
+  font-size: 11.5px;
 }
 
 .m-kv-cell {
@@ -3894,14 +4277,14 @@
 /* ---------- Floating Dual-Island Bottom Dock ---------- */
 .m-dock-wrap {
   position: fixed;
-  left: 16px;
-  right: 16px;
-  bottom: calc(env(safe-area-inset-bottom, 0px) + 12px);
+  left: 14px;
+  right: 14px;
+  bottom: calc(env(safe-area-inset-bottom, 0px) + 10px);
   z-index: 40;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
+  gap: 8px;
   pointer-events: none;
 }
 
@@ -3909,14 +4292,13 @@
 .ledger-page.m-app-shell .m-dock-switcher {
   pointer-events: auto;
   border-radius: 999px;
-  background: rgba(255, 255, 255, 0.82);
-  backdrop-filter: blur(32px) saturate(195%);
-  -webkit-backdrop-filter: blur(32px) saturate(195%);
-  border: 1px solid rgba(255, 255, 255, 0.96);
+  background: rgba(255, 255, 255, 0.92);
+  backdrop-filter: blur(26px) saturate(180%);
+  -webkit-backdrop-filter: blur(26px) saturate(180%);
+  border: 1px solid rgba(15, 23, 42, 0.08);
   box-shadow:
-    0 12px 34px rgba(15, 23, 42, 0.13),
-    0 2px 6px rgba(15, 23, 42, 0.05),
-    inset 0 1px 0 rgba(255, 255, 255, 0.98);
+    0 10px 28px rgba(15, 23, 42, 0.12),
+    0 2px 6px rgba(15, 23, 42, 0.04);
 }
 
 .m-dock-scope {
@@ -3924,19 +4306,19 @@
   min-width: 0;
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 4px;
-  padding: 5px;
+  gap: 3px;
+  padding: 4px;
 }
 
 .ledger-page.m-app-shell .m-dock-scope-btn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 6px;
-  height: 44px;
-  min-height: 44px;
+  gap: 5px;
+  height: 40px;
+  min-height: 40px;
   min-width: 0;
-  padding: 0 12px;
+  padding: 0 10px;
   border: 0;
   border-radius: 999px;
   background: transparent;
@@ -3962,7 +4344,7 @@
   border-color: transparent;
   background: var(--m-accent);
   color: #ffffff;
-  box-shadow: 0 4px 14px rgba(43, 92, 230, 0.28);
+  box-shadow: 0 3px 10px rgba(37, 87, 224, 0.26);
 }
 
 .ledger-page.m-app-shell .m-dock-scope-btn:active:not(:disabled) {
@@ -3974,10 +4356,10 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 6px;
-  height: 54px;
-  min-height: 54px;
-  padding: 0 16px;
+  gap: 5px;
+  height: 48px;
+  min-height: 48px;
+  padding: 0 14px;
   color: var(--m-ink);
   font-size: 13px;
   font-weight: 700;
@@ -4020,7 +4402,7 @@
 .m-account-unified {
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: 12px;
 }
 
 .m-unified-hero-right {
@@ -4028,14 +4410,15 @@
   align-items: center;
   gap: 8px;
   min-width: 0;
+  flex-shrink: 0;
 }
 
 .m-unified-return-strip {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 6px 12px;
-  margin-top: 10px;
+  gap: 6px 10px;
+  margin-top: 8px;
   font-variant-numeric: tabular-nums;
 }
 
@@ -4043,21 +4426,36 @@
 .m-unified-annual {
   display: inline-flex;
   align-items: baseline;
-  gap: 5px;
+  gap: 6px;
   font-size: 13px;
 }
 
 .m-unified-ret-label {
-  font-size: 11px;
+  font-size: 11.5px;
   font-weight: 500;
   color: var(--m-muted);
 }
 
 .m-unified-profit strong,
 .m-unified-annual strong {
-  font-size: 14px;
+  font-family: var(--m-num-font);
+  font-size: 14.5px;
   font-weight: 700;
   color: var(--m-ink);
+}
+
+.m-unified-unit-sub {
+  font-size: 11px;
+  font-weight: 600;
+  opacity: 0.86;
+}
+
+.m-unified-unit-sub.m-hero-up {
+  color: var(--m-up);
+}
+
+.m-unified-unit-sub.m-hero-down {
+  color: var(--m-down);
 }
 
 .m-unified-profit strong.m-hero-up,
@@ -4073,11 +4471,12 @@
 .m-unified-rate-pill {
   display: inline-flex;
   align-items: center;
-  padding: 2px 8px;
-  border-radius: 999px;
-  font-size: 12px;
+  padding: 2px 7px;
+  border-radius: 6px;
+  font-family: var(--m-num-font);
+  font-size: 11.5px;
   font-weight: 700;
-  background: rgba(15, 23, 42, 0.06);
+  background: rgba(15, 23, 42, 0.055);
   color: var(--m-ink);
 }
 
@@ -4091,17 +4490,13 @@
   color: var(--m-down);
 }
 
-.m-hero-note-calm {
-  color: var(--m-subtle);
-}
-
 .ledger-page.m-app-shell .m-returns-card.m-returns-embedded {
-  margin-top: 0;
-  padding: 16px;
+  margin: 0;
+  padding: 14px;
 }
 
 .ledger-page.m-app-shell .m-returns-embedded .lp-return-canvas {
-  height: 196px;
+  height: 204px;
 }
 
 .m-chart-title-wrap {
@@ -4111,37 +4506,8 @@
   min-width: 0;
 }
 
-.ledger-page.m-app-shell .m-annual-fold-trigger {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  width: 100%;
-  min-height: 40px;
-  margin-top: 12px;
-  padding: 10px 4px 2px;
-  border: 0;
-  border-top: 1px solid var(--m-hairline);
-  border-radius: 0;
-  background: transparent;
-  color: var(--m-muted);
-  font-size: 12px;
-  font-weight: 600;
-  box-shadow: none;
-}
-
-.ledger-page.m-app-shell .m-annual-fold-trigger span:last-child {
-  color: var(--m-accent);
-  font-weight: 650;
-}
-
-.ledger-page.m-app-shell .m-annual-fold-trigger:hover:not(:disabled) {
-  border-color: var(--m-hairline);
-  background: transparent;
-  color: var(--m-ink);
-}
-
 .m-holdings-body.m-holdings-body-embedded {
-  margin-top: 2px;
+  margin-top: 0;
 }
 
 .ledger-page.m-app-shell .m-records-entry {

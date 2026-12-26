@@ -1030,17 +1030,45 @@ test.describe.serial("mobile ledger app end-to-end", () => {
       0,
     );
 
-    // 组合页「核心总组合」收益完全不受影响，且成员贡献保留展示「已归档」并支持钻取返回
+    // 组合页「核心总组合」收益完全不受影响，年度收益对比位于成员贡献之前，且已归档账户默认汇总折叠并支持展开钻取返回
     await dock.locator('[data-test="dock-scope-portfolios"]').click();
     await expect(
       page.locator(".m-portfolio-hero .m-hero-figure strong"),
     ).toHaveText("612,000");
+    // 验证年度收益对比已位于成员贡献上方
+    const annualBeforeContrib = await page.evaluate(() => {
+      const annual = document.querySelector(".m-portfolio-annual-card");
+      const contrib = document.querySelector(
+        '[data-test="portfolio-contributions"]',
+      );
+      if (!annual || !contrib) return false;
+      return Boolean(
+        annual.compareDocumentPosition(contrib) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+      );
+    });
+    expect(annualBeforeContrib).toBe(true);
     const pfContrib = page.locator('[data-test="portfolio-contributions"]');
+    const archToggle = pfContrib.locator(
+      '[data-test="contrib-archived-toggle"]',
+    );
+    await expect(archToggle).toBeVisible();
+    await expect(archToggle).toContainText("1 个");
+    await expect(archToggle).toContainText("+32,000");
+    await expect(
+      pfContrib.locator(".m-contrib-item").filter({ hasText: "稳健定投账户" }),
+    ).toHaveCount(0);
+    await archToggle.click();
     const archivedCard = pfContrib
       .locator(".m-contrib-item")
       .filter({ hasText: "稳健定投账户" });
     await expect(archivedCard).toBeVisible();
     await expect(archivedCard.locator(".m-archived-chip")).toHaveText("已归档");
+    await archivedCard.scrollIntoViewIfNeeded();
+    await page.screenshot({
+      path: "/tmp/ledger-v9-portfolio-archived-expanded.png",
+      fullPage: false,
+    });
     await archivedCard
       .getByRole("button", { name: "查看稳健定投账户" })
       .click();
@@ -1183,6 +1211,12 @@ test.describe.serial("mobile ledger app end-to-end", () => {
       '[data-test="portfolio-contrib-pie"]',
     );
     await expect(mixedPie).toContainText("含 1 个资产已清零成员（含归档）");
+    // 默认按资产占比排序（A股主账户 46万 在亏损副账户 3.8万 之前），已归档清仓账户折叠在底部汇总行
+    const activeNames = await mixedContrib
+      .locator(".m-contrib-list .m-contrib-name")
+      .allTextContents();
+    expect(activeNames).toEqual(["A股主账户", "亏损副账户"]);
+    await mixedContrib.locator('[data-test="contrib-archived-toggle"]').click();
     await mixedContrib
       .locator(".m-contrib-item")
       .filter({ hasText: "历史清仓账户" })

@@ -1206,20 +1206,21 @@ watch([() => props.refreshKey, cacheEpoch], () => {
       </p>
     </section>
 
+    <LedgerAnnualReturns
+      :key="portfolio.version"
+      :account="account"
+      portfolio
+      class="m-portfolio-annual-card"
+      :refresh-key="refreshKey"
+      :view="view"
+      @view="view = $event"
+    />
+
     <LedgerPortfolioContributions
       v-if="!rangeError && portfolioData"
       :basis="portfolioData"
       :view="view"
       @account="emit('account', $event)"
-    />
-
-    <LedgerAnnualReturns
-      :key="portfolio.version"
-      :account="account"
-      portfolio
-      :refresh-key="refreshKey"
-      :view="view"
-      @view="view = $event"
     />
 
     <button

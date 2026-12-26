@@ -26,9 +26,104 @@ const emit = defineEmits<{ account: [id: string] }>();
 const expanded = ref<string[]>([]);
 const pieMode = ref<PortfolioPieMode>("assets");
 const selectedMemberId = ref("");
+const archivedOpen = ref(false);
 
 const pieModel = computed(() =>
   buildPortfolioPieModel(props.basis, pieMode.value),
+);
+
+function exactCents(value: string | null | undefined): bigint | null {
+  if (value == null || !/^-?\d+(\.\d+)?$/.test(value)) return null;
+  const neg = value.startsWith("-");
+  const unsigned = neg ? value.slice(1) : value;
+  const [whole = "0", frac = ""] = unsigned.split(".");
+  const total =
+    BigInt(whole || "0") * 100n + BigInt(frac.padEnd(2, "0").slice(0, 2));
+  return neg ? -total : total;
+}
+
+function centsToDecimal(value: bigint): string {
+  const neg = value < 0n;
+  const abs = neg ? -value : value;
+  return `${neg ? "-" : ""}${abs / 100n}.${String(abs % 100n).padStart(2, "0")}`;
+}
+
+const colorByAccountId = computed(
+  () =>
+    new Map(
+      props.basis.members.map((m, index) => [
+        m.account_id,
+        portfolioMemberColor(index),
+      ]),
+    ),
+);
+
+function memberColor(accountId: string): string {
+  return colorByAccountId.value.get(accountId) ?? portfolioMemberColor(0);
+}
+
+function compareByContribution(
+  a: PortfolioBasis["members"][number],
+  b: PortfolioBasis["members"][number],
+): number {
+  const assetsA = exactCents(a.assets) ?? 0n;
+  const assetsB = exactCents(b.assets) ?? 0n;
+  const profitA = exactCents(a.profit.value);
+  const profitB = exactCents(b.profit.value);
+  if (pieMode.value === "profit") {
+    if (profitA === null && profitB !== null) return 1;
+    if (profitA !== null && profitB === null) return -1;
+    if (profitA !== null && profitB !== null && profitA !== profitB) {
+      return profitA > profitB ? -1 : 1;
+    }
+    if (assetsA !== assetsB) return assetsA > assetsB ? -1 : 1;
+    return 0;
+  }
+  if (assetsA !== assetsB) return assetsA > assetsB ? -1 : 1;
+  if (profitA !== null && profitB !== null && profitA !== profitB) {
+    return profitA > profitB ? -1 : 1;
+  }
+  return 0;
+}
+
+const activeMembers = computed(() =>
+  props.basis.members.filter((m) => !m.archived).sort(compareByContribution),
+);
+
+const archivedMembers = computed(() =>
+  props.basis.members
+    .filter((m) => Boolean(m.archived))
+    .sort(compareByContribution),
+);
+
+const showArchivedExpanded = computed(
+  () => archivedOpen.value || activeMembers.value.length === 0,
+);
+
+const archivedSummary = computed(() => {
+  let assetsSum = 0n;
+  let profitSum = 0n;
+  let hasProfit = false;
+  for (const m of archivedMembers.value) {
+    assetsSum += exactCents(m.assets) ?? 0n;
+    const p = exactCents(m.profit.value);
+    if (p !== null) {
+      profitSum += p;
+      hasProfit = true;
+    }
+  }
+  return {
+    assets: centsToDecimal(assetsSum),
+    hasAssets: assetsSum > 0n,
+    profit: hasProfit ? centsToDecimal(profitSum) : null,
+  };
+});
+
+watch(
+  () => props.basis.portfolio.id,
+  () => {
+    archivedOpen.value = false;
+  },
 );
 
 watch(
@@ -39,7 +134,11 @@ watch(
 );
 
 function toggleSelect(id: string) {
-  selectedMemberId.value = selectedMemberId.value === id ? "" : id;
+  const next = selectedMemberId.value === id ? "" : id;
+  selectedMemberId.value = next;
+  if (next && archivedMembers.value.some((m) => m.account_id === next)) {
+    archivedOpen.value = true;
+  }
 }
 
 function shareDisplay(accountId: string) {
@@ -72,7 +171,11 @@ const reason = (m: ReturnMetric) =>
     <div class="m-panel-header m-contrib-header">
       <div class="m-contrib-header-left">
         <h3>成员贡献</h3>
-        <span>{{ basis.members.length }} 个账户 · {{ basis.currency }}</span>
+        <span
+          >{{ basis.members.length }} 个账户 · 按{{
+            pieMode === "assets" ? "资产占比" : "收益贡献"
+          }}排序</span
+        >
       </div>
       <div class="m-mode-pills" role="group" aria-label="贡献占比维度">
         <button
@@ -102,9 +205,9 @@ const reason = (m: ReturnMetric) =>
       @switch-mode="pieMode = $event"
     />
 
-    <div class="m-contrib-list">
+    <div v-if="activeMembers.length" class="m-contrib-list">
       <article
-        v-for="(m, index) in basis.members"
+        v-for="m in activeMembers"
         :key="m.account_id"
         class="m-contrib-item"
         :class="{ 'is-selected': selectedMemberId === m.account_id }"
@@ -123,11 +226,10 @@ const reason = (m: ReturnMetric) =>
               <div class="m-contrib-name-wrap">
                 <i
                   class="m-ch-dot"
-                  :style="{ background: portfolioMemberColor(index) }"
+                  :style="{ background: memberColor(m.account_id) }"
                   aria-hidden="true"
                 />
                 <strong class="m-contrib-name">{{ m.name }}</strong>
-                <span v-if="m.archived" class="m-archived-chip">已归档</span>
                 <span class="m-market-tag">{{ m.currency }}</span>
               </div>
               <span class="m-holding-val-wrap">
@@ -152,7 +254,7 @@ const reason = (m: ReturnMetric) =>
                     class="m-contrib-fill"
                     :style="{
                       width: shareDisplay(m.account_id).width,
-                      background: portfolioMemberColor(index),
+                      background: memberColor(m.account_id),
                     }"
                   />
                 </div>
@@ -236,7 +338,7 @@ const reason = (m: ReturnMetric) =>
               :aria-label="`查看${m.name}`"
               @click="emit('account', m.account_id)"
             >
-              {{ m.archived ? "查看历史 ›" : "进入持仓 ›" }}
+              进入持仓 ›
             </button>
           </div>
         </div>
@@ -261,6 +363,237 @@ const reason = (m: ReturnMetric) =>
           </div>
         </div>
       </article>
+    </div>
+
+    <div
+      v-if="archivedMembers.length"
+      class="m-contrib-archived-group"
+      data-test="contrib-archived-group"
+    >
+      <button
+        v-if="activeMembers.length"
+        type="button"
+        class="m-contrib-archived-toggle"
+        :aria-expanded="showArchivedExpanded"
+        data-test="contrib-archived-toggle"
+        @click="archivedOpen = !archivedOpen"
+      >
+        <span class="m-contrib-arch-left">
+          <svg
+            viewBox="0 0 18 18"
+            width="14"
+            height="14"
+            fill="none"
+            aria-hidden="true"
+          >
+            <rect
+              x="2.2"
+              y="3"
+              width="13.6"
+              height="3.2"
+              rx="1"
+              stroke="currentColor"
+              stroke-width="1.4"
+            />
+            <path
+              d="M3.5 6.2v7.6a1.2 1.2 0 001.2 1.2h8.6a1.2 1.2 0 001.2-1.2V6.2M7.2 9.6h3.6"
+              stroke="currentColor"
+              stroke-width="1.4"
+              stroke-linecap="round"
+            />
+          </svg>
+          <strong>已归档历史账户</strong>
+          <span class="m-contrib-arch-cnt"
+            >{{ archivedMembers.length }} 个</span
+          >
+        </span>
+        <span class="m-contrib-arch-right">
+          <span v-if="archivedSummary.hasAssets" class="m-contrib-arch-assets">
+            资产 {{ maskMoney(wholeMoney(archivedSummary.assets)) }}
+          </span>
+          <span
+            v-if="archivedSummary.profit !== null"
+            class="m-contrib-arch-pnl"
+            :class="
+              archivedSummary.profit.startsWith('-')
+                ? 'stock-loss'
+                : /[1-9]/.test(archivedSummary.profit)
+                  ? 'stock-gain'
+                  : ''
+            "
+          >
+            历史收益 {{ maskMoney(signedWholeMoney(archivedSummary.profit)) }}
+          </span>
+          <span class="m-contrib-arch-caret">{{
+            showArchivedExpanded ? "收起 ▴" : "展开 ▾"
+          }}</span>
+        </span>
+      </button>
+
+      <div v-if="showArchivedExpanded" class="m-contrib-archived-list">
+        <article
+          v-for="m in archivedMembers"
+          :key="m.account_id"
+          class="m-contrib-item is-archived"
+          :class="{ 'is-selected': selectedMemberId === m.account_id }"
+        >
+          <div class="m-contrib-main">
+            <div
+              class="m-contrib-tap"
+              role="button"
+              tabindex="0"
+              :aria-pressed="selectedMemberId === m.account_id"
+              @click="toggleSelect(m.account_id)"
+              @keydown.enter.prevent="toggleSelect(m.account_id)"
+              @keydown.space.prevent="toggleSelect(m.account_id)"
+            >
+              <div class="m-contrib-top">
+                <div class="m-contrib-name-wrap">
+                  <i
+                    class="m-ch-dot"
+                    :style="{ background: memberColor(m.account_id) }"
+                    aria-hidden="true"
+                  />
+                  <strong class="m-contrib-name">{{ m.name }}</strong>
+                  <span class="m-archived-chip">已归档</span>
+                  <span class="m-market-tag">{{ m.currency }}</span>
+                </div>
+                <span class="m-holding-val-wrap">
+                  <strong class="m-contrib-assets">{{
+                    maskMoney(
+                      wholeMoney(
+                        m.currency !== basis.currency && m.native_assets != null
+                          ? m.native_assets
+                          : m.assets,
+                      ),
+                    )
+                  }}</strong>
+                  <small
+                    v-if="m.currency !== basis.currency"
+                    class="m-val-ccy"
+                    >{{
+                      m.native_assets != null ? m.currency : basis.currency
+                    }}</small
+                  >
+                </span>
+              </div>
+              <div class="m-contrib-mid">
+                <div class="m-contrib-share-wrap">
+                  <div class="m-contrib-track" aria-hidden="true">
+                    <i
+                      class="m-contrib-fill"
+                      :style="{
+                        width: shareDisplay(m.account_id).width,
+                        background: memberColor(m.account_id),
+                      }"
+                    />
+                  </div>
+                  <span
+                    class="m-contrib-share"
+                    :class="{
+                      'stock-loss': shareDisplay(m.account_id).negative,
+                    }"
+                    >{{ shareDisplay(m.account_id).label }}</span
+                  >
+                </div>
+                <div class="m-contrib-pnl-wrap">
+                  <span
+                    class="m-contrib-profit"
+                    :class="
+                      m.profit.value === null
+                        ? ''
+                        : m.profit.value.startsWith('-')
+                          ? 'stock-loss'
+                          : 'stock-gain'
+                    "
+                    >{{
+                      m.profit.value === null
+                        ? "—"
+                        : maskMoney(signedWholeMoney(m.profit.value))
+                    }}<small
+                      v-if="
+                        m.currency !== basis.currency && m.profit.value !== null
+                      "
+                      class="m-val-ccy"
+                    >
+                      {{ basis.currency }}</small
+                    ></span
+                  >
+                  <em
+                    class="m-contrib-rate"
+                    :class="
+                      (view === 'personal' ? m.modified_dietz : m.twr).value ===
+                      null
+                        ? ''
+                        : (view === 'personal'
+                              ? m.modified_dietz
+                              : m.twr
+                            ).value?.startsWith('-')
+                          ? 'stock-loss'
+                          : 'stock-gain'
+                    "
+                    >{{
+                      signedMetricPercent(
+                        view === "personal" ? m.modified_dietz : m.twr,
+                      )
+                    }}</em
+                  >
+                </div>
+              </div>
+              <div
+                v-if="m.currency !== basis.currency"
+                class="m-holding-fx-bar m-contrib-fx-bar"
+              >
+                <span>{{ m.currency }} 计价</span>
+                <span
+                  >折合 ≈ {{ maskMoney(wholeMoney(m.assets)) }}
+                  {{ basis.currency }}</span
+                >
+              </div>
+            </div>
+            <div class="m-contrib-foot">
+              <button
+                type="button"
+                class="m-contrib-toggle"
+                :aria-expanded="expanded.includes(m.account_id)"
+                @click="toggle(m.account_id)"
+              >
+                {{
+                  expanded.includes(m.account_id) ? "收起明细 ▴" : "查看明细 ▾"
+                }}
+              </button>
+              <button
+                type="button"
+                class="m-contrib-enter"
+                :aria-label="`查看${m.name}`"
+                @click="emit('account', m.account_id)"
+              >
+                查看历史 ›
+              </button>
+            </div>
+          </div>
+          <div v-if="expanded.includes(m.account_id)" class="m-contrib-detail">
+            <div>
+              <span>年化收益率</span>
+              <strong>{{
+                signedMetricPercent(
+                  view === "personal" ? m.xirr : m.twr_annualized,
+                )
+              }}</strong>
+            </div>
+            <div>
+              <span>统计区间</span>
+              <strong>{{
+                m.from && m.to ? `${m.from} ~ ${m.to}` : "尚未开始"
+              }}</strong>
+            </div>
+            <div>
+              <span>最近资产日</span>
+              <strong>{{ m.source_date || "按转入推算" }}</strong>
+            </div>
+          </div>
+        </article>
+      </div>
     </div>
     <footer class="m-contrib-total">
       <span>组合合计</span>

@@ -361,7 +361,7 @@ onBeforeUnmount(() => {
           :disabled="locked"
           @click="emit('detail', r.id)"
         >
-          <span class="m-record-left">
+          <span class="m-record-head-row">
             <span class="m-record-top-line">
               <span
                 class="m-kind-badge"
@@ -375,56 +375,67 @@ onBeforeUnmount(() => {
                 >{{ recordKind(r) }}</span
               >
               <span class="m-record-date">{{ r.date }}</span>
-              <span v-if="r.voided" class="m-voided-tag">已作废</span>
-            </span>
-            <span v-if="r.note || r.flow_channel" class="m-record-sub">
               <span v-if="r.flow_channel" class="m-record-channel">{{
                 r.flow_channel
               }}</span>
-              <span v-if="r.note">{{ r.note }}</span>
+              <span v-if="r.voided" class="m-voided-tag">已作废</span>
             </span>
-          </span>
-          <span class="m-record-right">
-            <strong
-              v-if="r.flow !== null"
-              class="m-record-primary"
-              :class="r.flow.startsWith('-') ? 'stock-loss' : 'stock-gain'"
-            >
-              {{ maskMoney(signedWholeMoney(r.reporting?.flow ?? r.flow)) }}
-            </strong>
-            <strong v-else class="m-record-primary">
-              {{
-                maskMoney(
-                  wholeMoney(r.reporting?.total_assets ?? r.total_assets),
-                )
-              }}
-            </strong>
-            <span class="m-record-secondary">
-              <template v-if="r.reporting"
-                >{{ account.currency }} · 原币
-                {{ maskMoney(r.flow ?? r.total_assets ?? "—") }}
-                {{ r.currency }}</template
+            <span class="m-record-right">
+              <strong
+                v-if="r.flow !== null"
+                class="m-record-primary"
+                :class="r.flow.startsWith('-') ? 'stock-loss' : 'stock-gain'"
               >
-              <template v-else-if="r.flow !== null && r.total_assets !== null">
-                总资产
-                {{ maskMoney(wholeMoney(r.total_assets)) }}
-              </template>
-              <template v-else-if="r.channel_assets?.length">
-                {{ r.channel_assets.length }} 个渠道
-              </template>
-              <template v-else>{{ account.currency }}</template>
+                {{ maskMoney(signedWholeMoney(r.reporting?.flow ?? r.flow)) }}
+              </strong>
+              <strong v-else class="m-record-primary">
+                {{
+                  maskMoney(
+                    wholeMoney(r.reporting?.total_assets ?? r.total_assets),
+                  )
+                }}
+              </strong>
+              <span class="m-record-secondary">
+                <template v-if="r.reporting"
+                  >{{ account.currency }} · 原币
+                  {{ maskMoney(r.flow ?? r.total_assets ?? "—") }}
+                  {{ r.currency }}</template
+                >
+                <template
+                  v-else-if="r.flow !== null && r.total_assets !== null"
+                >
+                  流水后总资产
+                  {{ maskMoney(wholeMoney(r.total_assets)) }}
+                </template>
+                <template v-else-if="r.channel_assets?.length">
+                  {{ r.channel_assets.length }} 个渠道 · {{ account.currency }}
+                </template>
+                <template v-else>{{ account.currency }}</template>
+              </span>
+              <span
+                v-if="
+                  r.reporting &&
+                  r.flow !== null &&
+                  r.reporting.total_assets != null
+                "
+                class="m-record-secondary"
+                >流水后总资产
+                {{ maskMoney(wholeMoney(r.reporting.total_assets)) }}
+                {{ account.currency }}</span
+              >
             </span>
-            <span
-              v-if="
-                r.reporting &&
-                r.flow !== null &&
-                r.reporting.total_assets != null
-              "
-              class="m-record-secondary"
-              >总资产 {{ maskMoney(wholeMoney(r.reporting.total_assets)) }}
-              {{ account.currency }}</span
-            >
           </span>
+          <span v-if="r.channel_assets?.length" class="m-record-channels">
+            <span
+              v-for="ch in r.channel_assets"
+              :key="ch.name"
+              class="m-record-ch-chip"
+            >
+              <span>{{ ch.name || "未分渠道" }}</span>
+              <b>{{ maskMoney(wholeMoney(ch.amount)) }}</b>
+            </span>
+          </span>
+          <span v-if="r.note" class="m-record-note">{{ r.note }}</span>
         </button>
       </article>
     </div>

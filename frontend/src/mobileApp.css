@@ -62,11 +62,19 @@
   z-index: 1;
 }
 
-.ledger-page.m-app-shell .lp-holdings,
-.ledger-page.m-app-shell .stock-book.m-holdings-screen {
+:root[data-ledger-app="1"] .ledger-page.m-app-shell .lp-holdings,
+:root[data-ledger-app="1"]
+  .ledger-page.m-app-shell
+  :is(.lp-income, .lp-annual)
+  + .lp-holdings,
+:root[data-ledger-app="1"] .ledger-page.m-app-shell .lp-holdings > .stock-book,
+:root[data-ledger-app="1"]
+  .ledger-page.m-app-shell
+  .stock-book.m-holdings-screen {
   margin: 0;
   padding: 0;
   border: 0;
+  border-radius: 0;
   background: transparent;
   box-shadow: none;
 }
@@ -1584,6 +1592,12 @@
   box-sizing: border-box;
   border: 1.5px solid #ffffff;
   box-shadow: 0 0 0 1px rgba(15, 23, 42, 0.14);
+  opacity: 0.55;
+  transition: opacity 0.15s ease;
+}
+
+.m-legend-chip[aria-pressed="true"] i.m-flow-dot {
+  opacity: 1;
 }
 
 .m-legend-chip i.m-flow-dot.is-in {
@@ -1646,10 +1660,12 @@
 }
 
 .m-annual-title-group {
-  display: inline-flex;
-  align-items: center;
-  gap: 7px;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
   min-width: 0;
+  flex-shrink: 0;
 }
 
 .m-annual-head h2 {
@@ -1658,15 +1674,13 @@
   font-weight: 700;
   letter-spacing: -0.01em;
   color: var(--m-ink);
+  white-space: nowrap;
 }
 
 .m-annual-view-tag {
-  padding: 1.5px 6px;
-  border-radius: 5px;
-  background: var(--m-accent-soft);
-  color: var(--m-accent);
   font-size: 10.5px;
-  font-weight: 650;
+  font-weight: 500;
+  color: var(--m-subtle);
   white-space: nowrap;
 }
 
@@ -1674,16 +1688,25 @@
   display: flex;
   align-items: center;
   gap: 6px;
+  min-width: 0;
+  flex-shrink: 1;
 }
 
 .ledger-page.m-app-shell .m-benchmark-trigger {
   height: 29px;
   min-height: 29px;
+  max-width: 146px;
   padding: 0 10px;
   background: #f5f7fb;
   border-color: rgba(15, 23, 42, 0.07);
   font-size: 11.5px;
   box-shadow: none;
+}
+
+.ledger-page.m-app-shell .m-benchmark-trigger > span:first-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .ledger-page.m-app-shell .m-annual-more {
@@ -1695,6 +1718,8 @@
   color: var(--m-accent);
   font-size: 12px;
   font-weight: 650;
+  white-space: nowrap;
+  flex-shrink: 0;
   box-shadow: none;
 }
 
@@ -1930,6 +1955,13 @@
   font-size: 12px;
 }
 
+.m-records-screen,
+.m-record-list,
+.m-record-item {
+  min-width: 0;
+  max-width: 100%;
+}
+
 .m-record-item {
   border-bottom: 1px solid var(--m-hairline);
 }
@@ -1948,12 +1980,13 @@
 
 .ledger-page.m-app-shell .m-record-main {
   display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 7px;
   width: 100%;
-  min-height: 70px;
-  padding: 14px 18px;
+  min-width: 0;
+  min-height: 62px;
+  padding: 13px 14px;
   border: 0;
   border-radius: 0;
   background: transparent;
@@ -1964,28 +1997,32 @@
 }
 
 .ledger-page.m-app-shell .m-record-main:active {
-  background: rgba(255, 255, 255, 0.55);
+  background: #f4f7fc;
 }
 
-.m-record-left {
+.m-record-head-row {
   display: flex;
-  flex-direction: column;
-  gap: 5px;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+  width: 100%;
   min-width: 0;
-  flex: 1;
 }
 
 .m-record-top-line {
   display: flex;
   align-items: center;
-  gap: 7px;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+  flex: 1;
 }
 
 .m-kind-badge {
   display: inline-flex;
   align-items: center;
-  padding: 2px 8px;
-  border-radius: 7px;
+  padding: 2px 7px;
+  border-radius: 6px;
   font-size: 11px;
   font-weight: 650;
   white-space: nowrap;
@@ -2007,10 +2044,12 @@
 }
 
 .m-record-date {
+  font-family: var(--m-num-font);
   font-size: 13px;
-  font-weight: 600;
+  font-weight: 650;
   color: var(--m-ink);
   font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
 
 .m-voided-tag {
@@ -2019,43 +2058,73 @@
   border-radius: 5px;
   background: rgba(15, 23, 42, 0.06);
   color: var(--m-muted);
-}
-
-.m-record-sub {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  overflow: hidden;
-  text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: 12px;
-  color: var(--m-muted);
 }
 
 .m-record-channel {
   flex-shrink: 0;
-  padding: 1px 6px;
+  padding: 1.5px 6px;
   border-radius: 5px;
   background: rgba(15, 23, 42, 0.055);
   color: var(--m-muted);
-  font-size: 10px;
+  font-size: 10.5px;
   font-weight: 600;
+  white-space: nowrap;
+}
+
+.m-record-channels {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  min-width: 0;
+}
+
+.m-record-ch-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 7px;
+  border-radius: 6px;
+  background: #f5f7fc;
+  color: var(--m-muted);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
+.m-record-ch-chip b {
+  font-family: var(--m-num-font);
+  font-weight: 650;
+  color: var(--m-ink);
+}
+
+.m-record-note {
+  display: block;
+  min-width: 0;
+  font-size: 12px;
+  line-height: 1.48;
+  color: var(--m-muted);
+  white-space: normal;
+  word-break: break-word;
+  overflow-wrap: anywhere;
 }
 
 .m-record-right {
   display: flex;
   flex-direction: column;
   align-items: flex-end;
-  gap: 4px;
+  gap: 2px;
   flex-shrink: 0;
   text-align: right;
+  font-family: var(--m-num-font);
   font-variant-numeric: tabular-nums;
 }
 
 .m-record-primary {
-  font-size: 15px;
+  font-size: 15.5px;
   font-weight: 700;
+  line-height: 1.2;
   color: var(--m-ink);
+  white-space: nowrap;
 }
 
 .m-record-primary.stock-gain {
@@ -2069,6 +2138,7 @@
 .m-record-secondary {
   font-size: 11px;
   color: var(--m-subtle);
+  white-space: nowrap;
 }
 
 .m-pager {
@@ -3025,6 +3095,7 @@
 .m-sheet-scroll {
   flex: 1;
   min-height: 0;
+  overflow-x: hidden;
   overflow-y: auto;
   overscroll-behavior-y: contain;
   -webkit-overflow-scrolling: touch;
@@ -3123,6 +3194,9 @@
 /* Stock & Channel Detail Sheets */
 .m-sheet-body {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  min-width: 0;
+  max-width: 100%;
   gap: 18px;
 }
 
@@ -4124,7 +4198,13 @@
 }
 
 .m-contrib-tap {
+  display: grid;
+  gap: 8px;
   cursor: pointer;
+}
+
+.m-contrib-fx-bar {
+  margin-top: 0;
 }
 
 .m-contrib-item.is-selected {

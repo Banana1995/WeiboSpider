@@ -289,7 +289,7 @@ test.describe.serial("mobile ledger app end-to-end", () => {
       kind: "cash_flow",
       flow: "50000.00",
       total_assets: "380000.00",
-      note: "年中追加",
+      note: "年中追加资金并同步核对三渠道存量券商现金明细（198,284.61 CNY + 66,904.92 HKD 折算）",
     });
     await addRecord(cnAccountID, "manual-cn-year-end", {
       date: "2025-12-31",
@@ -543,24 +543,57 @@ test.describe.serial("mobile ledger app end-to-end", () => {
       "+11万",
     );
     await expect(page.locator(".lp-chart canvas").first()).toBeVisible();
-    // 默认收益率模式即展示转入图例与圆点标记
+    // 默认收益率模式转入/转出图例为未选中（不遮挡曲线），点击可叠加、再次点击可取消
+    const toggleIn = returnsCard.locator('[data-test="legend-toggle-in"]');
+    await expect(toggleIn).toBeVisible();
+    await expect(toggleIn).toHaveAttribute("aria-pressed", "false");
     await expect(
-      returnsCard.locator(".m-legend-rail .m-flow-dot.is-in"),
-    ).toBeVisible();
-    // 切换至累计收益模式截取万级纵轴与转入节点，再切回收益率模式
+      returnsCard.getByText("自动估值是保存时的参考报价"),
+    ).toHaveCount(0);
+    // 切换至累计收益模式，先截默认无点干净图，再点击「转入」叠加红点并验证再次点击取消
     await returnsCard.getByRole("button", { name: "累计收益" }).click();
+    await expect(toggleIn).toHaveAttribute("aria-pressed", "false");
+    await toggleIn.click();
+    await expect(toggleIn).toHaveAttribute("aria-pressed", "true");
     await page.screenshot({
-      path: "/tmp/ledger-v7-profit-chart.png",
+      path: "/tmp/ledger-v8-profit-chart-with-in.png",
       fullPage: false,
     });
+    await toggleIn.click();
+    await expect(toggleIn).toHaveAttribute("aria-pressed", "false");
     await returnsCard.getByRole("button", { name: "收益率" }).click();
 
-    // 年度收益对比常驻展开，无折叠开关，且与卡片标题融为一体
+    // 年度收益对比常驻展开，无折叠开关，且在 360px 窄屏下标题与「全部 ›」均单行不换行；持仓外层容器零双层边框
     await expect(
       page.locator('[data-test="embedded-annual-toggle"]'),
     ).toHaveCount(0);
     await expect(page.locator(".m-annual-card")).toBeVisible();
     await expect(page.locator(".m-annual-card")).toContainText("年度收益对比");
+    const holdingsWrapperStyle = await page
+      .locator('[data-test="account-holdings"]')
+      .evaluate((el) => {
+        const s = getComputedStyle(el);
+        return { bg: s.backgroundColor, border: s.borderTopWidth };
+      });
+    expect(holdingsWrapperStyle).toEqual({
+      bg: "rgba(0, 0, 0, 0)",
+      border: "0px",
+    });
+    await page.setViewportSize({ width: 360, height: 800 });
+    await page.locator(".m-annual-card").scrollIntoViewIfNeeded();
+    await page.screenshot({
+      path: "/tmp/ledger-v8-annual-and-channel-360.png",
+      fullPage: false,
+    });
+    const annualHeadWrapped = await page
+      .locator(
+        ".m-annual-card .m-annual-head h2, .m-annual-card .m-annual-more",
+      )
+      .evaluateAll((nodes) =>
+        nodes.some((el) => el.getBoundingClientRect().height > 30),
+      );
+    expect(annualHeadWrapped).toBe(false);
+    await page.setViewportSize({ width: 390, height: 844 });
     await page.locator(".m-benchmark-trigger").first().click();
     const bmSheet = page.getByRole("dialog");
     await expect(bmSheet.getByText("选择对比指数")).toBeVisible();
@@ -605,7 +638,7 @@ test.describe.serial("mobile ledger app end-to-end", () => {
     // 回到顶部截取首屏融合视图，再验证顶部下拉刷新
     await page.evaluate(() => window.scrollTo(0, 0));
     await page.screenshot({
-      path: "/tmp/ledger-v7-unified-account.png",
+      path: "/tmp/ledger-v8-unified-account.png",
       fullPage: false,
     });
 
@@ -868,19 +901,42 @@ test.describe.serial("mobile ledger app end-to-end", () => {
     const dock = page.locator('[data-test="app-tabbar"]');
     const anchor = page.locator('[data-test="app-account-anchor"]');
 
-    // 顶栏「记录」按钮打开记录抽屉，验证明细、筛选与清除
+    // 顶栏「记录」按钮打开记录抽屉，验证长备注不撑破宽度、右侧金额与筛选按钮完整可见、筛选与清除正常
     await page.locator('[data-test="app-open-records"]').click();
     const recordsSheet = page.locator('[data-test="app-records-sheet"]');
     await expect(recordsSheet).toBeVisible();
     await expect(recordsSheet.getByText("年末盘点")).toBeVisible();
     await expect(recordsSheet.getByText("期初转入")).toBeVisible();
+    await expect(recordsSheet.getByText("+50,000")).toBeVisible();
+    await expect(recordsSheet.getByText("460,000")).toBeVisible();
     await expect(
       recordsSheet.getByRole("button", { name: /新增/ }),
     ).toHaveCount(0);
+    const recordsOverflow = await page.evaluate(() => {
+      const scroll = document.querySelector("dialog[open] .m-sheet-scroll");
+      const primaries = Array.from(
+        document.querySelectorAll(".m-record-primary"),
+      );
+      const filterBtn = document.querySelector(
+        '[data-test="app-records-sheet"] .m-pill-btn',
+      );
+      return {
+        sheetScrollDiff: scroll ? scroll.scrollWidth - scroll.clientWidth : 999,
+        clippedPrimaries: primaries.filter(
+          (el) => el.getBoundingClientRect().right > window.innerWidth,
+        ).length,
+        filterOut:
+          !filterBtn ||
+          filterBtn.getBoundingClientRect().right > window.innerWidth,
+      };
+    });
+    expect(recordsOverflow.sheetScrollDiff).toBeLessThanOrEqual(1);
+    expect(recordsOverflow.clippedPrimaries).toBe(0);
+    expect(recordsOverflow.filterOut).toBe(false);
     await expectNoHorizontalOverflow(page);
 
     await page.screenshot({
-      path: "/tmp/ledger-v6-records-sheet.png",
+      path: "/tmp/ledger-v8-records-sheet.png",
       fullPage: false,
     });
 

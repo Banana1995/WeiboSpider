@@ -130,9 +130,20 @@ const reason = (m: ReturnMetric) =>
                 <span v-if="m.archived" class="m-archived-chip">已归档</span>
                 <span class="m-market-tag">{{ m.currency }}</span>
               </div>
-              <strong class="m-contrib-assets">{{
-                maskMoney(wholeMoney(m.assets))
-              }}</strong>
+              <span class="m-holding-val-wrap">
+                <strong class="m-contrib-assets">{{
+                  maskMoney(
+                    wholeMoney(
+                      m.currency !== basis.currency && m.native_assets != null
+                        ? m.native_assets
+                        : m.assets,
+                    ),
+                  )
+                }}</strong>
+                <small v-if="m.currency !== basis.currency" class="m-val-ccy">{{
+                  m.native_assets != null ? m.currency : basis.currency
+                }}</small>
+              </span>
             </div>
             <div class="m-contrib-mid">
               <div class="m-contrib-share-wrap">
@@ -167,7 +178,14 @@ const reason = (m: ReturnMetric) =>
                     m.profit.value === null
                       ? "—"
                       : maskMoney(signedWholeMoney(m.profit.value))
-                  }}</span
+                  }}<small
+                    v-if="
+                      m.currency !== basis.currency && m.profit.value !== null
+                    "
+                    class="m-val-ccy"
+                  >
+                    {{ basis.currency }}</small
+                  ></span
                 >
                 <em
                   class="m-contrib-rate"
@@ -189,6 +207,16 @@ const reason = (m: ReturnMetric) =>
                   }}</em
                 >
               </div>
+            </div>
+            <div
+              v-if="m.currency !== basis.currency"
+              class="m-holding-fx-bar m-contrib-fx-bar"
+            >
+              <span>{{ m.currency }} 计价</span>
+              <span
+                >折合 ≈ {{ maskMoney(wholeMoney(m.assets)) }}
+                {{ basis.currency }}</span
+              >
             </div>
           </div>
           <div class="m-contrib-foot">

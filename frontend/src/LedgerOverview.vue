@@ -147,6 +147,8 @@ const benchmarkReads = Object.fromEntries(
   ]),
 ) as unknown as Record<BenchmarkCode, BenchmarkRead>;
 const selectedBenchmarks = ref<BenchmarkCode[]>([...defaultBenchmarks]);
+const showFlowIn = ref(false);
+const showFlowOut = ref(false);
 const benchmarkRanges = new Map<BenchmarkCode, string>();
 const range = ref("all");
 const today = ref(todayShanghai());
@@ -287,6 +289,22 @@ const warnings = computed(() => [
       .map((w) => warningLabels[w] ?? "当前结果仅供参考"),
   ]),
 ]);
+const mobileWarnings = computed(() => [
+  ...new Set([
+    ...[result.value?.profit, rate.value, annual.value]
+      .filter((m) => m?.status === "unavailable")
+      .map((m) => returnReasons[m!.reason] ?? "当前指标暂不可计算"),
+    ...(result.value?.warnings ?? [])
+      .filter(
+        (w) =>
+          w !== "twr_estimated_assets" &&
+          w !== "portfolio_carried_assets" &&
+          w !== "carried_assets_unchanged" &&
+          w !== "sampled_valuation_not_daily_close",
+      )
+      .map((w) => warningLabels[w] ?? "当前结果仅供参考"),
+  ]),
+]);
 const samples = computed(() => {
   if (chartMode.value === "assets") {
     const points = new Map(
@@ -394,6 +412,13 @@ const hasInFlows = computed(() =>
 );
 const hasOutFlows = computed(() =>
   flows.value.some((f) => f.direction === "out"),
+);
+const visibleMobileFlows = computed(() =>
+  flows.value.filter(
+    (f) =>
+      (f.direction === "in" && showFlowIn.value) ||
+      (f.direction === "out" && showFlowOut.value),
+  ),
 );
 async function locateFromBasisSheet(entry: { id: string; date: string }) {
   basisSheetOpen.value = false;
@@ -539,6 +564,8 @@ watch(
     customFrom.value = "";
     customTo.value = today.value;
     selectedBenchmarks.value = [...defaultBenchmarks];
+    showFlowIn.value = false;
+    showFlowOut.value = false;
     benchmarkRanges.clear();
     for (const definition of benchmarkDefinitions)
       benchmarkReads[definition.code].clear();
@@ -714,8 +741,8 @@ watch([() => props.refreshKey, cacheEpoch], () => {
         <div class="m-mode-row">
           <span class="m-chart-subhint">{{
             chartMode === "profit"
-              ? `单位：${account.currency}（点选圆点可定位流水）`
-              : "曲线叠加资金转入 / 转出节点"
+              ? `单位：${account.currency} · 点选下方图例显示资金点`
+              : "点选下方图例可叠加对比曲线与资金点"
           }}</span>
           <div class="m-mode-pills" aria-label="曲线指标">
             <button
@@ -777,7 +804,7 @@ watch([() => props.refreshKey, cacheEpoch], () => {
           :mode="chartMode"
           :from="result.effective_from"
           :samples="samples"
-          :flows="flows"
+          :flows="visibleMobileFlows"
           :benchmarks="activeBenchmarks"
           series-name="账户"
           :markers="joinMarkers"
@@ -786,29 +813,55 @@ watch([() => props.refreshKey, cacheEpoch], () => {
         />
         <div class="m-legend-rail" aria-label="图例" data-no-account-swipe>
           <template v-if="chartMode === 'profit'">
-            <span class="m-legend-chip is-static"
-              ><i class="m-flow-dot is-in" />转入</span
+            <button
+              v-if="hasInFlows"
+              type="button"
+              class="m-legend-chip"
+              :aria-pressed="showFlowIn"
+              :disabled="locked"
+              data-test="legend-toggle-in"
+              @click="showFlowIn = !showFlowIn"
             >
-            <span class="m-legend-chip is-static"
-              ><i class="m-flow-dot is-out" />转出</span
+              <i class="m-flow-dot is-in" />转入
+            </button>
+            <button
+              v-if="hasOutFlows"
+              type="button"
+              class="m-legend-chip"
+              :aria-pressed="showFlowOut"
+              :disabled="locked"
+              data-test="legend-toggle-out"
+              @click="showFlowOut = !showFlowOut"
             >
+              <i class="m-flow-dot is-out" />转出
+            </button>
           </template>
           <template v-else>
             <span class="m-legend-chip is-account">
               <i :style="{ background: accountEncoding.color }" />账户
             </span>
-            <span
+            <button
               v-if="hasInFlows"
-              class="m-legend-chip is-static"
-              title="红点代表资金转入，点击圆点可定位记录"
-              ><i class="m-flow-dot is-in" />转入</span
+              type="button"
+              class="m-legend-chip"
+              :aria-pressed="showFlowIn"
+              :disabled="locked"
+              data-test="legend-toggle-in"
+              @click="showFlowIn = !showFlowIn"
             >
-            <span
+              <i class="m-flow-dot is-in" />转入
+            </button>
+            <button
               v-if="hasOutFlows"
-              class="m-legend-chip is-static"
-              title="绿点代表资金转出，点击圆点可定位记录"
-              ><i class="m-flow-dot is-out" />转出</span
+              type="button"
+              class="m-legend-chip"
+              :aria-pressed="showFlowOut"
+              :disabled="locked"
+              data-test="legend-toggle-out"
+              @click="showFlowOut = !showFlowOut"
             >
+              <i class="m-flow-dot is-out" />转出
+            </button>
             <button
               v-for="definition in benchmarkDefinitions"
               :key="definition.code"
@@ -840,8 +893,8 @@ watch([() => props.refreshKey, cacheEpoch], () => {
         </p>
         <p v-else>调整时间区间或补充不同日期的总资产记录后可查看走势。</p>
       </div>
-      <p v-if="warnings.length" class="m-returns-warn">
-        {{ warnings.join(" ") }}
+      <p v-if="mobileWarnings.length" class="m-returns-warn">
+        {{ mobileWarnings.join(" ") }}
       </p>
     </section>
     <LedgerAnnualReturns
@@ -1043,7 +1096,7 @@ watch([() => props.refreshKey, cacheEpoch], () => {
           :mode="chartMode"
           :from="result.effective_from"
           :samples="samples"
-          :flows="flows"
+          :flows="visibleMobileFlows"
           :benchmarks="activeBenchmarks"
           series-name="组合"
           :markers="joinMarkers"
@@ -1052,23 +1105,55 @@ watch([() => props.refreshKey, cacheEpoch], () => {
         />
         <div class="m-legend-rail" aria-label="图例" data-no-account-swipe>
           <template v-if="chartMode === 'profit'">
-            <span class="m-legend-chip is-static"
-              ><i class="m-flow-dot is-in" />转入</span
+            <button
+              v-if="hasInFlows"
+              type="button"
+              class="m-legend-chip"
+              :aria-pressed="showFlowIn"
+              :disabled="locked"
+              data-test="legend-toggle-in"
+              @click="showFlowIn = !showFlowIn"
             >
-            <span class="m-legend-chip is-static"
-              ><i class="m-flow-dot is-out" />转出</span
+              <i class="m-flow-dot is-in" />转入
+            </button>
+            <button
+              v-if="hasOutFlows"
+              type="button"
+              class="m-legend-chip"
+              :aria-pressed="showFlowOut"
+              :disabled="locked"
+              data-test="legend-toggle-out"
+              @click="showFlowOut = !showFlowOut"
             >
+              <i class="m-flow-dot is-out" />转出
+            </button>
           </template>
           <template v-else-if="chartMode === 'rate'">
             <span class="m-legend-chip is-account">
               <i :style="{ background: accountEncoding.color }" />组合
             </span>
-            <span v-if="hasInFlows" class="m-legend-chip is-static"
-              ><i class="m-flow-dot is-in" />转入</span
+            <button
+              v-if="hasInFlows"
+              type="button"
+              class="m-legend-chip"
+              :aria-pressed="showFlowIn"
+              :disabled="locked"
+              data-test="legend-toggle-in"
+              @click="showFlowIn = !showFlowIn"
             >
-            <span v-if="hasOutFlows" class="m-legend-chip is-static"
-              ><i class="m-flow-dot is-out" />转出</span
+              <i class="m-flow-dot is-in" />转入
+            </button>
+            <button
+              v-if="hasOutFlows"
+              type="button"
+              class="m-legend-chip"
+              :aria-pressed="showFlowOut"
+              :disabled="locked"
+              data-test="legend-toggle-out"
+              @click="showFlowOut = !showFlowOut"
             >
+              <i class="m-flow-dot is-out" />转出
+            </button>
             <button
               v-for="definition in benchmarkDefinitions"
               :key="definition.code"
@@ -1086,12 +1171,28 @@ watch([() => props.refreshKey, cacheEpoch], () => {
             </button>
           </template>
           <template v-else>
-            <span v-if="hasInFlows" class="m-legend-chip is-static"
-              ><i class="m-flow-dot is-in" />转入</span
+            <button
+              v-if="hasInFlows"
+              type="button"
+              class="m-legend-chip"
+              :aria-pressed="showFlowIn"
+              :disabled="locked"
+              data-test="legend-toggle-in"
+              @click="showFlowIn = !showFlowIn"
             >
-            <span v-if="hasOutFlows" class="m-legend-chip is-static"
-              ><i class="m-flow-dot is-out" />转出</span
+              <i class="m-flow-dot is-in" />转入
+            </button>
+            <button
+              v-if="hasOutFlows"
+              type="button"
+              class="m-legend-chip"
+              :aria-pressed="showFlowOut"
+              :disabled="locked"
+              data-test="legend-toggle-out"
+              @click="showFlowOut = !showFlowOut"
             >
+              <i class="m-flow-dot is-out" />转出
+            </button>
             <span class="m-legend-note">成员未更新期间按资产与净转入沿用</span>
           </template>
         </div>
@@ -1100,8 +1201,8 @@ watch([() => props.refreshKey, cacheEpoch], () => {
         <strong>这个区间还画不出组合曲线</strong>
         <p>请调整时间区间或在成员账户中补充总资产记录。</p>
       </div>
-      <p v-if="warnings.length" class="m-returns-warn">
-        {{ warnings.join(" ") }}
+      <p v-if="mobileWarnings.length" class="m-returns-warn">
+        {{ mobileWarnings.join(" ") }}
       </p>
     </section>
 

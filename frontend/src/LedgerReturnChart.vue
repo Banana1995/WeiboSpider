@@ -2,7 +2,11 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import type { EChartsType } from "echarts/core";
 import { returnPercent } from "./ledgerReturns";
-import { formatMobileAxisMoney, formatMobileAxisPercent } from "./mobileFormat";
+import {
+  formatMobileAxisMoney,
+  formatMobileAxisPercent,
+  signedRateText,
+} from "./mobileFormat";
 import {
   accountEncoding,
   benchmarkRate,
@@ -77,12 +81,18 @@ function alignSeries(benchmark: Benchmark) {
       item.date >= base.date &&
       time(sample.date) - time(item.date) <= benchmarkLookbackDays * 86400000;
     const rate = available ? benchmarkRate(item.close, base.close) : null;
+    const rateLabel =
+      rate === null
+        ? ""
+        : props.mobile
+          ? signedRateText(returnPercent(rate))
+          : returnPercent(rate);
     return {
       value: [time(sample.date), rate === null ? null : Number(rate)],
       text:
         rate === null
           ? "缺少指数收盘点位"
-          : `${returnPercent(rate)}（${item!.date} 收盘）`,
+          : `${rateLabel}（${item!.date} 收盘）`,
     };
   });
 }
@@ -118,31 +128,33 @@ function curveValue(date: string): number | null {
 
 const flowSeries = computed(() =>
   props.mobile || props.mode === "profit"
-    ? (["in", "out"] as const).map((direction) => ({
-        name: direction === "in" ? "转入" : "转出",
-        type: "scatter" as const,
-        symbol: "circle",
-        symbolSize: props.mobile ? 8.5 : 7,
-        z: props.mobile ? 6 : 4,
-        itemStyle: props.mobile
-          ? {
-              color:
-                direction === "in" ? MOBILE_TRANSFER_IN : MOBILE_TRANSFER_OUT,
-              borderColor: "#ffffff",
-              borderWidth: 2,
-              shadowBlur: 4,
-              shadowColor: "rgba(15, 23, 42, 0.16)",
-            }
-          : { color: direction === "in" ? TRANSFER_IN : TRANSFER_OUT },
-        data: props.flows
-          .filter((flow) => flow.direction === direction)
-          .map((flow) => ({
-            value: [time(flow.date), curveValue(flow.date)],
-            flow: { id: flow.id, date: flow.date },
-            text: `${flow.label ?? (direction === "in" ? "转入" : "转出")} ${flow.amount}`,
-          }))
-          .filter((point) => point.value[1] !== null),
-      }))
+    ? (["in", "out"] as const)
+        .map((direction) => ({
+          name: direction === "in" ? "转入" : "转出",
+          type: "scatter" as const,
+          symbol: "circle",
+          symbolSize: 7,
+          z: props.mobile ? 6 : 4,
+          itemStyle: props.mobile
+            ? {
+                color:
+                  direction === "in" ? MOBILE_TRANSFER_IN : MOBILE_TRANSFER_OUT,
+                borderColor: "#ffffff",
+                borderWidth: 1.5,
+                shadowBlur: 3,
+                shadowColor: "rgba(15, 23, 42, 0.16)",
+              }
+            : { color: direction === "in" ? TRANSFER_IN : TRANSFER_OUT },
+          data: props.flows
+            .filter((flow) => flow.direction === direction)
+            .map((flow) => ({
+              value: [time(flow.date), curveValue(flow.date)],
+              flow: { id: flow.id, date: flow.date },
+              text: `${flow.label ?? (direction === "in" ? "转入" : "转出")} ${flow.amount}`,
+            }))
+            .filter((point) => point.value[1] !== null),
+        }))
+        .filter((series) => !props.mobile || series.data.length > 0)
     : [],
 );
 

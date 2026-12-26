@@ -84,13 +84,13 @@ describe("LedgerReturnChart mobile enhancements vs desktop preservation", () => 
     expect(rateOption.series[1].itemStyle).toMatchObject({
       color: "#d94452",
       borderColor: "#ffffff",
-      borderWidth: 2,
+      borderWidth: 1.5,
     });
     expect(rateOption.series[2].name).toBe("转出");
     expect(rateOption.series[2].itemStyle).toMatchObject({
       color: "#12936f",
       borderColor: "#ffffff",
-      borderWidth: 2,
+      borderWidth: 1.5,
     });
     // Linearly interpolated between 2026-01-02 (0.05) and 2026-01-05 (0.10): 1/3 of the way
     expect(rateOption.series[2].data[0].value[1]).toBeCloseTo(
@@ -98,6 +98,15 @@ describe("LedgerReturnChart mobile enhancements vs desktop preservation", () => 
       6,
     );
     rateChart.unmount();
+
+    const hiddenChart = await mountChart({
+      mode: "rate",
+      mobile: true,
+      flows: [],
+    });
+    const hiddenOption = chart.setOption.mock.calls.at(-1)![0];
+    expect(hiddenOption.series).toHaveLength(1);
+    hiddenChart.unmount();
 
     const profitChart = await mountChart({
       mode: "profit",

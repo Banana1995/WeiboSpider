@@ -38,6 +38,7 @@ export interface PortfolioContribution {
   source_date: string;
   from: string;
   to: string;
+  native_assets?: string | null;
   assets: string;
   asset_share: ReturnMetric;
   profit: ReturnMetric;
@@ -151,6 +152,9 @@ export function validatePortfolioBasis(
         ) ||
         !amount(m.assets) ||
         m.assets.startsWith("-") ||
+        (m.native_assets !== undefined &&
+          m.native_assets !== null &&
+          (!amount(m.native_assets) || m.native_assets.startsWith("-"))) ||
         (m.initial_assets !== null &&
           (!amount(m.initial_assets) || m.initial_assets.startsWith("-"))) ||
         typeof m.carried !== "boolean" ||

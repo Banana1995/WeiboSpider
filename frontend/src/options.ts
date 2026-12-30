@@ -1,3 +1,5 @@
+import { expireSession, isLoginRequired } from "./siteAccount";
+
 export type OptionSide = "PUT" | "CALL";
 export const sideLabel = (side?: string) => (side === "CALL" ? "Call" : "Put");
 export const candidateSide = (value: Candidate): OptionSide =>
@@ -284,13 +286,18 @@ export async function optionsRequest<T>(
       signal: controller.signal,
     });
     const data = await response.json().catch(() => null);
-    if (!response.ok)
+    if (!response.ok) {
+      if (isLoginRequired(response.status, data)) {
+        expireSession();
+        throw new Error("登录已过期，请重新登录");
+      }
       throw new Error(
         data?.message ??
           (response.status === 401
             ? "请登录个人期权页面"
             : `服务返回 HTTP ${response.status}`),
       );
+    }
     if (!data) throw new Error("期权服务返回了无效数据");
     return data as T;
   } finally {

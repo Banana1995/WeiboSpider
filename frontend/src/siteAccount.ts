@@ -1,10 +1,11 @@
-import { shallowRef } from "vue";
+import { ref, shallowRef } from "vue";
 
 export interface SiteUser {
   id: string;
   username: string;
 }
 export const siteUser = shallowRef<SiteUser>();
+export const sessionExpired = ref(false);
 export const sessionSignal = "site.session.changed";
 const sessionListeners = new Set<() => void>();
 export function onSessionChange(listener: () => void) {
@@ -20,10 +21,29 @@ export function notifySessionChange() {
     }
   }
   try {
-    localStorage.setItem(sessionSignal, crypto.randomUUID());
+    const token =
+      typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+        ? crypto.randomUUID()
+        : `${Date.now()}-${Math.random()}`;
+    localStorage.setItem(sessionSignal, token);
   } catch {
     /* Storage is optional. */
   }
+}
+export function isLoginRequired(status: number, body: unknown): boolean {
+  return (
+    status === 401 &&
+    typeof body === "object" &&
+    body !== null &&
+    (body as { code?: unknown }).code === "login_required"
+  );
+}
+export function expireSession(): boolean {
+  if (!siteUser.value) return false;
+  siteUser.value = undefined;
+  sessionExpired.value = true;
+  notifySessionChange();
+  return true;
 }
 export function accountKey(key: string) {
   const id = siteUser.value?.id;

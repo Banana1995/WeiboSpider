@@ -9,7 +9,12 @@ import {
 } from "./ledger";
 import { validPortfolio, type Portfolio } from "./ledgerPortfolios";
 import { privacyHidden, togglePrivacy } from "./appPrivacy";
-import { accountRequest, notifySessionChange, siteUser } from "./siteAccount";
+import {
+  accountRequest,
+  notifySessionChange,
+  sessionExpired,
+  siteUser,
+} from "./siteAccount";
 import LedgerDialog from "./LedgerDialog.vue";
 
 const props = defineProps<{
@@ -121,6 +126,7 @@ async function logout() {
   try {
     await accountRequest("logout", {});
     siteUser.value = undefined;
+    sessionExpired.value = false;
     notifySessionChange();
     const previewQuery =
       new URLSearchParams(location.search).get("app") === "1";

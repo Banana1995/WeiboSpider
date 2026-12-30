@@ -1,3 +1,5 @@
+import { expireSession, isLoginRequired } from "./siteAccount";
+
 export type Decimal = string;
 export type Currency = "CNY" | "HKD" | "USD";
 export interface FX {
@@ -241,7 +243,8 @@ export async function requestConditional<T>(
       return { notModified: true, etag: nextEtag || etag || "" };
     }
     const data = await response.json();
-    if (!response.ok)
+    if (!response.ok) {
+      if (isLoginRequired(response.status, data)) expireSession();
       throw new LedgerError(
         data.code ?? "invalid_response",
         response.status,
@@ -249,6 +252,7 @@ export async function requestConditional<T>(
         data.row,
         data.column,
       );
+    }
     if (controller.signal.aborted) throw new LedgerError("request_timeout");
     return { notModified: false, data: data as T, etag: nextEtag };
   } catch (e) {

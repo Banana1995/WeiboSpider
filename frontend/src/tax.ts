@@ -1,3 +1,5 @@
+import { expireSession, isLoginRequired } from "./siteAccount";
+
 export interface TaxRecord {
   date: string;
   account: string;
@@ -223,8 +225,13 @@ export async function taxRequest<T>(
     cache: "no-store",
   });
   const body = await response.json().catch(() => null);
-  if (!response.ok)
+  if (!response.ok) {
+    if (isLoginRequired(response.status, body)) {
+      expireSession();
+      throw new Error("登录已过期，请重新登录");
+    }
     throw new Error(body?.message || `税务服务请求失败（${response.status}）`);
+  }
   if (!body) throw new Error("税务服务返回了无效数据");
   return body as T;
 }

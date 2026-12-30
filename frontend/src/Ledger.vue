@@ -953,6 +953,7 @@ onMounted(() => {
   document.addEventListener("auxclick", guardLink, true);
 });
 onBeforeUnmount(() => {
+  accountRequest++;
   document.removeEventListener("visibilitychange", resumeLedger);
   window.removeEventListener("pageshow", restoreLedger);
   pullToRefresh.cleanup();

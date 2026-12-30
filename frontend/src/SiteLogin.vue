@@ -7,6 +7,7 @@ import "./mobileApp.css";
 import {
   accountRequest,
   afterLogin,
+  sessionExpired,
   siteUser,
   notifySessionChange,
 } from "./siteAccount";
@@ -14,6 +15,7 @@ const props = defineProps<{
   setupCode?: string;
   initialName?: string;
   account?: boolean;
+  expired?: boolean;
 }>();
 const name = ref(props.initialName ?? ""),
   password = ref(""),
@@ -33,6 +35,7 @@ async function submit() {
     if (props.account) {
       await accountRequest("logout", {});
       siteUser.value = undefined;
+      sessionExpired.value = false;
       notifySessionChange();
       const previewQuery =
         new URLSearchParams(location.search).get("app") === "1";
@@ -51,6 +54,7 @@ async function submit() {
       ...(props.setupCode ? { code: props.setupCode } : {}),
     });
     password.value = confirm.value = "";
+    sessionExpired.value = false;
     notifySessionChange();
     location.replace(
       location.pathname.replace(/\/$/, "") === "/login"
@@ -88,7 +92,9 @@ async function submit() {
             {{
               setupCode
                 ? "设置登录密码，完成后自动进入账本"
-                : "登录查看你的资产、持仓与收益走势"
+                : expired
+                  ? "登录已过期，请重新登录"
+                  : "登录查看你的资产、持仓与收益走势"
             }}
           </p>
         </div>
@@ -172,7 +178,9 @@ async function submit() {
             ? "你正在使用自己的工作空间。"
             : setupCode
               ? "为你的账户设置密码，以后使用用户名和密码登录。"
-              : "登录后查看你的行情、投资账本和税务资料。"
+              : expired
+                ? "登录已过期，请重新登录。"
+                : "登录后查看你的行情、投资账本和税务资料。"
         }}
       </p>
       <form @submit.prevent="submit">

@@ -1,3 +1,5 @@
+import { expireSession, isLoginRequired } from "./siteAccount";
+
 export interface Quote {
   price_date: string;
   price_cents: number;
@@ -74,6 +76,13 @@ export async function request<T>(
       signal: controller.signal,
     });
     if (!response.ok) {
+      if (response.status === 401) {
+        const body = await response.json().catch(() => null);
+        if (isLoginRequired(response.status, body)) {
+          expireSession();
+          throw new Error("登录已过期，请重新登录");
+        }
+      }
       if (response.status === 401 || response.status === 403)
         throw new Error("访问被拒绝，请检查代理访问权限。");
       throw new Error(

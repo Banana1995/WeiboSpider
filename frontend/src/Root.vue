@@ -1,9 +1,18 @@
 <script setup lang="ts">
-import { defineAsyncComponent, onMounted, ref } from "vue";
+import {
+  defineAsyncComponent,
+  onBeforeUnmount,
+  onMounted,
+  ref,
+  watchEffect,
+} from "vue";
 import SiteLogin from "./SiteLogin.vue";
 import {
   accountRequest,
   afterLogin,
+  expireSession,
+  notifySessionChange,
+  sessionExpired,
   siteUser,
   sessionSignal,
 } from "./siteAccount";
@@ -40,36 +49,67 @@ async function loadSession() {
     failure.value = "无法确认登录状态，请检查连接后重试。";
   }
 }
+let verifying = false;
+async function verifySession() {
+  if (document.visibilityState !== "visible" || !siteUser.value || verifying)
+    return;
+  verifying = true;
+  const currentId = siteUser.value.id;
+  try {
+    const next = await accountRequest("me");
+    if (!siteUser.value) return;
+    if (!next) {
+      expireSession();
+    } else if (next.id !== currentId) {
+      notifySessionChange();
+      location.reload();
+    }
+  } catch {
+    /* Ignore transient network or 5xx errors while resuming. */
+  } finally {
+    verifying = false;
+  }
+}
+function onStorage(e: StorageEvent) {
+  if (e.key === sessionSignal) location.reload();
+}
+function onPageShow(e: PageTransitionEvent) {
+  if (e.persisted) location.reload();
+}
 onMounted(() => {
-  window.addEventListener("storage", (e) => {
-    if (e.key === sessionSignal) location.reload();
-  });
-  window.addEventListener("pageshow", (e) => {
-    if (e.persisted) location.reload();
-  });
+  window.addEventListener("storage", onStorage);
+  window.addEventListener("pageshow", onPageShow);
+  document.addEventListener("visibilitychange", verifySession);
   if (code) {
     ready.value = true;
   } else void loadSession();
+});
+onBeforeUnmount(() => {
+  window.removeEventListener("storage", onStorage);
+  window.removeEventListener("pageshow", onPageShow);
+  document.removeEventListener("visibilitychange", verifySession);
 });
 const ledger = path === "/ledger";
 if (ledger) void import("./Ledger.vue");
 const tax = path === "/tax";
 const options = path === "/options";
 const prototype = path === "/ledger-prototype";
-document.title =
-  path === "/login"
-    ? "账户登录 · 观价"
-    : path === "/account"
-      ? "我的账户 · 观价"
-      : options
-        ? "期权权利金 · 观价"
-        : tax
-          ? "税务计算 · 观价"
-          : prototype
-            ? "账本交互原型 · 观价"
-            : ledger
-              ? "投资账本 · 观价"
-              : "白酒行情 · 观价";
+watchEffect(() => {
+  document.title =
+    path === "/login" || (ready.value && !siteUser.value)
+      ? "账户登录 · 观价"
+      : path === "/account"
+        ? "我的账户 · 观价"
+        : options
+          ? "期权权利金 · 观价"
+          : tax
+            ? "税务计算 · 观价"
+            : prototype
+              ? "账本交互原型 · 观价"
+              : ledger
+                ? "投资账本 · 观价"
+                : "白酒行情 · 观价";
+});
 </script>
 
 <template>
@@ -82,6 +122,7 @@ document.title =
     :account="!!siteUser && path === '/account' && !code"
     :setup-code="code"
     :initial-name="initialName"
+    :expired="sessionExpired"
   />
   <Options v-else-if="options" />
   <Tax v-else-if="tax" />

@@ -44,4 +44,21 @@ test("private deep link, one-use password setup, logout and password login", asy
   expect((await page.request.get("/api/platform/tax/state")).status()).toBe(
     200,
   );
+
+  await page.goto("/ledger?app=1");
+  await expect(page.getByText("登录已过期，请重新登录")).toHaveCount(0);
+
+  // Simulate session expiration while the app stays open in memory.
+  await page.context().clearCookies();
+  await page.evaluate(() => {
+    document.dispatchEvent(new Event("visibilitychange"));
+  });
+
+  await expect(page.getByText("登录已过期，请重新登录")).toBeVisible();
+  await expect(page.getByText("保留的数据可能已过期")).toHaveCount(0);
+  await page.getByLabel("用户名").fill("gaomanyi");
+  await page.locator("#site-password").fill(password);
+  await page.getByRole("button", { name: "登录", exact: true }).click();
+  await expect(page).toHaveURL(/\/ledger\?app=1$/);
+  await expect(page.getByText("登录已过期，请重新登录")).toHaveCount(0);
 });
